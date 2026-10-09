@@ -1,0 +1,59 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# .NET
+bin/
+obj/
+TestResults/
+*.user
+*.suo
+
+# IDE and tool caches
+.vs/
+.vscode/
+.idea/
+*.swp
+*.DotSettings.user
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+appsettings.Local.json
+*.pfx
+*.p12
+*.pem
+*.key
+secrets/
+
+# Local logs and data
+logs/
+*.log
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.bak
+*.backup
+
+# Temporary files
+*.tmp
+*.temp
+tmp/
+~$*
+
+# Project-local SDK (if used)
+.dotnet/
+
+# OS
+Thumbs.db
+.DS_Store

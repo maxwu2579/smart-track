@@ -1,0 +1,52 @@
+using Microsoft.Extensions.Options;
+
+namespace SmartTrack.ClientCore.Configuration;
+
+/// <summary>
+/// Rejects invalid client configuration at startup. Failure messages name the
+/// setting but never repeat its value.
+/// </summary>
+public sealed class ClientOptionsValidator : IValidateOptions<ClientOptions>
+{
+    private static readonly string[] KnownEnvironments = ["Development", "Test", "Production"];
+
+    public ValidateOptionsResult Validate(string? name, ClientOptions options)
+    {
+        var failures = new List<string>();
+
+        if (!KnownEnvironments.Contains(options.Environment, StringComparer.OrdinalIgnoreCase))
+        {
+            failures.Add("Environment must be Development, Test or Production.");
+        }
+
+        if (string.IsNullOrWhiteSpace(options.ApiBaseUrl))
+        {
+            failures.Add("ApiBaseUrl is required.");
+        }
+        else if (!Uri.TryCreate(options.ApiBaseUrl, UriKind.Absolute, out var uri)
+                 || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            failures.Add("ApiBaseUrl must be an absolute http or https URL.");
+        }
+        else
+        {
+            if (uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0)
+            {
+                failures.Add("ApiBaseUrl must not contain credentials, a query string or a fragment.");
+            }
+
+            if (uri.Scheme != Uri.UriSchemeHttps
+                && string.Equals(options.Environment, "Production", StringComparison.OrdinalIgnoreCase))
+            {
+                failures.Add("ApiBaseUrl must use https in Production.");
+            }
+        }
+
+        if (options.HttpTimeoutSeconds is < 1 or > 300)
+        {
+            failures.Add("HttpTimeoutSeconds must be between 1 and 300.");
+        }
+
+        return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
+    }
+}
