@@ -1,6 +1,7 @@
 # Smart Track V2 Architecture Addendum
 
-> 日期：2026-10-08（Asia/Shanghai） · 版本：1.0  
+> 日期：2026-10-08（Asia/Shanghai） · 版本：1.1 · 修订：2026-10-09<br>
+> **2026-10-09 修订（MVP）**：交付顺序已改为 MVP 优先，见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 11–13 节。本文的 License、权限与身份设计保留为 Phase 2 的参考设计；凡写“M1”之处按新路线读作 Phase 2 的认证与授权工作，“M2”读作 Phase 1 的 Barcode 核心。下文“原架构文档保持不变”等表述描述的是 2026-10-08 当时的状态。凡未单独标注的段落，如写到“Phase 1 依赖 Operator Session”或“CSV 导出”，均为 1.0 的历史表述：Phase 1 是仅使用 Fake 设备和合成数据的内部 MVP，不含登录、角色、权限与 License；这些在 Phase 2 实现，且仍是任何客户生产部署前的强制条件。Phase 1 的历史导出为 Excel `.xlsx`。与 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 冲突处以该文为准。<br>
 > 范围：Customer License、Operator/Device Identity、Multi-customer Server Topology 三项补充评审。  
 > 基线：已完整阅读 `SMART_TRACK_V2_ARCHITECTURE.md`，共 35 章、921 行。  
 > 本文为架构建议和阶段边界，不是已实现功能、商业授权条款或现场验证结论。原架构文档保持不变。
@@ -8,6 +9,8 @@
 ## 1. Architecture Decisions
 
 ### 1.1 三项核心补充
+
+> **2026-10-09 修订（MVP）**：第 1 项的“纳入 M1”改为纳入新路线的 Phase 2，且仍是客户生产部署前的强制条件。第 2 项中“Phase 1 的 Fake 扫描依赖有效 Operator Session”不适用于内部 MVP：MVP 没有登录，记录归属于安装实例；Operator / Device Identity 在 Phase 2 引入。
 
 1. **客户授权成为独立的访问条件，最小模型纳入 M1。** `users.expires_at` 只能表达个人账号期限，不能代替客户购买期限和功能清单。M1 应包含本地 `customer_licenses`、`customer_entitlements`、公司专属管理权限、逐请求检查和审计；不需要 Billing、Payment 或 Remote License Server。
 2. **人和设备使用不同的身份语义。** Phase 1 的 Fake 扫描依赖有效 Operator Session；会话失效后暂停 Fake 并要求重新认证。未来无人值守若获业务批准，应使用独立、可撤销、限定来源的 Device Identity，不能靠无限延长用户会话实现。真实无人值守行为与设备认证协议仍 TBC。
@@ -45,6 +48,8 @@
 **购买授权上限、用户权限上限、运行开关必须共同成立。** 例如客户已获 Print Entitlement，但 Phase 1 Print 模块未实现且 enablement=false，仍不可打印。Customer Admin 可以在明确授予的设置权限内关闭功能；若未来允许再次打开，也只能在有效 License、已有 Entitlement、模块已部署和功能开关上限内操作。不得通过 Settings API 绕过购买授权。
 
 ### 2.2 M1 最小数据模型
+
+> **2026-10-09 修订（MVP）**：标题中的“M1”读作 Phase 2。内部 MVP（Phase 1）不创建 License 或 Entitlement 数据；它们仍是客户生产部署前的强制条件。Feature code `csv_export` 是 1.0 的示例，导出能力在 Phase 1 为 Excel `.xlsx`，Phase 2 定义授权映射时再定名。
 
 推荐每个 Customer 在一个实例中有一份当前 License，续期更新当前记录并保存完整审计。暂不建套餐、发票、支付流水、订阅调度、历史 License 合同库或多安装点配额系统。
 
@@ -86,6 +91,8 @@ M1 先由本地后端的 License 用例和同一 SQL 数据库管理；在进程
 若中央授权需要离线可用，就必须选择有限时效的本地授权副本/租约或其他明确机制。**中央即时撤销与完全离线无限可用不能同时保证。** 宽限时长、断网后停用时点、时钟回拨、恢复后的授权顺序均须后续评审；Phase 1 不实现签名 License 文件、远程同步或防篡改 License 引擎。
 
 ## 3. Effective Permission Calculation
+
+> **2026-10-09 修订（MVP）**：本章是 Phase 2 的参考设计，内部 MVP 不做权限或 License 计算。文中的“CSV 导出”示例在 Phase 2 对应 Excel 导出。与 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 冲突处以该文为准。
 
 ### 3.1 对客户业务操作的计算
 
@@ -136,6 +143,8 @@ M1 应明确“变更何时生效”：变更事务提交后，新业务授权�
 授权拒绝发生在 Barcode Business Pipeline 之前：可记录安全审计，但不伪装成合法 ScanEvent 或一次业务 Duplicate。客户端 pending 的恢复不得用旧 License/Session 快照绕过当前检查。已提交事件保持幂等和原归属；新操作者重新登录不能改写已提交事件的 actor。
 
 ## 4. Operator vs Device Identity
+
+> **2026-10-09 修订（MVP）**：身份分离的结论保留为 Phase 2 的参考设计。“Phase 1 只实现人类会话路径”不适用于内部 MVP：Phase 1 没有登录会话，只用 FakeCamera 与 FakePLC，记录归属于安装实例。Operator 与 Device 身份都在 Phase 2 引入，且是客户生产部署前的强制条件。
 
 ### 4.1 身份分离结论
 
@@ -223,6 +232,8 @@ Tailscale 的网络策略限制可达性，但不能替代 Smart Track 的用户
 
 ### 6.1 当前 Phase 1
 
+> **2026-10-09 修订（MVP）**：内部 MVP 仍是单实例、本地 PostgreSQL、合成数据，但不含 Operator Session 与 License 检查；来源为 FakeCamera，并增加 FakePLC。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 11 节。
+
 采用 **单实例、模块化单体、本地权威 SQL、合成数据的在线原型**：
 
 ```text
@@ -248,6 +259,8 @@ Tailscale 的网络策略限制可达性，但不能替代 Smart Track 的用户
 
 ## 7. M0/M1/M2 Impact
 
+> **2026-10-09 修订（MVP）**：M0 已完成并建立基线。M1（认证/权限/License）与 M2（Barcode 核心）的先后已对调并改用 Phase 命名，对照表见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 12 节（D1、D2、D9）。7.1 的 M0 预留项已在 M0 落实，不受影响。
+
 本轮按用户指定名称定义：M0 = Project Foundation；M1 = Authentication / Permission；M2 = Barcode Core。本文不读取或执行被中断的 M0 实施附件，也不宣称任何 Milestone 已完成。
 
 ### 7.1 M0：有有限影响，不需要重建骨架
@@ -270,6 +283,8 @@ M0 只需在**以后被授权实施时**保留以下配置位置、命名与依�
 
 ### 7.2 M1：必须包含的范围增量
 
+> **2026-10-09 修订（MVP）**：本节范围整体移到 Phase 2，内容不变，仍是客户生产部署前的强制条件。
+
 1. 确认 License 时间语义、Feature code/permission 映射、公司管理流程，明确原型到期基线与未决定的只读/宽限政策。
 2. 在未来批准的 M1 schema 工作中加入 `customer_licenses`、`customer_entitlements` 及键、约束、revision；本轮不生成 migration。
 3. 统一授权计算，包括个人状态/到期、Role/Override、客户状态/License、Entitlement、部署范围、Feature Enablement。
@@ -280,6 +295,8 @@ M0 只需在**以后被授权实施时**保留以下配置位置、命名与依�
 最小管理 API 的概念方向：公司专属 `/api/v1/admin/customers/{id}/license` 与 `/entitlements`（路径可在 M1 契约时调整），GET/更新要有显式授权和 revision；客户只读摘要可合并 `/auth/me`，无需独立 License Server。普通 `/customers/{id}` 更新不接受受保护 License 字段。
 
 ### 7.3 M2：核心数据处理不重写，入口与归因加固
+
+> **2026-10-09 修订（MVP）**：Barcode 核心已提前为 Phase 1，且先于认证实现。下列“执行 M1 完整检查”“操作员会话到期时暂停”等条目在 Phase 2 接入认证时才生效，不是 Phase 1 的实现契约。P-25 记录了内部测试模式的配置门槛。与 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 冲突处以该文为准。
 
 - `POST /scan-events` 在进入 Normalize/Validate/Duplicate/事务前执行 M1 完整检查；Test Policy 不能绕过授权。
 - Fake Source 的操作员会话到期/停用/客户授权失效时暂停，新提交拒绝，pending 可见；恢复和换人归因按第 4 章处理。
@@ -316,6 +333,8 @@ M0 只需在**以后被授权实施时**保留以下配置位置、命名与依�
 | client 自报 Device Identity | Phase 1 拒绝，不开启无人值守路径 |
 
 ## 8. TBC Decisions
+
+> **2026-10-09 修订（MVP）**：下表“最迟决策点”中的“M1 前”按新路线读作“Phase 2 认证与授权工作开始前”；I03 的“M2”读作相应功能实施前。事项本身均未关闭。MVP 新增的待定事项见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 15 节。
 
 区分“必须在 M1 相关契约实现前决定”与“可在 M1 标明限制、等设备/部署阶段再确认”。不要为尚未获批场景做假设性实现。
 

@@ -2,9 +2,9 @@
 
 Barcode tracking system: **C# / .NET 10 / WinForms client → HTTPS JSON API → Python / FastAPI backend → PostgreSQL** (database arrives in a later milestone).
 
-This repository is at **Milestone M0.1 — Project Foundation, hardened**: a buildable, testable skeleton with configuration, logging, an API skeleton and tests. It contains no business functionality.
+This repository is at the **M0 baseline — Project Foundation, completed** (Phase 0), including the M0.1 hardening and the M0.2 logging foundation: a buildable, testable skeleton with configuration, logging, an API skeleton and tests. It contains no business functionality. The Phase 1 internal MVP is planned and not implemented.
 
-The design is defined by the two documents in [`docs/architecture/`](docs/architecture/). They are unmodified copies of the reviewed originals; read them before changing structure. The independent M0 review is [`M0_REVIEW.md`](M0_REVIEW.md); the responses to it and to the follow-up review are [`M0_1_FIX_REPORT.md`](M0_1_FIX_REPORT.md) and [`M0_2_FIX_REPORT.md`](M0_2_FIX_REPORT.md).
+The design is defined by the documents in [`docs/architecture/`](docs/architecture/): the architecture, its addendum, and the [MVP requirements and revised roadmap](docs/architecture/SMART_TRACK_V2_MVP_REQUIREMENTS.md), which takes precedence where they differ. The first two were unmodified copies of the reviewed originals at the M0 baseline and have since been amended with pointers to the third. Read them before changing structure. The independent M0 review is [`M0_REVIEW.md`](M0_REVIEW.md); the responses to it and to the follow-up review are [`M0_1_FIX_REPORT.md`](M0_1_FIX_REPORT.md) and [`M0_2_FIX_REPORT.md`](M0_2_FIX_REPORT.md).
 
 ## Location
 
@@ -32,7 +32,7 @@ SmartTrackV2/
     tests/                        # pytest
   tests/
     SmartTrack.ClientCore.Tests/  # xUnit
-  docs/architecture/              # architecture + addendum
+  docs/architecture/              # architecture, addendum, MVP requirements + roadmap
 ```
 
 Layer boundaries to preserve: Client UI → ClientCore → Backend API → Application → Domain, with Infrastructure behind Application. Business rules (validation, duplicate detection, permissions, licensing) live in the backend only and are never re-implemented in C#.
@@ -115,7 +115,7 @@ Read from `SMARTTRACK_*` environment variables, then a `.env` file in the reposi
 | `SMARTTRACK_HOST` / `SMARTTRACK_PORT` | `127.0.0.1` / `8000` | local development bind address |
 | `SMARTTRACK_INSTALLATION_ID` | unset | stable identifier of this backend instance; required in production; not a credential |
 | `SMARTTRACK_DEPLOYMENT_MODEL` | `single_instance_prototype` | only supported value |
-| `SMARTTRACK_LICENSE_AUTHORITY_MODE` | `local_admin` | only supported value; license checks arrive in M1 |
+| `SMARTTRACK_LICENSE_AUTHORITY_MODE` | `local_admin` | only supported value; license checks arrive in Phase 2 |
 | `SMARTTRACK_SCAN_AUTH_MODE` | `operator_session` | only supported value; device authentication is a separate, future concept |
 | `SMARTTRACK_SCANNER_MODE` | `fake` | only supported value |
 | `SMARTTRACK_FEATURE_PRINT_ENABLED`, `..._REPORT_ENABLED`, `..._AI_ENABLED` | `false` | must stay `false`; the modules do not exist |
@@ -211,7 +211,7 @@ A local Git repository exists in this directory with no remote. `.gitignore` exc
 
 ## What it does not include
 
-Database tables or migrations, authentication, users and roles, permissions, customer licenses and entitlements, device authentication, the scanner abstraction and fake scanner, real scanner integration, barcode validation, duplicate detection, scan events, barcode records, history, CSV export, print, reports, AI, Tailscale or any production deployment.
+Database tables or migrations, authentication, users and roles, permissions, customer licenses and entitlements, device authentication, the scanner abstraction and fake scanner, real scanner integration, barcode validation, duplicate detection, batches, scan events, barcode records, camera or PLC communication, reject requests, history, Excel or CSV export, print, reports, AI, Tailscale or any production deployment.
 
 ## Known limitations
 
@@ -223,6 +223,15 @@ Database tables or migrations, authentication, users and roles, permissions, cus
 - The backend test client emits a deprecation warning from Starlette about `httpx`; tests pass. Revisit when dependencies are next updated.
 - Python dependencies are pinned at the top level only; there is no full lock file yet.
 
-## Next milestone
+## Roadmap
 
-**M1 — Authentication / Permission**, including the minimal customer license and entitlement model described in the architecture addendum. M1 requires PostgreSQL and several business decisions listed in the addendum (section 8) before its schema is finalised.
+The proposed revised roadmap is MVP-first. It is defined in [`docs/architecture/SMART_TRACK_V2_MVP_REQUIREMENTS.md`](docs/architecture/SMART_TRACK_V2_MVP_REQUIREMENTS.md) (sections 11–12) and summarised here.
+
+| Phase | Content | State |
+|---|---|---|
+| 0 | M0 foundation and baseline | Completed |
+| 1 — Internal MVP Core | Factory Barcode Profile, Batch lifecycle, local PostgreSQL, FakeCamera and parsing, Score / Count / Duplicate validation, NO_READ handling, FakePLC and logical Reject request flow, History ON/OFF, History query with colour status, Excel export | Not started |
+| 2 — Production Readiness | Authentication, roles and permissions, customer licence and entitlements, production device identity, real Camera / PLC integration and safety verification, optional cloud connection and sync | Not started |
+| 3 — AI and Mobile | Local AI Server, summary and anomaly reports, read-only mobile monitoring | Not started |
+
+Phase 1 uses fake devices and synthetic data only. Authentication, permissions and customer licensing were previously planned first (as "M1"); they now follow the internal MVP and remain mandatory before any customer production deployment. Cloud services are not part of the internal MVP and must never be required for local duplicate detection.

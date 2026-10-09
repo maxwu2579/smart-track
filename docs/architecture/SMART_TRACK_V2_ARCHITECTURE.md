@@ -1,12 +1,15 @@
 # Smart Track V2 Architecture
 
-> 文档版本：1.0 · 编写日期：2026-10-08（Asia/Shanghai）  
+> 文档版本：1.1 · 编写日期：2026-10-08（Asia/Shanghai） · 修订：2026-10-09<br>
+> **2026-10-09 修订（MVP）**：现场确认的需求与 MVP 优先路线记录在 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md)，与本文冲突处以该文为准；被覆盖的章节在章首有同样的修订提示，其余内容及第 2–3 章 V1 审查保持 1.0 原文。本文其余各处的“本轮”仍指 2026-10-08 的规划轮次。凡未单独标注的段落，如写到“Phase 1 需要登录/Operator Session”“CSV 导出”或“M1/M2”，均为 1.0 的历史表述，不是内部 MVP 的实现契约：Phase 1 是仅使用 Fake 设备和合成数据的内部 MVP，不含登录、角色、权限与 License；这些在 Phase 2 实现，且仍是任何客户生产部署前的强制条件。Phase 1 的历史导出为 Excel `.xlsx`，原 CSV 要求为历史记录或延后事项。<br>
 > 状态：架构规划完成，供下一轮实施评审；不代表已实现、已测试或获准生产部署。  
 > 唯一源码审查对象：`C:\Users\25795\OneDrive\Desktop\v1.0.0.2 - test`。  
 > **Current V1 test-copy implementation ≠ Current production version on-site。**  
 > 本轮只读源码、配置、既有文档与留存日志；只新增本文档。不运行 V1、不联系设备、不建库、不生成 migration、不创建 V2 工程、不 commit/push。
 
 ## 1. Executive Summary
+
+> **2026-10-09 修订（MVP）**：下列摘要是 1.0 的结论。判重范围、四类扫描异常、PLC Reject 请求、History 开关、Excel 导出和交付顺序已变更，见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 4–11 节；认证/权限/License 顺延到新路线的 Phase 2，仍是客户生产部署前的强制门槛。
 
 推荐把 V2 重新设计为 **Scan-first、后端集中业务判断、SQL 永久留存** 的 Barcode Tracking System：
 
@@ -25,10 +28,10 @@ Phase 1 使用 `IScanSource → FakeScanSource`，与未来真实 Adapter 共用
 | 客户端 | modern .NET 10 LTS + WinForms，简单 Presenter 分离 | 现场 Windows、位数、运行时安装权限待核实；旧 SDK 兼容性不绑架 Phase 1 |
 | 后端 | FastAPI 模块化单体，SQLAlchemy 2 + Psycopg 3 | 不采用微服务、队列中间件或双数据库业务写入 |
 | 主数据库 | PostgreSQL 18 受支持补丁版 | 开始实施时锁定并复核补丁；不追逐预览版本 |
-| 判重 | 独立 Policy + 事务内查询及并发保护 | 真实 scope、时间窗、批次和重复后的动作均 TBC |
+| 判重 | 独立 Policy + 事务内查询及并发保护 | ~~真实 scope、时间窗、批次和重复后的动作均 TBC~~ **已确认（2026-10-09）**：当前 Factory + Batch，见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5 节 |
 | 账号 | 公司建号；Role 默认权限 + 单用户 Allow/Deny | 客户用户不能获得公司级管理能力 |
 | 离线 | Phase 1 在线原型；服务不可用时暂停 Fake 输入、明确未入库 | 不承诺断网/断电零丢失；若现场必须不停线，先评审持久化待上传队列 |
-| 历史 | SQL 永久保存；备份、恢复验证和容量监测 | 永久不等于无限容量；无自动清空历史任务 |
+| 历史 | SQL 永久保存；备份、恢复验证和容量监测 | 永久不等于无限容量；无自动清空历史任务。**2026-10-09**：新增 History ON/OFF 开关，见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 8 节 |
 
 本文技术选择为工程推荐，不是已发生的 V1 事实。第 3 章 A/B/C/D 用于证据分类；第 4 章是本轮用户确认的 V2 需求，不能反向当作 V1 的实现证据。
 
@@ -141,6 +144,8 @@ Program → Splash → Form1
 
 ## 4. Confirmed V2 Requirements
 
+> **2026-10-09 修订（MVP）**：下表是 2026-10-08 的确认基线。其中“核心流程”“判重”“存储”“Phase 1”四行已被更新：导出改为 Excel，判重范围已确认，History 可开关，Phase 1 范围重排。现行需求见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md)；未被该文覆盖的行继续有效。
+
 | 需求组 | 本轮确定的基线 |
 |---|---|
 | 核心流程 | Scan → Validation → Duplicate Detection → SQL → History → CSV；不生成业务 Barcode |
@@ -158,6 +163,8 @@ Program → Splash → Form1
 永久保留明确针对业务历史，技术日志可滚动清理；审计建议长期保留。账号到期不会触发历史删除。长期用户个人资料处理另行确认，不把“永久保存条码”解释成永远保存明文密码或 Token。
 
 ## 5. TBC / On-site Dependencies
+
+> **2026-10-09 修订（MVP）**：现场已澄清扫描数据来自 SICK Camera 的数据流（OCR/Barcode、Camera Score、Camera Count，TCP `192.168.3.100:8500`）。T05–T11 中与 Keyence 有关的假设不再是 V2 的接入前提；连接方向、分帧、空 OCR 表示等未决细节改列为 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 的 P-01 至 P-05。T01–T04、T12–T13 不变。
 
 所有项目状态均为 **TBC / On-site Verification Required**；取证须在之后获准的现场工作中进行，本轮不执行。
 
@@ -177,7 +184,7 @@ Program → Splash → Form1
 | T12 | Actual QDot / Print data source | TCP/共享文件/其他软件、样本语义 | 未来 Print |
 | T13 | Actual Printer communication flow | 谁生成码、谁下发打印、谁报告完成/质量 | 未来 Print |
 
-独立于设备的业务待确认：Duplicate scope/动作、Normalization 规则、BarcodeRecord 业务身份、峰值扫描量、联网可用性、Windows 版本、账号期限时区、是否需要无人值守、RPO/RTO、CSV 兼容格式、旧历史迁移。它们不阻塞 Fake 原型架构；其中实际判重和断网策略必须在真实生产使用前签字确认。
+独立于设备的业务待确认：~~Duplicate scope/动作~~（**已于 2026-10-09 确认**，见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5、7 节）、Normalization 规则、BarcodeRecord 业务身份、峰值扫描量、联网可用性、Windows 版本、账号期限时区、是否需要无人值守、RPO/RTO、CSV 兼容格式、旧历史迁移。它们不阻塞 Fake 原型架构；其中实际判重和断网策略必须在真实生产使用前签字确认。
 
 ## 6. Recommended Technology Stack
 
@@ -228,6 +235,8 @@ WinForms、WPF 都是 Windows 桌面方案；选择 WPF 并不能解决旧 Windo
 官方参考：[PostgreSQL 备份恢复](https://www.postgresql.org/docs/18/backup.html)、[MySQL InnoDB](https://dev.mysql.com/doc/refman/8.4/en/innodb-introduction.html)、[SQL Server Linux 版本与功能边界](https://learn.microsoft.com/en-us/sql/linux/sql-server-linux-editions-and-components-2025?view=sql-server-ver17)。SQL Server 的具体限制可能随版本变化，本文不以固定容量数字作为淘汰理由。
 
 ## 9. Proposed System Architecture
+
+> **2026-10-09 修订（MVP）**：分层与单一业务写入口不变。图中的 CSV export 在 MVP 中改为 Excel 导出；认证/授权节点属于新路线的 Phase 2；另增 Camera 输入与 PLC Reject 请求两条设备边界，见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 2 节。
 
 ```mermaid
 flowchart LR
@@ -287,6 +296,8 @@ SmartTrackV2/
 
 ## 11. Module Responsibilities
 
+> **2026-10-09 修订（MVP）**：分层规则不变。下表中的 User 管理、Session Token、密码哈希属于 Phase 2；“CSV”“CSV 编码器”在 Phase 1 读作 Excel `.xlsx` 导出。与 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 冲突处以该文为准。
+
 采用轻量 Clean Architecture 的依赖规则，使用普通文件夹实现，避免把每层都拆成独立项目。
 
 | 层 / 模块 | 职责 | 不能承担 |
@@ -302,6 +313,8 @@ SmartTrackV2/
 Domain 不引用 Infrastructure；Application 接收明确依赖，组合根注入实现。ORM 模型不直接返回客户端。审计记录经应用用例写入同一 SQL 事务，不通过后台 Event Bus。
 
 ## 12. Client / Backend / Database Boundary
+
+> **2026-10-09 修订（MVP）**：下表为 1.0 的概念契约。认证、用户、角色、审计查询类接口顺延到 Phase 2；扫描响应的状态字段改按四类异常与 Reject 请求状态表达，导出为 `.xlsx`。具体 API 契约在 Phase 1 各增量评审时确定，见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 4、7、10 节。
 
 API 使用 `/api/v1` 作为契约版本（与产品 V2 命名不同）。下表为概念契约，不是本轮代码：
 
@@ -325,6 +338,8 @@ Scan 响应至少含 `event_id, source_event_id, persisted, validation_status, d
 不存在的跨客户对象统一返回不泄漏存在性的结果（推荐 404）。接口字段名统一 snake_case、UUID 为字符串、时间为带 UTC 偏移的 ISO 8601。Barcode 永远作为字符串保存，不转整数，保留前导零。
 
 ## 13. Authentication Architecture
+
+> **2026-10-09 修订（MVP）**：第 13–15 章的设计保留为 Phase 2 的参考设计，不在内部 MVP（Phase 1）实现。认证、权限和客户 License 仍是任何客户生产部署前的强制条件，见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 11 节。文中的“Phase 1”指 1.0 的阶段划分。
 
 明确分开三个概念：
 
@@ -364,6 +379,8 @@ flowchart TD
 
 ## 14. Role & Permission Model
 
+> **2026-10-09 修订（MVP）**：本章是 Phase 2 的参考设计，不是内部 MVP 的实现契约；文中的“Phase 1”指 1.0 的阶段划分。Phase 1 是仅使用 Fake 设备和合成数据的内部 MVP，不含登录、角色、权限与 License；这些在 Phase 2 实现，且仍是任何客户生产部署前的强制条件。表中的“CSV Export”权限列在 Phase 2 对应 Excel 导出。与 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 冲突处以该文为准。
+
 Phase 1 使用一个 User 一个主 Role，避免一开始引入多角色优先级。Role 是系统管理的默认权限集合；`user_permissions` 每个 User/Permission 最多一个 Override：Allow 或 Deny；不存在行即 Inherit。
 
 有效权限计算：
@@ -394,6 +411,8 @@ User 的 `account_kind`（internal/customer）与 Role 分开约束：customer �
 
 ## 15. User Management Workflow
 
+> **2026-10-09 修订（MVP）**：本章是 Phase 2 的参考设计，内部 MVP（Phase 1）不实现用户管理。Phase 1 是仅使用 Fake 设备和合成数据的内部 MVP，不含登录、角色、权限与 License；这些在 Phase 2 实现，且仍是任何客户生产部署前的强制条件。与 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 冲突处以该文为准。
+
 ```text
 Super Admin Login
  → 选择客户上下文
@@ -415,6 +434,8 @@ Reset Password 不回显旧密码；写新哈希并设置 must_change_password�
 推荐同一 username 在整个安装实例唯一以简化登录；这是账号规则，不是 Barcode Duplicate scope。客户用户初期只归属一个 Customer；跨客户协作以后才增加 membership，不把当前用户随意改到新 Customer 破坏历史归属。
 
 ## 16. Proposed Database Schema
+
+> **2026-10-09 修订（MVP）**：16.1 的身份、客户与权限表属于 Phase 2，内部 MVP 不创建；Phase 1 的存储按 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 8.1 节的逻辑存储划分，具体 schema 在 Phase 1 评审时确定。
 
 这是概念数据字典，不是 DDL 或 migration。主数据 ID 推荐 UUID，事件内部可用 BIGINT identity 做索引排序，但对外 event_id 为 UUID。所有业务时间用 `timestamptz` 存 UTC；Barcode/Raw 均为字符串。`PK` 主键，`FK` 外键，`UQ` 技术唯一，`IDX` 普通索引。字段可按后续契约验证微调，不冻结 TBC 业务规则。
 
@@ -445,6 +466,8 @@ Line 可空是为了“尚未登记/没有产线层级”，不是允许跨客�
 客户归属不可原地更改；跨客户转移创建新目录记录。Line/Machine/Scanner 停用而非删除。事件保存当时的 machine_id、line_id、scanner_id，之后机台换线不能改写旧事件。目录关系更新需审计；新事件用当次事务中经过一致性校验的目录快照。
 
 ### 16.3 条码、扫描和审计
+
+> **2026-10-09 修订（MVP）**：本节的状态取值（Valid/Invalid、Undetermined、PendingPolicy）、可空 `batch_reference` 以及“暂不需要独立 History 表”的结论已不适用：状态按四类异常表达，Batch 成为一等实体，Batch Duplicate store 与可选的 Scan History 逻辑分离。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 4、8 节；具体 schema 留待 Phase 1 schema 评审，本修订不定义表结构。
 
 | Table Name | Purpose | Important Fields | Primary Key | Important Foreign Keys | Important Indexes / Constraints |
 |---|---|---|---|---|---|
@@ -498,6 +521,8 @@ erDiagram
 
 ## 18. Scanner Abstraction
 
+> **2026-10-09 修订（MVP）**：`IScanSource` 契约保留。ScanEnvelope 需另带原始 Camera Score 与 Camera Count；Phase 1 的来源为 FakeCamera。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 3 节。
+
 `IScanSource` 定义在 UI 无关的 C# ClientCore，不引用 Python、ORM 或 WinForms。业务语义是“产生一次扫描观察”，不承诺 Scanner 就是真实 TCP Client。
 
 | 成员 | 约定 |
@@ -531,6 +556,8 @@ Phase 1 不为未来适配器创建空实现或默认端口。未来 Reconnect �
 
 ## 19. Fake Scanner Design
 
+> **2026-10-09 修订（MVP）**：Phase 1 的 Fake 来源为 FakeCamera（另有 FakePLC），不建立任何真实连接；本章关于登录会话的前提不适用于内部 MVP，见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 3、11 节。如何在配置上表达“无登录的内部测试模式”是单独的实现门槛（P-25）。
+
 Fake 是结构化事件源，不建立 TCP listener，不模拟未经确认的真实 Payload。只能在 Development/Test 环境与标记为 Fake 的 Scanner 使用；测试数据库/Customer 与未来生产数据隔离，禁止把 Fake 当作生产采集成功。
 
 | 能力 | 设计 | 验收结果 |
@@ -546,6 +573,8 @@ Fake 是结构化事件源，不建立 TCP listener，不模拟未经确认的�
 原型样例均使用 synthetic 值。`source_event_id` 是技术事件编号，不是系统在生成业务 Barcode。用于固定 Duplicate/NotDuplicate 结果的 Test Double 必须带策略版本和 test mode 标记，不允许普通客户通过请求字段指定结果。
 
 ## 20. Barcode Processing Pipeline
+
+> **2026-10-09 修订（MVP）**：幂等、事务边界和“commit 成功才算已保存”的规则保留。变更：空 Barcode 是 `NO_READ` 而不是 Invalid；校验为 Camera Score / Camera Count / Duplicate；RED 结果在同一事务内生成唯一一条逻辑 Reject 请求；导出为 Excel；History OFF 时不写完整历史。**Reject 请求必须先随事务成功 commit 到本地数据库，之后才允许调用 FakePLC 或真实 PLC 适配器；事务失败则不得调用。**下文流程中的登录/Session 步骤属于 Phase 2。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 4–8 节（提交屏障见第 7.4 节）。
 
 ```mermaid
 flowchart TD
@@ -591,6 +620,8 @@ Phase 1 仅保证**SQL 已提交的业务历史永久保留**，不承诺尚未�
 
 ## 21. Duplicate Detection Strategy
 
+> **2026-10-09 修订（MVP）**：**本章的 scope TBC 已被覆盖。** 已确认策略：当前 Factory + Batch 内，每个非空 Barcode 都参与判重，包括此前因 `LOW_SCORE` 或 `COUNT_TOO_SHORT` 被拒的 Barcode；`NO_READ` 不占用 key；传输重试不算新扫描。下表四种候选范围及 `UnconfiguredPolicy` / `TestDuplicatePolicy` 仅作历史记录。范围确认后可在 Batch 范围内使用唯一性保护，但仍不设全局 barcode 唯一约束。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5 节及回归用例 `STV2-SITE-BUG-001`。
+
 独立 `IDuplicatePolicy`（或 `IDuplicateCheckService`）返回 Decision，而不是抛出 Duplicate Exception。概念输入：CustomerContext、NormalizedValue、业务上下文、选定策略版本、候选历史查询接口；输出：status、reason_code、matched_event_id?、matched_record_id?、policy_version_id。策略选择来自服务器受控配置，客户端不能覆盖。
 
 | 可能策略 | 待确认内容 | 当前行为 |
@@ -615,6 +646,8 @@ Phase 1 提供两种明确模式：
 
 ## 22. Scan Event vs Barcode Record Design
 
+> **2026-10-09 修订（MVP）**：判重现由独立的 Batch Duplicate store 承担。`barcode_records` 是否仍需保留，列为 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 的 P-26，在 Phase 1 schema 评审时决定。
+
 拆分合理，但 **BarcodeRecord 不能预先被定义为“全局一个条码一条记录”**。它是一次获认可的追踪实例/策略归组，同一 barcode 字符串可以在不同 Customer、Batch 或将来允许的场景里有多条 record。
 
 | 场景 | ScanEvent | BarcodeRecord |
@@ -631,6 +664,8 @@ record 的 first_seen_at 是该追踪实例首次被认可观察的服务器时�
 ScanEvent 提交后原始值、Customer、设备快照、时间和原始判断不可普通修改；错误纠正以后走带审计的补充机制。该设计是普通关系数据模型，不是 Event Sourcing：没有要求从事件重放重建所有账户或系统状态。
 
 ## 23. History & Permanent Retention Design
+
+> **2026-10-09 修订（MVP）**：新增 History ON/OFF 开关：OFF 时停止写入完整、可查询的扫描历史，但继续保存当前 Batch 判重所需的最小数据、Reject 请求状态和必要的运行安全记录；切换不删除已有历史，也不清空当前 Batch。“永久保存”现指**已记录的历史不被删除**。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 8 节。本章的分页、索引与备份原则继续适用。
 
 History 默认查 scan_events，BarcodeRecord 详情通过 ID 关联。支持 Barcode（exact 优先）、日期范围、Customer、Machine、Line、Scanner、Validation/Processing Status、Duplicate Status 组合查询。授权 customer predicate 必须进入所有列表、详情、计数、聚合和导出查询，不允许靠 UI 过滤结果。
 
@@ -662,6 +697,8 @@ Machine/Line/Status/Duplicate 条件首先由基础索引缩小日期/客户再�
 
 ## 24. CSV Export Design
 
+> **2026-10-09 修订（MVP）**：MVP 的导出格式改为 Excel（`.xlsx`），带红/橙/常规配色与文字状态，CSV 不在 MVP 范围。本章的原则（后端生成、同一授权查询、一致快照、行数上限不静默截断、公式注入防护、不改动来源数据）全部沿用。列契约与筛选见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 10 节。
+
 CSV 属于 **Backend Application 的 Export 用例**；Infrastructure 提供格式编码/流式写出。客户端仅发出获授权的筛选与保存文件请求。路径是 `SQL → authorized History Query → CSV encoder → Client download`，不经过 Scanner→CSV→Database。
 
 默认导出字段建议：EventId、Barcode/NormalizedValue、RawValue（需明确授权与导出目的）、CapturedAtUtc、ReceivedAtUtc、Customer、Machine、Line、Scanner、ValidationStatus、DuplicateStatus、ProcessingStatus、PolicyVersion、ErrorCode。字段契约需版本化，不把 Print 列或 Printed 状态作为默认字段。
@@ -686,6 +723,8 @@ History 查询可能包含条码筛选；默认 access log 只保留路由模板
 
 ## 26. Audit Design
 
+> **2026-10-09 修订（MVP）**：内部 MVP 没有登录，记录无法具名到个人，归属于安装实例；具名归因随 Phase 2 的认证引入，是客户生产部署前的强制条件。表中的 Login/User/Permission 类事件属于 Phase 2；Export 事件在 Phase 1 指 Excel 导出。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 8.4 节。
+
 Audit Log 表示“谁在何时、对哪个客户/对象、进行了什么操作、结果如何”。不能用自由文本技术日志代替，也不把每次普通读取都复制一份全量条码。
 
 | 动作 | 记录内容 | 事务/失败语义 |
@@ -703,6 +742,8 @@ Audit Log 表示“谁在何时、对哪个客户/对象、进行了什么操作
 审计查询本身具备权限和 customer scope；公司全局审计只能内部读取。业务写入需要审计时，审计 insert 失败使业务事务回滚，UI 不报告成功。DB 故障期间只能提供脱敏技术故障记录，恢复前不能声称审计完整；相关异常必须暴露为可操作状态。
 
 ## 27. Configuration Strategy
+
+> **2026-10-09 修订（MVP）**：下表的“Phase 1 决策”是 1.0 的划分。认证相关配置属于 Phase 2；“CSV 上限”在 Phase 1 读作 Excel 导出行数上限。M0 仅接受 `SMARTTRACK_SCAN_AUTH_MODE=operator_session`，而内部 MVP 没有登录：这一点列为 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 的 P-25，须在第一次端到端扫描提交前单独决定，不在本次文档修订中改动配置。
 
 | 配置域 | 位置与所有者 | Phase 1 决策 |
 |---|---|---|
@@ -726,6 +767,8 @@ Audit Log 表示“谁在何时、对哪个客户/对象、进行了什么操作
 
 ## 28. Error Handling Strategy
 
+> **2026-10-09 修订（MVP）**：“Phase 1 没有停线/放行协议”已更新：RED 结果由 Windows 生成一条逻辑 Reject 请求（M420），Phase 1 仅对 FakePLC。驱动调用成功不代表机械剔除完成；不确定或过期的请求不自动重发；软件仍不承诺自动停线。TCP 断开、缺帧、解析失败属于设备/输入故障，不是 `NO_READ`。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 3、7 节。
+
 | 类别 | 后端/客户端行为 | 留存与恢复 |
 |---|---|---|
 | Barcode Validation Error | 有效 envelope 返回已保存的 Invalid 业务结果 | ScanEvent 保存原值与 error_code；下条继续 |
@@ -746,6 +789,8 @@ Audit Log 表示“谁在何时、对哪个客户/对象、进行了什么操作
 
 ## 29. Security Considerations
 
+> **2026-10-09 修订（MVP）**：本章的认证、授权与租户隔离要求在 Phase 2 实现，仍是客户生产部署前的强制条件，不因顺延而放宽。Phase 1 是仅限内部、仅 Fake 设备、不接触真实设备与生产数据的 MVP，不得用于客户生产。“CSV 导出”相关条目在 Phase 1 适用于 Excel 导出。与 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 冲突处以该文为准。
+
 1. **Authentication 与 Authorization 双边界**：每次 API 检查 session、status、expiry、权限和资源 Customer；权限变更后下一请求生效。UI 只提供体验提示，不作为安全边界。
 2. **租户隔离**：所有业务 repository 方法必须显式带 TenantContext；禁止默认“无 customer 参数查全部”。内部跨客户能力采用显式管理入口。复合 FK 防数据关联串租户；API 测试防列表、详情、统计、导出及 ID 枚举泄漏。Phase 1 不叠加未经测试的 RLS；以后如加 RLS，需验证连接池上下文归零，不能认为 RLS 自动正确。
 3. **网络与凭据**：仅 API 面向客户网络；DB 绑定受控接口，只有 backend/维护身份访问，不直接暴露给 Client。LAN/Tailscale 仍需认证/TLS；本轮不配置防火墙、证书或 Tailscale ACL。
@@ -758,6 +803,8 @@ Audit Log 表示“谁在何时、对哪个客户/对象、进行了什么操作
 Phase 1 使用内部受控管理账号；生产远程管理前评估 Super Admin MFA、受管终端、会话策略。这是上线前安全评审项，不在本轮假装已经实现，也不扩展为当前独立身份平台项目。
 
 ## 30. Test Strategy
+
+> **2026-10-09 修订（MVP）**：MVP 必须新增的验收用例（含现场回归 `STV2-SITE-BUG-001` 及其变体）见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 14 节。A–D 类认证/权限测试随对应功能顺延到 Phase 2。“J CSV”在 Phase 1 改为针对 Excel `.xlsx` 导出的同类测试；“M Integration”及 30.1 中以 Login 开头、以 CSV 结尾的链路是 1.0 的历史表述，Phase 1 的链路为 FakeCamera → 校验/判重 → 本地数据库 → Reject 请求（FakePLC）→ History → Excel，不含登录。
 
 所有下列测试均为**未来实施验收计划**；本轮未构建、运行或新建测试。测试从第一个模块开始写，不排到最后集中补。只用合成条码/假账号/隔离测试数据库，不用现场凭据或真实 Scanner。
 
@@ -799,6 +846,8 @@ Phase 1 使用内部受控管理账号；生产远程管理前评估 Super Admin
 
 ## 31. Phase 1 Implementation Order
 
+> **2026-10-09 修订（MVP）**：**本章顺序已被取代。** 现行路线为 Phase 0（M0，已完成）→ Phase 1 Internal MVP Core → Phase 2 Production Readiness → Phase 3 AI and Mobile；原 Step 4–6（认证、权限、用户管理）移到 Phase 2。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 11–12 节。原 Step 11 的 CSV Export 在 Phase 1 改为 Excel `.xlsx` 导出，Step 13 的“Login→…→CSV”演示链路不再适用。本章其余内容（含“Duplicate 最终业务规则可仍 TBC”的完成定义）保留作历史记录，不是 Phase 1 的实施顺序。
+
 **这是下一轮获得实施任务后的顺序，本轮到文档停止。** 所有步骤只接入 Fake，任何真实设备/端口工作不得借用“集成测试”名义提前执行。
 
 | Step | 工作 | 可评审输出 / 完成门槛 |
@@ -823,6 +872,8 @@ Phase 1 完成定义：上述合成测试通过、API/Schema 文档与实现一�
 
 ## 32. Phase 2 On-site Integration Plan
 
+> **2026-10-09 修订（MVP）**：本章的取证与联调方法继续适用，对象改为 SICK Camera 数据流和 Mitsubishi MX Component PLC 适配器，归入新路线的 Phase 2，需单独批准和受控测试。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 3、7、11 节。
+
 1. **现场基线取证**：获得授权后登记 T01–T13；保存 EXE hash、配置、PID/监听、网络方向、原始字节样例和操作者/时间。先观察，避免运行两个抢占同端口的程序。
 2. **接口契约定稿**：明确 Sender、Server/Client 方向、Port、编码、完整帧定义、无效读码、长短连接、Reconnect、ACK、设备消息 ID 及流控。当前没有任何默认协议结论。
 3. **业务/可靠性门槛**：确定 Duplicate scope、Normalization、记录身份、重复后动作、峰值和断网要求。若 ACK 只在 SQL 提交后发送，评估延迟；若要求提前 ACK，必须先定义持久化保障。没有设备消息 ID 时跨重连重发识别可能无法保证，不能用条码去重冒充 transport exactly-once。
@@ -841,7 +892,7 @@ Phase 1 完成定义：上述合成测试通过、API/Schema 文档与实现一�
 |---|---|---|---|
 | Test copy 与现场不一致 | 相同文件版本的两个 EXE hash 不同，输出配置不同 | 现场端口/行为与文档不符 | T01–T04 基线取证；不直接部署现有 EXE |
 | 文档结论超出源码 | 旧规划把 Sender/生产通道当事实 | 依据变量名实现错误 Adapter | 第 3 章降级证据，保留原文不修改 |
-| Duplicate 规则错误或不确定 | 用户明确 scope TBC | 合法重扫被拦、跨客户信息泄漏 | Unconfigured/Test 分离，业务案例签字后再启用 |
+| Duplicate 规则错误或不确定 | ~~用户明确 scope TBC~~ **2026-10-09**：scope 已确认为当前 Factory + Batch；Normalization 规则仍待定（P-09） | 合法重扫被拦、跨客户信息泄漏；同 Batch 重复未被发现（`STV2-SITE-BUG-001`） | 按 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5、14 节实现并保留回归用例 |
 | 并发判重竞态 | 多 Scanner / 多请求未来需要支持 | 同一测试比较域同时出现多个首次接受 | PG 事务锁 + 重查 + 真 DB 并发测试，非进程锁 |
 | 服务/网络单点 | Backend/SQL 初期同机、无持久化客户端队列 | 断网时真实设备不停发送，pending 耗尽 | Phase 1 仅暂停 Fake；生产前决定耐久队列/流控，不夸大保障 |
 | 长期增长与恢复 | 永久保留已确认，量/RPO 未确认 | 磁盘满、备份不可恢复、多年查询超时 | 容量估算、监测、索引测量、restore drill，再考虑分区 |
@@ -868,8 +919,8 @@ Phase 1 完成定义：上述合成测试通过、API/Schema 文档与实现一�
 
 | 优先级 / 负责人 | 问题 | 决策影响 |
 |---|---|---|
-| P0 业务负责人 | Duplicate 的比较范围是什么？是否允许跨 Customer？重扫/返工/重工/同码不同批次怎么办？ | 生产 Policy、候选查询、锁域、Record 身份 |
-| P0 业务负责人 | 重复应只告警、拒收、继续记录还是触发设备动作？ | UI 结果与现场响应；Phase 1 只记录，不控制产线 |
+| ~~P0 业务负责人~~ **已确认 2026-10-09** | Duplicate 的比较范围是什么？是否允许跨 Customer？重扫/返工/重工/同码不同批次怎么办？ | 当前 Factory + Batch；新 Batch 为独立范围。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5 节 |
+| ~~P0 业务负责人~~ **已确认 2026-10-09** | 重复应只告警、拒收、继续记录还是触发设备动作？ | 显示红色并生成一条 M420 Reject 请求。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 4、7 节 |
 | P0 业务负责人 | 大小写、空格、控制字符、前导零、长度、编码规则是什么？ | Normalization/Validation 版本；不能默认去尾符 |
 | P0 设备工程师 | T01–T13 的完整现场证据能否提供，尤其 Sender/Payload/ACK？ | Phase 2 Adapter 与可靠性 |
 | P0 现场运营 / IT | 网络断开、服务器停止时是否必须继续；允许丢失多少、恢复多久？ | 离线队列、ACK、RPO/RTO、部署边界 |
@@ -878,7 +929,7 @@ Phase 1 完成定义：上述合成测试通过、API/Schema 文档与实现一�
 | P1 公司管理员 | Customer Admin 是否以后需要代管用户，允许哪些动作？ | 若变更公司建号基线，需单独委派权限设计 |
 | P1 业务 / IT | 一分钟/秒峰值、每日事件量、历史年限估计、磁盘/备份责任？ | 容量和吞吐验收，索引与归档时机 |
 | P1 业务负责人 | 是否需导入 V1 TXT/CSV；怎样记录缺失字段及旧状态语义？ | 未来单独 Import 项目；不得把 Printed 变为质量合格 |
-| P1 使用方 | CSV 列/编码/时区/前导零/防公式前缀是否接受，是否有下游固定格式？ | 版本化兼容导出，不影响 SQL 原值 |
+| P1 使用方 | CSV 列/编码/时区/前导零/防公式前缀是否接受，是否有下游固定格式？ | 版本化兼容导出，不影响 SQL 原值。**2026-10-09**：MVP 导出为 Excel `.xlsx`，CSV 为延后事项，见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) P-21–P-23 |
 | P1 项目负责人 | 目标仓库、验收负责人、实施分工、依赖更新责任？ | 下一轮创建工程与交付流程 |
 | P2 未来模块负责人 | Print 模板、Printer Adapter、质量反馈、Report/AI 的具体需求？ | 独立范围，不阻塞当前 Fake 核心 |
 
@@ -887,6 +938,8 @@ Phase 1 完成定义：上述合成测试通过、API/Schema 文档与实现一�
 ## 35. Explicit Out-of-Scope Items
 
 ### 35.1 Phase 1 不实现
+
+> **2026-10-09 修订（MVP）**：按新路线，Phase 1 仍不接入任何真实设备，但包含 FakeCamera 与 FakePLC 的逻辑流程。Camera 的**数据流**现为扫描来源；由 Smart Track 自行做视觉质量判定仍不在范围内。云端连接为 Phase 2 可选项，不得成为本地实时判重的依赖。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 11 节。
 
 - Real Scanner Integration、Fixed Real Port、Real Payload Parser、Real TCP framing、Production reconnect、ACK protocol。
 - QDot、Printer、Physical Print Confirmation、Print Quality Detection、Camera/Vision 质量闭环。
