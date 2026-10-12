@@ -1,5 +1,6 @@
 """Standard error response body and the handlers that produce it."""
 
+import logging
 from http import HTTPStatus
 
 from fastapi import FastAPI, Request
@@ -8,7 +9,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.infrastructure.database import DatabaseNotConfiguredError, DatabaseUnavailableError
 from app.infrastructure.logging_setup import correlation_id_var
+
+logger = logging.getLogger("smarttrack.api.errors")
 
 _ERROR_CODES = {
     400: "bad_request",
@@ -69,6 +73,20 @@ async def _validation_exception_handler(
     return error_response(422, "Request validation failed.", details)
 
 
+async def _database_unavailable_handler(request: Request, exc: Exception) -> JSONResponse:
+    # One fixed message for "not configured" and "not reachable": the response
+    # says nothing about the database host, name, user or why it failed. The log
+    # tells the two apart by exception type.
+    logger.error(
+        "Database is not available",
+        exc_info=exc,
+        extra={"fields": {"error_code": "service_unavailable"}},
+    )
+    return error_response(503, "The database is not available.")
+
+
 def register_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(DatabaseNotConfiguredError, _database_unavailable_handler)
+    app.add_exception_handler(DatabaseUnavailableError, _database_unavailable_handler)
     app.add_exception_handler(StarletteHTTPException, _http_exception_handler)
     app.add_exception_handler(RequestValidationError, _validation_exception_handler)

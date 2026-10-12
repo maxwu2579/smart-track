@@ -10,8 +10,10 @@ import os
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, ValidationError, model_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.infrastructure.database import parse_database_url
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -31,6 +33,9 @@ class Settings(BaseSettings):
         env_file=REPO_ROOT / ".env",
         env_file_encoding="utf-8",
         extra="forbid",
+        # A validation error must not quote what was configured (the database
+        # URL carries a password), however the error ends up being printed.
+        hide_input_in_errors=True,
     )
 
     # Required, with no default: a missing or misspelled environment setting
@@ -59,8 +64,18 @@ class Settings(BaseSettings):
     feature_report_enabled: bool = False
     feature_ai_enabled: bool = False
 
-    # Placeholder for a later milestone; M0 never opens a database connection.
+    # Local PostgreSQL URL, credentials included, so it is a secret. There is no
+    # default and no fallback database: when unset, anything that needs the
+    # database fails with DatabaseNotConfiguredError.
     database_url: SecretStr | None = None
+
+    @field_validator("database_url")
+    @classmethod
+    def _check_database_url(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None:
+            # Raises ValueError with fixed text; the URL itself is never quoted.
+            parse_database_url(value)
+        return value
 
     @model_validator(mode="before")
     @classmethod

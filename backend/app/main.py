@@ -16,6 +16,7 @@ from app.api.errors import ErrorResponse, register_error_handlers
 from app.api.middleware import RequestContextMiddleware
 from app.api.router import api_v1_router
 from app.config import ConfigurationError, Settings, load_settings
+from app.infrastructure.database import Database
 from app.infrastructure.logging_setup import configure_logging
 
 logger = logging.getLogger("smarttrack.app")
@@ -27,14 +28,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # No environment logs exception messages; see JsonFormatter.
     configure_logging(settings.log_level, include_stack=not settings.is_production)
 
+    # The application owns the one Database (engine and pool) for its lifetime.
+    # Building it opens no connection, so startup and liveness do not depend on
+    # PostgreSQL being reachable. Nothing is created or migrated at startup.
+    database = Database(settings.database_url) if settings.database_url else None
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.info(
             "Backend starting",
-            extra={"fields": {"environment": settings.environment, "version": __version__}},
+            extra={
+                "fields": {
+                    "environment": settings.environment,
+                    "version": __version__,
+                    "database_configured": database is not None,
+                }
+            },
         )
-        yield
-        logger.info("Backend stopped")
+        try:
+            yield
+        finally:
+            if database is not None:
+                database.dispose()
+            logger.info("Backend stopped")
 
     app = FastAPI(
         title="Smart Track V2 Backend",
@@ -46,6 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         responses={422: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
     )
     app.state.settings = settings
+    app.state.database = database
     app.add_middleware(RequestContextMiddleware)
     register_error_handlers(app)
     app.include_router(api_v1_router)

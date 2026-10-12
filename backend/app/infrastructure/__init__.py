@@ -1,1 +1,1 @@
-"""Infrastructure: logging output now; persistence and security adapters in later milestones."""
+"""Infrastructure: logging output and PostgreSQL access; security adapters in later milestones."""

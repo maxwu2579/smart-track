@@ -1,8 +1,8 @@
 # Smart Track V2
 
-Barcode tracking system: **C# / .NET 10 / WinForms client → HTTPS JSON API → Python / FastAPI backend → PostgreSQL** (database arrives in a later milestone).
+Barcode tracking system: **C# / .NET 10 / WinForms client → HTTPS JSON API → Python / FastAPI backend → PostgreSQL**.
 
-This repository is at the **M0 baseline — Project Foundation, completed** (Phase 0), including the M0.1 hardening and the M0.2 logging foundation: a buildable, testable skeleton with configuration, logging, an API skeleton and tests. It contains no business functionality. The Phase 1 internal MVP is planned and not implemented.
+This repository is at the **M0 baseline — Project Foundation, completed** (Phase 0), including the M0.1 hardening and the M0.2 logging foundation: a buildable, testable skeleton with configuration, logging, an API skeleton and tests. It contains no business functionality. Of the Phase 1 internal MVP, only the PostgreSQL infrastructure (increment 1.1A: connection, sessions, transactions, migration tooling, no application tables) is in place; the rest is planned and not implemented.
 
 The design is defined by the documents in [`docs/architecture/`](docs/architecture/): the architecture, its addendum, and the [MVP requirements and revised roadmap](docs/architecture/SMART_TRACK_V2_MVP_REQUIREMENTS.md), which takes precedence where they differ. The first two were unmodified copies of the reviewed originals at the M0 baseline and have since been amended with pointers to the third. Read them before changing structure. The independent M0 review is [`M0_REVIEW.md`](M0_REVIEW.md); the responses to it and to the follow-up review are [`M0_1_FIX_REPORT.md`](M0_1_FIX_REPORT.md) and [`M0_2_FIX_REPORT.md`](M0_2_FIX_REPORT.md).
 
@@ -28,7 +28,9 @@ SmartTrackV2/
       api/                        # routers, error responses, request middleware
       application/                # use cases (empty in M0)
       domain/                     # barcode rules and policies (empty in M0)
-      infrastructure/             # structured logging (persistence comes later)
+      infrastructure/             # structured logging, PostgreSQL engine/session/transactions
+    alembic.ini                   # migration tooling; holds no connection URL
+    migrations/                   # Alembic environment and revisions
     tests/                        # pytest
   tests/
     SmartTrack.ClientCore.Tests/  # xUnit
@@ -43,7 +45,7 @@ Layer boundaries to preserve: Client UI → ClientCore → Backend API → Appli
 - .NET 10 SDK (10.0.x)
 - Python 3.12 or newer (3.13 is the architecture's target; this milestone was built and verified on 3.12)
 
-No database, scanner, or network access beyond package restore is needed.
+No scanner or network access beyond package restore is needed. PostgreSQL is optional at this stage: the backend starts and the tests run without it (the integration tests are then skipped), and only the database-dependent parts need it. See [Database](#database).
 
 This working copy carries its own SDK in the git-ignored `.dotnet/` folder, so `dotnet` is not on PATH. Use `.\.dotnet\dotnet.exe` wherever a command below says `dotnet`, or install the .NET 10 SDK system-wide.
 
@@ -73,10 +75,45 @@ cd backend
 
 It listens on `http://127.0.0.1:8000` by default.
 
-- Health: `GET http://127.0.0.1:8000/api/v1/health`
+- Health (liveness, never touches the database): `GET http://127.0.0.1:8000/api/v1/health`
+- Readiness (the database answers): `GET http://127.0.0.1:8000/api/v1/health/ready` — `503` when the database is not configured or not reachable
 - Interactive API docs (not served in production): `http://127.0.0.1:8000/docs`
 
 Stop it with Ctrl+C.
+
+## Database
+
+The backend uses a local PostgreSQL through SQLAlchemy 2 and psycopg 3. Installing PostgreSQL, creating the database and creating its login are manual steps; nothing in this repository installs a service, creates or drops a database, or migrates one at startup.
+
+Configure it in the git-ignored `.env`:
+
+```text
+SMARTTRACK_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/DATABASE
+```
+
+- Only `postgresql://` and `postgresql+psycopg://` URLs with a host, a database name and (if given) a port from 1 to 65535 are accepted. Anything else stops startup. There is no SQLite or in-memory fallback.
+- The URL is a secret. It is masked wherever settings are printed, and it never appears in an error message, an API response or a log line.
+- Without it the backend still starts and `/health` answers; anything that needs the database fails with a clear error and `/health/ready` returns `503`.
+- Starting the backend opens no connection. The application owns one connection pool and closes it at shutdown.
+
+Migrations are run explicitly, from the `backend` directory:
+
+```powershell
+.\.venv\Scripts\python.exe -m alembic upgrade head        # apply
+.\.venv\Scripts\python.exe -m alembic upgrade head --sql  # print the SQL, connect to nothing
+```
+
+The only revision so far is an empty baseline: it creates Alembic's `alembic_version` table and no application table.
+
+Code that needs the database uses `Database.transaction()` (`app/infrastructure/database.py`). What the caller knows afterwards:
+
+| Result | Meaning |
+|---|---|
+| The block exits normally | The commit was acknowledged; the work is saved. |
+| `DatabaseCommitOutcomeUnknownError` | The commit was sent and no definite answer came back (for example the connection dropped). The work **may or may not** be saved. |
+| Any other exception | Nothing was saved: the block raised, the server rejected the commit (`DatabaseTransactionError`), or the connection was lost before the commit was sent (`DatabaseUnavailableError`). |
+
+An unknown outcome is never reported as "not saved" and nothing is retried automatically. Future scan workflows must write a stable event ID with their data and, after an unknown outcome, look that ID up in the database before deciding whether to retry.
 
 ## Client
 
@@ -100,7 +137,30 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-All tests use synthetic data. HTTP tests use in-memory transports; the file-logger tests write to a throw-away folder under the user's temp directory. No test opens a network connection, touches equipment, or contacts a real service.
+All tests use synthetic data. HTTP tests use in-memory transports; the file-logger tests write to a throw-away folder under the user's temp directory. No test touches equipment or contacts a real service. The only network activity is on the local machine: the database failure tests try to connect to a loopback port nothing listens on.
+
+The PostgreSQL integration tests (`backend/tests/test_database_integration.py`) create and drop schema objects, so they are skipped unless `STV2_TEST_DATABASE_URL` is set, and they refuse to run unless all of these hold:
+
+- `SMARTTRACK_ENVIRONMENT` is set to `test` in the same terminal;
+- the host is the local machine and the database name ends with `_test`;
+- the database name does not look like a development or production database (`smarttrack_dev` is always refused);
+- the role is a dedicated test role, not `postgres` and not a superuser;
+- the target is not the database the application is configured to use (`SMARTTRACK_DATABASE_URL` in the environment or in `.env`).
+
+To set the URL for the current PowerShell session without the password appearing on screen or in the command history, from the `backend` directory:
+
+```powershell
+$secure = Read-Host "Password for smarttrack_test_user" -AsSecureString
+$plain  = [System.Net.NetworkCredential]::new("", $secure).Password
+$env:STV2_TEST_DATABASE_URL = "postgresql://smarttrack_test_user:$([uri]::EscapeDataString($plain))@127.0.0.1:5432/smarttrack_integration_test"
+$env:SMARTTRACK_ENVIRONMENT = "test"
+Remove-Variable secure, plain
+.\.venv\Scripts\python.exe -m pytest -rs
+```
+
+The two variables last until that terminal is closed. Never put the test password in a file in this repository. If the role's password is stored in the PostgreSQL password file (`%APPDATA%\postgresql\pgpass.conf`), the URL can omit it: `postgresql://smarttrack_test_user@127.0.0.1:5432/smarttrack_integration_test`.
+
+A run that reports these tests as skipped has not verified anything against PostgreSQL.
 
 ## Configuration
 
@@ -119,7 +179,7 @@ Read from `SMARTTRACK_*` environment variables, then a `.env` file in the reposi
 | `SMARTTRACK_SCAN_AUTH_MODE` | `operator_session` | only supported value; device authentication is a separate, future concept |
 | `SMARTTRACK_SCANNER_MODE` | `fake` | only supported value |
 | `SMARTTRACK_FEATURE_PRINT_ENABLED`, `..._REPORT_ENABLED`, `..._AI_ENABLED` | `false` | must stay `false`; the modules do not exist |
-| `SMARTTRACK_DATABASE_URL` | unset | placeholder, unused in M0, masked wherever settings are printed |
+| `SMARTTRACK_DATABASE_URL` | unset | local PostgreSQL URL (`postgresql://…`); a secret, masked wherever settings are printed; no fallback database. See [Database](#database) |
 
 Configuration fails closed:
 
@@ -207,11 +267,12 @@ A local Git repository exists in this directory with no remote. `.gitignore` exc
 - Client dependency injection, layered configuration with validation, bounded background file logging, clean shutdown
 - FastAPI application with `/api/v1` prefix, `GET /api/v1/health`, fail-closed central configuration, structured logging that never records exception text, standard error responses, correlation IDs, startup/shutdown hooks
 - Reserved configuration boundaries for installation identity, deployment model, license authority, scan authentication mode, scanner mode and feature availability
+- PostgreSQL infrastructure (Phase 1.1A): validated database URL, one application-owned engine, session and transaction helpers with an explicit "commit outcome unknown" result, credential-free database errors, a readiness endpoint, Alembic with an empty baseline revision
 - pytest and xUnit suites
 
 ## What it does not include
 
-Database tables or migrations, authentication, users and roles, permissions, customer licenses and entitlements, device authentication, the scanner abstraction and fake scanner, real scanner integration, barcode validation, duplicate detection, batches, scan events, barcode records, camera or PLC communication, reject requests, history, Excel or CSV export, print, reports, AI, Tailscale or any production deployment.
+Application database tables (the only migration is an empty baseline), authentication, users and roles, permissions, customer licenses and entitlements, device authentication, the scanner abstraction and fake scanner, real scanner integration, barcode validation, duplicate detection, batches, scan events, barcode records, camera or PLC communication, reject requests, history, Excel or CSV export, print, reports, AI, Tailscale or any production deployment.
 
 ## Known limitations
 
@@ -222,6 +283,8 @@ Database tables or migrations, authentication, users and roles, permissions, cus
 - `production` cannot be meaningfully run: the only supported scanner mode is `fake` and no production values exist in this repository.
 - The backend test client emits a deprecation warning from Starlette about `httpx`; tests pass. Revisit when dependencies are next updated.
 - Python dependencies are pinned at the top level only; there is no full lock file yet.
+- The database layer has been exercised against a real PostgreSQL only if the integration tests were run with `STV2_TEST_DATABASE_URL`; they are skipped otherwise.
+- When a migration cannot connect or fails, the Alembic command line prints one `FAILED:` line with fixed text (for a failed migration, the error type and SQLSTATE) and no traceback. The driver's own message is not shown; reproduce under a debugger to see it.
 
 ## Roadmap
 
