@@ -38,6 +38,13 @@ CONFIGURATION_ROUTES = [
     ("GET", f"/api/v1/products/{PRODUCT_ID}/barcode-profile-versions", None),
     ("GET", f"/api/v1/products/{PRODUCT_ID}/barcode-profile-versions/1", None),
     ("POST", f"/api/v1/products/{PRODUCT_ID}/barcode-profile-versions", PROFILE),
+    # Batch routes (Phase 1.1C).
+    ("POST", f"/api/v1/factories/{PRODUCT_ID}/batches", {"code": "B1"}),
+    ("GET", f"/api/v1/factories/{PRODUCT_ID}/batches", None),
+    ("GET", f"/api/v1/batches/{PRODUCT_ID}", None),
+    ("PUT", f"/api/v1/batches/{PRODUCT_ID}/products/{PRODUCT_ID}", None),
+    ("GET", f"/api/v1/batches/{PRODUCT_ID}/products", None),
+    ("GET", f"/api/v1/products/{PRODUCT_ID}/batches", None),
 ]
 
 LOOPBACK_HOSTS = ["127.0.0.1", "127.0.0.2", "127.255.255.254", "::1", "::ffff:127.0.0.1"]

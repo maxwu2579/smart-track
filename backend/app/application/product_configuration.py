@@ -64,7 +64,7 @@ class DuplicateCodeError(ProductConfigurationError):
         super().__init__("A record with this code already exists.")
 
 
-def _flush_new_code(session: Session) -> None:
+def flush_new_code(session: Session) -> None:
     """Sends the pending INSERT; a unique violation becomes DuplicateCodeError."""
     try:
         session.flush()
@@ -81,7 +81,7 @@ def create_factory(database: Database, *, code: str, name: str) -> Factory:
     factory = Factory(code=validate_code(code), name=validate_name(name))
     with database.transaction() as session:
         session.add(factory)
-        _flush_new_code(session)
+        flush_new_code(session)
     return factory
 
 
@@ -108,7 +108,7 @@ def create_product(database: Database, *, factory_id: uuid.UUID, code: str, name
         if session.get(Factory, factory_id) is None:
             raise FactoryNotFoundError()
         session.add(product)
-        _flush_new_code(session)
+        flush_new_code(session)
     return product
 
 

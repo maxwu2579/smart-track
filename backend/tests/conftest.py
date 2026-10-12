@@ -5,12 +5,14 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
+from sqlalchemy import text
 
 from app.config import Settings
 from app.infrastructure.database import Database, DatabaseUnavailableError
 from app.main import create_app
 from tests.database_support import (
     APPLICATION_DATABASE_URLS,
+    APPLICATION_TABLES,
     PROCESS_ENVIRONMENT,
     TEST_DATABASE_URL,
     UnsafeTestDatabaseError,
@@ -122,3 +124,51 @@ def integration_database() -> Iterator[Database]:
         )
     yield db
     db.dispose()
+
+
+def default_schema_tables(database: Database) -> set[str]:
+    with database.session() as session:
+        return set(
+            session.execute(
+                text("SELECT tablename FROM pg_tables WHERE schemaname = current_schema()")
+            ).scalars()
+        )
+
+
+@pytest.fixture(scope="module")
+def migrated_database(integration_database: Database) -> Iterator[Database]:
+    """The guarded test database with every migration applied, for one test module.
+
+    Refuses to start if migration history or application tables are already
+    there, and removes everything it created at the end.
+    """
+    from alembic import command
+
+    from tests.test_migrations import alembic_config
+
+    database = integration_database
+    before = default_schema_tables(database)
+    if before & ({"alembic_version"} | set(APPLICATION_TABLES)):
+        pytest.fail(
+            "Refusing to run: the test database already holds migration history or"
+            " application tables. It is not a clean test database.",
+            pytrace=False,
+        )
+    settings = Settings(_env_file=None, environment="test", database_url=TEST_DATABASE_URL)
+    try:
+        command.upgrade(alembic_config(settings), "head")
+        yield database
+    finally:
+        with database.transaction() as session:
+            session.execute(
+                text(f"DROP TABLE IF EXISTS {', '.join(APPLICATION_TABLES)}, alembic_version")
+            )
+    assert default_schema_tables(database) == before
+
+
+@pytest.fixture
+def clean_database(migrated_database: Database) -> Iterator[Database]:
+    """The migrated test database; every application table is emptied after the test."""
+    yield migrated_database
+    with migrated_database.transaction() as session:
+        session.execute(text(f"TRUNCATE {', '.join(APPLICATION_TABLES)}"))

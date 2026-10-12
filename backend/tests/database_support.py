@@ -142,6 +142,16 @@ def configured_application_urls() -> list[str | None]:
     return [os.environ.get(APPLICATION_URL_VARIABLE), from_file]
 
 
+# Every application table, children before parents: the order in which the
+# integration tests may drop or empty them (in the guarded test database only).
+APPLICATION_TABLES = (
+    "batch_products",
+    "batches",
+    "barcode_profile_versions",
+    "products",
+    "factories",
+)
+
 # Captured at import, before any fixture removes SMARTTRACK_* from the environment.
 TEST_DATABASE_URL = os.environ.get(TEST_URL_VARIABLE)
 PROCESS_ENVIRONMENT = os.environ.get(ENVIRONMENT_VARIABLE)

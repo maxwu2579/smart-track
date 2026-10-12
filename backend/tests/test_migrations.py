@@ -40,16 +40,40 @@ def test_alembic_ini_holds_no_connection_url() -> None:
 def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     scripts = ScriptDirectory.from_config(alembic_config())
 
-    assert scripts.get_heads() == ["0002"]
+    assert scripts.get_heads() == ["0003"]
     assert scripts.get_bases() == ["0001"]
     assert scripts.get_revision("0001").down_revision is None
     assert scripts.get_revision("0002").down_revision == "0001"
+    assert scripts.get_revision("0003").down_revision == "0002"
 
 
 def test_only_the_reviewed_tables_are_defined() -> None:
-    # Factory, Product and profile versions (1.1B). No Batch, Duplicate, scan,
-    # Reject request or History table exists yet.
-    assert set(Base.metadata.tables) == {"factories", "products", "barcode_profile_versions"}
+    # Factory, Product and profile versions (1.1B); Batch and its Product
+    # association (1.1C). No Duplicate, scan, Reject request or History table.
+    assert set(Base.metadata.tables) == {
+        "factories",
+        "products",
+        "barcode_profile_versions",
+        "batches",
+        "batch_products",
+    }
+
+
+def test_batch_tables_hold_no_lifecycle_duplicate_or_profile_columns() -> None:
+    # Undecided or out-of-scope behaviour is not modelled: no Batch status, no
+    # Barcode or Duplicate key per Batch, no profile version on the association.
+    assert set(Base.metadata.tables["batches"].columns.keys()) == {
+        "id",
+        "factory_id",
+        "code",
+        "created_at",
+    }
+    assert set(Base.metadata.tables["batch_products"].columns.keys()) == {
+        "batch_id",
+        "product_id",
+        "factory_id",
+        "created_at",
+    }
 
 
 def test_offline_upgrade_generates_sql_without_any_database() -> None:
@@ -60,10 +84,10 @@ def test_offline_upgrade_generates_sql_without_any_database() -> None:
     sql = config.output_buffer.getvalue()
     assert "CREATE TABLE alembic_version" in sql
     assert "INSERT INTO alembic_version (version_num) VALUES ('0001')" in sql
-    for table in ("factories", "products", "barcode_profile_versions"):
+    for table in ("factories", "products", "barcode_profile_versions", "batches", "batch_products"):
         assert f"CREATE TABLE {table} (" in sql
-    # Alembic's bookkeeping table and the three 1.1B tables; nothing else.
-    assert sql.count("CREATE TABLE") == 4
+    # Alembic's bookkeeping table and the five application tables; nothing else.
+    assert sql.count("CREATE TABLE") == 6
     assert "DROP " not in sql
 
 
@@ -76,8 +100,8 @@ def test_profile_limits_are_required_and_have_no_default_in_the_schema() -> None
     assert "min_camera_score NUMERIC NOT NULL" in sql
     assert "expected_camera_count INTEGER NOT NULL" in sql
     # The only column defaults are the creation timestamps.
-    assert sql.count(" DEFAULT ") == 3
-    assert sql.count("created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 3
+    assert sql.count(" DEFAULT ") == 5
+    assert sql.count("created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 5
 
 
 def test_offline_downgrade_drops_only_the_1_1b_tables() -> None:
@@ -89,6 +113,20 @@ def test_offline_downgrade_drops_only_the_1_1b_tables() -> None:
     assert sql.count("DROP TABLE") == 3
     for table in ("barcode_profile_versions", "products", "factories"):
         assert f"DROP TABLE {table};" in sql
+
+
+def test_offline_downgrade_of_the_batch_revision_touches_nothing_else() -> None:
+    config = alembic_config()
+
+    command.downgrade(config, "0003:0002", sql=True)
+
+    sql = config.output_buffer.getvalue()
+    assert sql.count("DROP TABLE") == 2
+    for table in ("batch_products", "batches"):
+        assert f"DROP TABLE {table};" in sql
+    assert "ALTER TABLE products DROP CONSTRAINT uq_products_id_factory_id;" in sql
+    for kept in ("factories", "barcode_profile_versions"):
+        assert kept not in sql
 
 
 def test_online_upgrade_refuses_to_run_without_a_database_url() -> None:

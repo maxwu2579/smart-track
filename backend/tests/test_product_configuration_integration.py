@@ -4,8 +4,8 @@ Skipped unless STV2_TEST_DATABASE_URL is set. The database is reached only
 through the guarded `integration_database` fixture (tests/conftest.py), which
 refuses anything but the dedicated local test database.
 
-The module applies every migration to the default schema once, empties the three
-tables after each test, and removes the schema again at the end. It refuses to
+The module applies every migration to the default schema once, empties the
+application tables after each test, and removes the schema again at the end. It refuses to
 start if migration history or application tables are already present. Synthetic
 data only.
 """
@@ -16,61 +16,25 @@ from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 
 import pytest
-from alembic import command
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.application import product_configuration as use_cases
-from app.config import Settings
 from app.infrastructure.database import Database
 from tests.conftest import loopback_client
 from tests.database_support import TEST_DATABASE_URL
-from tests.test_migrations import alembic_config
 
 pytestmark = pytest.mark.skipif(
     not TEST_DATABASE_URL,
     reason="PostgreSQL integration not verified: STV2_TEST_DATABASE_URL is not set",
 )
 
-TABLES = ("barcode_profile_versions", "products", "factories")
-
-
-def _default_schema_tables(database: Database) -> set[str]:
-    with database.session() as session:
-        return set(
-            session.execute(
-                text("SELECT tablename FROM pg_tables WHERE schemaname = current_schema()")
-            ).scalars()
-        )
-
-
-@pytest.fixture(scope="module")
-def migrated(integration_database: Database) -> Iterator[Database]:
-    database = integration_database
-    before = _default_schema_tables(database)
-    if before & ({"alembic_version"} | set(TABLES)):
-        pytest.fail(
-            "Refusing to run: the test database already holds migration history or"
-            " application tables. It is not a clean test database.",
-            pytrace=False,
-        )
-    settings = Settings(_env_file=None, environment="test", database_url=TEST_DATABASE_URL)
-    try:
-        command.upgrade(alembic_config(settings), "head")
-        yield database
-    finally:
-        with database.transaction() as session:
-            session.execute(text(f"DROP TABLE IF EXISTS {', '.join(TABLES)}, alembic_version"))
-    assert _default_schema_tables(database) == before
-
-
 @pytest.fixture
-def database(migrated: Database) -> Iterator[Database]:
-    yield migrated
-    with migrated.transaction() as session:
-        session.execute(text(f"TRUNCATE {', '.join(TABLES)}"))
+def database(clean_database: Database) -> Database:
+    # Migrated, guarded and emptied after each test: see tests/conftest.py.
+    return clean_database
 
 
 def _factory(database: Database, code: str = "F1") -> uuid.UUID:

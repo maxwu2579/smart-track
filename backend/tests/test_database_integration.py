@@ -43,7 +43,12 @@ from app.infrastructure.database import (
 )
 from app.infrastructure import models  # noqa: F401  (registers the tables on Base.metadata)
 from app.infrastructure.orm_base import Base
-from tests.database_support import DB_PASSWORD, TEST_DATABASE_URL, full_exception_text
+from tests.database_support import (
+    APPLICATION_TABLES,
+    DB_PASSWORD,
+    TEST_DATABASE_URL,
+    full_exception_text,
+)
 from tests.test_migrations import alembic_config
 
 pytestmark = pytest.mark.skipif(
@@ -268,7 +273,9 @@ def test_readiness_is_200_when_postgresql_answers(
     assert response.json() == {"status": "ready"}
 
 
-APPLICATION_TABLES = {"factories", "products", "barcode_profile_versions"}
+TABLES_1_1B = {"factories", "products", "barcode_profile_versions"}
+TABLES_1_1C = {"batches", "batch_products"}
+ALL_TABLES = TABLES_1_1B | TABLES_1_1C
 
 
 def test_migrations_apply_and_revert(database: Database) -> None:
@@ -287,7 +294,7 @@ def test_migrations_apply_and_revert(database: Database) -> None:
             return list(session.execute(text("SELECT version_num FROM alembic_version")).scalars())
 
     before = default_schema_tables()
-    if before & ({"alembic_version"} | APPLICATION_TABLES):
+    if before & ({"alembic_version"} | ALL_TABLES):
         pytest.fail(
             "Refusing to run: the test database already holds migration history or"
             " application tables. It is not a clean test database.",
@@ -296,22 +303,38 @@ def test_migrations_apply_and_revert(database: Database) -> None:
 
     try:
         command.upgrade(alembic_config(settings), "head")
-        assert applied_revisions() == ["0002"]
-        assert default_schema_tables() - before == {"alembic_version"} | APPLICATION_TABLES
+        assert applied_revisions() == ["0003"]
+        assert default_schema_tables() - before == {"alembic_version"} | ALL_TABLES
 
         # The models and the migration describe the same schema.
         with database.engine.connect() as connection:
             differences = compare_metadata(MigrationContext.configure(connection), Base.metadata)
         assert differences == []
 
-        # One step back: the 1.1B tables are gone, the baseline remains.
+        # One step back: the Batch tables are gone, the 1.1B tables remain.
+        command.downgrade(alembic_config(settings), "0002")
+        assert applied_revisions() == ["0002"]
+        assert default_schema_tables() - before == {"alembic_version"} | TABLES_1_1B
+        with database.engine.connect() as connection:
+            constraints = set(
+                connection.execute(
+                    text(
+                        "SELECT conname FROM pg_constraint"
+                        " WHERE conrelid = 'products'::regclass AND contype = 'u'"
+                    )
+                ).scalars()
+            )
+        # The constraint added for the association is removed again.
+        assert constraints == {"uq_products_factory_id_code"}
+
+        # A second step back: the 1.1B tables are gone, the baseline remains.
         command.downgrade(alembic_config(settings), "0001")
         assert applied_revisions() == ["0001"]
         assert default_schema_tables() - before == {"alembic_version"}
 
         # And forward again, from the baseline.
         command.upgrade(alembic_config(settings), "head")
-        assert default_schema_tables() - before == {"alembic_version"} | APPLICATION_TABLES
+        assert default_schema_tables() - before == {"alembic_version"} | ALL_TABLES
 
         command.downgrade(alembic_config(settings), "base")
         assert applied_revisions() == []
@@ -320,10 +343,7 @@ def test_migrations_apply_and_revert(database: Database) -> None:
         # Leaves the test database as it was found.
         with database.transaction() as session:
             session.execute(
-                text(
-                    "DROP TABLE IF EXISTS barcode_profile_versions, products, factories,"
-                    " alembic_version"
-                )
+                text(f"DROP TABLE IF EXISTS {', '.join(APPLICATION_TABLES)}, alembic_version")
             )
 
     assert default_schema_tables() == before

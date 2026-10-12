@@ -2,7 +2,7 @@
 
 Barcode tracking system: **C# / .NET 10 / WinForms client → HTTPS JSON API → Python / FastAPI backend → PostgreSQL**.
 
-This repository is at the **M0 baseline — Project Foundation, completed** (Phase 0), including the M0.1 hardening and the M0.2 logging foundation: a buildable, testable skeleton with configuration, logging, an API skeleton and tests. It contains no business functionality. Of the Phase 1 internal MVP, two increments are in place: the PostgreSQL infrastructure (1.1A: connection, sessions, transactions, migration tooling) and the configuration records (1.1B: Factory, Product and versioned Product Barcode Profile, with their tables and endpoints). The rest is planned and not implemented.
+This repository is at the **M0 baseline — Project Foundation, completed** (Phase 0), including the M0.1 hardening and the M0.2 logging foundation: a buildable, testable skeleton with configuration, logging, an API skeleton and tests. It contains no business functionality. Of the Phase 1 internal MVP, three increments are in place: the PostgreSQL infrastructure (1.1A: connection, sessions, transactions, migration tooling), the configuration records (1.1B: Factory, Product and versioned Product Barcode Profile, with their tables and endpoints) and Batch records with their Product associations (1.1C). The rest is planned and not implemented.
 
 The design is defined by the documents in [`docs/architecture/`](docs/architecture/): the architecture, its addendum, and the [MVP requirements and revised roadmap](docs/architecture/SMART_TRACK_V2_MVP_REQUIREMENTS.md), which takes precedence where they differ. The first two were unmodified copies of the reviewed originals at the M0 baseline and have since been amended with pointers to the third. Read them before changing structure. The independent M0 review is [`M0_REVIEW.md`](M0_REVIEW.md); the responses to it and to the follow-up review are [`M0_1_FIX_REPORT.md`](M0_1_FIX_REPORT.md) and [`M0_2_FIX_REPORT.md`](M0_2_FIX_REPORT.md).
 
@@ -109,6 +109,7 @@ Revisions so far:
 |---|---|
 | `0001` | Empty baseline: Alembic's `alembic_version` table and no application table. |
 | `0002` | `factories`, `products` and `barcode_profile_versions` (Phase 1.1B). Downgrading it drops the three tables with their rows. |
+| `0003` | `batches` and `batch_products` (Phase 1.1C), plus a unique constraint on `products (id, factory_id)` that the association refers to. Downgrading it drops the two tables with their rows and removes that constraint. |
 
 ### Product configuration (Phase 1.1B)
 
@@ -133,7 +134,7 @@ Endpoints, under `/api/v1`:
 | `GET /products/{product_id}/barcode-profile-versions`, `GET .../barcode-profile-versions/{version_number}` | List versions, read one |
 | `GET /products/{product_id}/barcode-profile` | The version in force; `404` when the Product has none |
 
-These endpoints have no authentication, because authentication arrives in Phase 2. Until then they are restricted to this machine:
+The product configuration endpoints above and the Batch endpoints below have no authentication, because authentication arrives in Phase 2. Until then they are restricted to this machine:
 
 - **Production:** the endpoints are not mounted at all.
 - **Development and test, configuration:** `SMARTTRACK_HOST` must be a loopback IP address. `0.0.0.0`, a LAN address or a host name (including `localhost`) stops startup.
@@ -142,6 +143,31 @@ These endpoints have no authentication, because authentication arrives in Phase 
 This is not authentication. Any program or user on the same machine can use the endpoints, and a reverse proxy, port forward or tunnel on the same machine that relays outside traffic to the backend makes that traffic look local. Do not put one in front of a development or test backend.
 
 Several design points behind these endpoints are proposals awaiting owner approval (one Factory per Product, append-only versions, the identifying `code`, the numeric limits); see the MVP requirements, section 6 and items P-04, P-11 and P-32.
+
+### Batches (Phase 1.1C)
+
+| Table | Holds | Rules enforced by the database |
+|---|---|---|
+| `batches` | `factory_id`, `code` | belongs to one Factory; `code` unique within its Factory; no blank or padded code |
+| `batch_products` | `batch_id`, `product_id`, `factory_id` | one row per Batch and Product; both must belong to the same Factory; neither end can be removed or moved to another Factory while the row exists |
+
+- A Factory has many Batches. A Batch can be associated with several Products, and a Product with several Batches.
+- The association names no profile version. Each Product keeps its own versioned Barcode Profile, and a Batch is never tied to one Product or one profile.
+- A Batch has no status. Opening, closing and reopening a Batch, how many may be open, and what happens to a scan when none is open are undecided (MVP requirements, P-12 and P-13) and are not implemented.
+- The association is a record only. Whether it limits which Products may be scanned in a Batch is undecided (P-12); nothing enforces it.
+- Records can be created and read, and a Product can be added to a Batch. There is no update, no removal of an association and no delete.
+- A Batch has no effect on Barcode uniqueness. No Duplicate key exists yet, and none will be scoped by Batch.
+
+Endpoints, under `/api/v1`, with the same restrictions as the configuration endpoints (not mounted in production, loopback connections only):
+
+| Method and path | Purpose |
+|---|---|
+| `POST /factories/{factory_id}/batches`, `GET /factories/{factory_id}/batches`, `GET /batches/{batch_id}` | Create, list, read a Batch |
+| `PUT /batches/{batch_id}/products/{product_id}` | Associate a Product with a Batch. Safe to repeat: `201` when new, `200` when it already existed; `409` (`product_factory_mismatch`) for a Product of another Factory |
+| `GET /batches/{batch_id}/products` | Products associated with a Batch |
+| `GET /products/{product_id}/batches` | Batches a Product is associated with |
+
+Proposals in this increment that await owner approval: the Batch `code` being unique per Factory, and a Batch being limited to Products of its own Factory.
 
 Code that needs the database uses `Database.transaction()` (`app/infrastructure/database.py`). What the caller knows afterwards:
 
@@ -307,11 +333,12 @@ A local Git repository exists in this directory with no remote. `.gitignore` exc
 - Reserved configuration boundaries for installation identity, deployment model, license authority, scan authentication mode, scanner mode and feature availability
 - PostgreSQL infrastructure (Phase 1.1A): validated database URL, one application-owned engine, session and transaction helpers with an explicit "commit outcome unknown" result, credential-free database errors, a readiness endpoint, Alembic with an empty baseline revision
 - Product configuration (Phase 1.1B): Factory, Product and versioned Product Barcode Profile tables (revision `0002`), value rules, create/read use cases and endpoints, not mounted in production
+- Batches (Phase 1.1C): Batch and Batch/Product association tables (revision `0003`), create/read use cases, an idempotent association endpoint, the same access restrictions
 - pytest and xUnit suites
 
 ## What it does not include
 
-Any table beyond Factory, Product and Barcode Profile versions, updating or deleting configuration records, Barcode format options, selecting the Product of a scan, authentication, users and roles, permissions, customer licenses and entitlements, device authentication, the scanner abstraction and fake scanner, real scanner integration, barcode validation, duplicate detection, batches, scan events, barcode records, camera or PLC communication, reject requests, history, Excel or CSV export, print, reports, AI, Tailscale or any production deployment.
+Any table beyond Factory, Product, Barcode Profile versions, Batch and the Batch/Product association; updating or deleting any of those records; Batch lifecycle (open, close, reopen, current Batch); Barcode format options; selecting the Product or Batch of a scan; authentication, users and roles, permissions, customer licenses and entitlements, device authentication, the scanner abstraction and fake scanner, real scanner integration, barcode validation, duplicate detection, scan events, barcode records, camera or PLC communication, reject requests, history, Excel or CSV export, print, reports, AI, Tailscale or any production deployment.
 
 ## Known limitations
 
@@ -333,7 +360,7 @@ The proposed revised roadmap is MVP-first. It is defined in [`docs/architecture/
 | Phase | Content | State |
 |---|---|---|
 | 0 | M0 foundation and baseline | Completed |
-| 1 — Internal MVP Core | Factory, Product and versioned per-Product Barcode Profile, Batch lifecycle, local PostgreSQL, FakeCamera and parsing, Score / Count validation against the Product's profile, global Duplicate detection (unique Barcodes across Products, Batches and Factories in the customer database, as defined in section 5.1 of the MVP requirements), NO_READ handling, FakePLC and logical Reject request flow, History ON/OFF, History query with colour status, Excel export | Increments 1.1A (PostgreSQL infrastructure) and 1.1B (Factory, Product, Barcode Profile versions) done; nothing else started |
+| 1 — Internal MVP Core | Factory, Product and versioned per-Product Barcode Profile, Batch lifecycle, local PostgreSQL, FakeCamera and parsing, Score / Count validation against the Product's profile, global Duplicate detection (unique Barcodes across Products, Batches and Factories in the customer database, as defined in section 5.1 of the MVP requirements), NO_READ handling, FakePLC and logical Reject request flow, History ON/OFF, History query with colour status, Excel export | Increments 1.1A (PostgreSQL infrastructure), 1.1B (Factory, Product, Barcode Profile versions) and 1.1C (Batch records and Product associations, without lifecycle) done; nothing else started |
 | 2 — Production Readiness | Authentication, roles and permissions, customer licence and entitlements, production device identity, real Camera / PLC integration and safety verification, optional customer-configured cloud storage or cloud SQL, connection and sync | Not started |
 | 3 — AI and Mobile | Local AI Server, summary and anomaly reports, read-only mobile monitoring | Not started |
 
