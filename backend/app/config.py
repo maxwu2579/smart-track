@@ -6,6 +6,7 @@ be named explicitly, and unknown SMARTTRACK_* names or unsupported values stop
 startup instead of falling back to a default.
 """
 
+import ipaddress
 import os
 from pathlib import Path
 from typing import Literal
@@ -27,6 +28,24 @@ class ConfigurationError(Exception):
     """Configuration is invalid. The message never contains configured values."""
 
 
+def is_loopback_address(value: object) -> bool:
+    """True only for a literal loopback IP address: 127.0.0.0/8 or ::1.
+
+    Host names are not accepted, `localhost` included: what a name resolves to
+    is decided outside this application. The wildcard addresses (0.0.0.0, ::)
+    are not loopback.
+    """
+    if not isinstance(value, str):
+        return False
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return address.is_loopback
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix=ENV_PREFIX,
@@ -43,8 +62,10 @@ class Settings(BaseSettings):
     environment: Literal["development", "test", "production"]
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
-    # Local development bind address. Production values are deployment-specific
-    # and are never defaulted here.
+    # Bind address. In development and test it must be a loopback IP address,
+    # because those environments serve endpoints that have no authentication
+    # yet (see _check_supported). Production values are deployment-specific and
+    # are never defaulted here.
     host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
 
@@ -104,6 +125,13 @@ class Settings(BaseSettings):
                 )
         if self.environment == "production" and not self.installation_id:
             raise ValueError("installation_id is required when environment is production")
+        if self.environment != "production" and not is_loopback_address(self.host):
+            # Development and test mount configuration endpoints without
+            # authentication; they must not be reachable from another machine.
+            raise ValueError(
+                "host must be a loopback IP address (127.0.0.1 or ::1) when environment is"
+                " development or test: unauthenticated endpoints are served there"
+            )
         return self
 
     @property

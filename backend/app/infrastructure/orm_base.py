@@ -1,7 +1,7 @@
-"""Declarative base shared by all future ORM models, and by Alembic autogenerate.
+"""Declarative base shared by all ORM models, and by Alembic autogenerate.
 
-No table is defined yet. Models are added by later milestones, each with its own
-reviewed migration.
+The models are in `app.infrastructure.models`. Each increment adds its tables
+with its own reviewed migration.
 """
 
 from sqlalchemy import MetaData

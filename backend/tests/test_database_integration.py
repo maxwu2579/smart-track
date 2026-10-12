@@ -16,8 +16,8 @@ Before anything is created or dropped, the target is checked twice
   a superuser.
 
 The tests work inside a schema they create and drop, except the migration test,
-which applies and removes the (empty) baseline in the default schema and refuses
-to start if migration history is already present there. Synthetic data only.
+which applies and removes every revision in the default schema and refuses to
+start if migration history or application tables are already present there. Synthetic data only.
 """
 
 import uuid
@@ -25,6 +25,8 @@ from collections.abc import Callable, Iterator
 
 import pytest
 from alembic import command
+from alembic.autogenerate import compare_metadata
+from alembic.migration import MigrationContext
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
@@ -39,16 +41,9 @@ from app.infrastructure.database import (
     DatabaseUnavailableError,
     parse_database_url,
 )
-from tests.database_support import (
-    APPLICATION_DATABASE_URLS,
-    DB_PASSWORD,
-    PROCESS_ENVIRONMENT,
-    TEST_DATABASE_URL,
-    UnsafeTestDatabaseError,
-    check_connected_target,
-    check_integration_target,
-    full_exception_text,
-)
+from app.infrastructure import models  # noqa: F401  (registers the tables on Base.metadata)
+from app.infrastructure.orm_base import Base
+from tests.database_support import DB_PASSWORD, TEST_DATABASE_URL, full_exception_text
 from tests.test_migrations import alembic_config
 
 pytestmark = pytest.mark.skipif(
@@ -58,31 +53,9 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.fixture(scope="module")
-def database() -> Iterator[Database]:
-    assert TEST_DATABASE_URL is not None
-    try:
-        target = check_integration_target(
-            TEST_DATABASE_URL,
-            environment=PROCESS_ENVIRONMENT,
-            application_urls=APPLICATION_DATABASE_URLS,
-        )
-    except UnsafeTestDatabaseError as exc:
-        pytest.fail(f"Refusing to run PostgreSQL integration tests: {exc}.", pytrace=False)
-
-    db = Database(TEST_DATABASE_URL)
-    try:
-        check_connected_target(db, target)
-    except UnsafeTestDatabaseError as exc:
-        db.dispose()
-        pytest.fail(f"Refusing to run PostgreSQL integration tests: {exc}.", pytrace=False)
-    except DatabaseUnavailableError:
-        db.dispose()
-        pytest.fail(
-            "The PostgreSQL test database could not be reached with the configured role.",
-            pytrace=False,
-        )
-    yield db
-    db.dispose()
+def database(integration_database: Database) -> Database:
+    # The guard lives in conftest.py, shared with the other integration modules.
+    return integration_database
 
 
 @pytest.fixture
@@ -295,7 +268,10 @@ def test_readiness_is_200_when_postgresql_answers(
     assert response.json() == {"status": "ready"}
 
 
-def test_baseline_migration_applies_and_reverts(database: Database) -> None:
+APPLICATION_TABLES = {"factories", "products", "barcode_profile_versions"}
+
+
+def test_migrations_apply_and_revert(database: Database) -> None:
     settings = Settings(_env_file=None, environment="test", database_url=TEST_DATABASE_URL)
 
     def default_schema_tables() -> set[str]:
@@ -306,33 +282,48 @@ def test_baseline_migration_applies_and_reverts(database: Database) -> None:
                 ).scalars()
             )
 
+    def applied_revisions() -> list[str]:
+        with database.session() as session:
+            return list(session.execute(text("SELECT version_num FROM alembic_version")).scalars())
+
     before = default_schema_tables()
-    if "alembic_version" in before:
+    if before & ({"alembic_version"} | APPLICATION_TABLES):
         pytest.fail(
-            "Refusing to run: the test database already holds migration history"
-            " (an alembic_version table). It is not a clean test database.",
+            "Refusing to run: the test database already holds migration history or"
+            " application tables. It is not a clean test database.",
             pytrace=False,
         )
 
     try:
         command.upgrade(alembic_config(settings), "head")
-        with database.session() as session:
-            applied = list(
-                session.execute(text("SELECT version_num FROM alembic_version")).scalars()
-            )
-        assert applied == ["0001"]
-        # The baseline adds nothing but Alembic's bookkeeping table.
+        assert applied_revisions() == ["0002"]
+        assert default_schema_tables() - before == {"alembic_version"} | APPLICATION_TABLES
+
+        # The models and the migration describe the same schema.
+        with database.engine.connect() as connection:
+            differences = compare_metadata(MigrationContext.configure(connection), Base.metadata)
+        assert differences == []
+
+        # One step back: the 1.1B tables are gone, the baseline remains.
+        command.downgrade(alembic_config(settings), "0001")
+        assert applied_revisions() == ["0001"]
         assert default_schema_tables() - before == {"alembic_version"}
 
+        # And forward again, from the baseline.
+        command.upgrade(alembic_config(settings), "head")
+        assert default_schema_tables() - before == {"alembic_version"} | APPLICATION_TABLES
+
         command.downgrade(alembic_config(settings), "base")
-        with database.session() as session:
-            remaining = list(
-                session.execute(text("SELECT version_num FROM alembic_version")).scalars()
-            )
-        assert remaining == []
+        assert applied_revisions() == []
+        assert default_schema_tables() - before == {"alembic_version"}
     finally:
         # Leaves the test database as it was found.
         with database.transaction() as session:
-            session.execute(text("DROP TABLE IF EXISTS alembic_version"))
+            session.execute(
+                text(
+                    "DROP TABLE IF EXISTS barcode_profile_versions, products, factories,"
+                    " alembic_version"
+                )
+            )
 
     assert default_schema_tables() == before

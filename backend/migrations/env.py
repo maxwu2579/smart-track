@@ -23,6 +23,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.config import ConfigurationError, Settings, load_settings
 from app.infrastructure.database import Database, DatabaseError, DatabaseNotConfiguredError
 from app.infrastructure.logging_setup import configure_logging
+from app.infrastructure import models  # noqa: F401  (registers the tables on Base.metadata)
 from app.infrastructure.orm_base import Base
 
 config = context.config

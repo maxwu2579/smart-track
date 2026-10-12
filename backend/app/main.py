@@ -13,8 +13,9 @@ from fastapi import FastAPI
 
 from app import __version__
 from app.api.errors import ErrorResponse, register_error_handlers
+from app.api import product_configuration
 from app.api.middleware import RequestContextMiddleware
-from app.api.router import api_v1_router
+from app.api.router import API_V1_PREFIX, api_v1_router
 from app.config import ConfigurationError, Settings, load_settings
 from app.infrastructure.database import Database
 from app.infrastructure.logging_setup import configure_logging
@@ -65,7 +66,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.database = database
     app.add_middleware(RequestContextMiddleware)
     register_error_handlers(app)
+    product_configuration.register_product_configuration_error_handlers(app)
     app.include_router(api_v1_router)
+    if not settings.is_production:
+        # The configuration endpoints have no authentication yet (Phase 2), so a
+        # production backend does not offer them at all. Elsewhere they accept
+        # loopback connections only (app.api.dependencies).
+        app.include_router(product_configuration.router, prefix=API_V1_PREFIX)
     return app
 
 
@@ -83,6 +90,9 @@ def main() -> None:
         port=settings.port,
         log_config=None,
         access_log=False,
+        # The peer address must be the real socket peer: forwarding headers are
+        # never allowed to rewrite it (the loopback check depends on it).
+        proxy_headers=False,
     )
 
 

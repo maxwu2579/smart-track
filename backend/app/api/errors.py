@@ -9,7 +9,11 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.infrastructure.database import DatabaseNotConfiguredError, DatabaseUnavailableError
+from app.infrastructure.database import (
+    DatabaseCommitOutcomeUnknownError,
+    DatabaseNotConfiguredError,
+    DatabaseUnavailableError,
+)
 from app.infrastructure.logging_setup import correlation_id_var
 
 logger = logging.getLogger("smarttrack.api.errors")
@@ -44,9 +48,11 @@ def error_response(
     status_code: int,
     message: str | None = None,
     details: list[ErrorDetail] | None = None,
+    *,
+    error_code: str | None = None,
 ) -> JSONResponse:
     body = ErrorResponse(
-        error_code=_ERROR_CODES.get(status_code, "http_error"),
+        error_code=error_code or _ERROR_CODES.get(status_code, "http_error"),
         message=message or HTTPStatus(status_code).phrase,
         correlation_id=correlation_id_var.get(),
         details=details,
@@ -85,8 +91,24 @@ async def _database_unavailable_handler(request: Request, exc: Exception) -> JSO
     return error_response(503, "The database is not available.")
 
 
+async def _commit_outcome_unknown_handler(request: Request, exc: Exception) -> JSONResponse:
+    # Not "failed": the change may have been saved. The caller is told to look
+    # before sending it again, and gets an error code of its own to act on.
+    logger.error(
+        "Database commit outcome is unknown",
+        exc_info=exc,
+        extra={"fields": {"error_code": "commit_outcome_unknown"}},
+    )
+    return error_response(
+        500,
+        "It is not known whether the change was saved. Check the current data before retrying.",
+        error_code="commit_outcome_unknown",
+    )
+
+
 def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(DatabaseNotConfiguredError, _database_unavailable_handler)
     app.add_exception_handler(DatabaseUnavailableError, _database_unavailable_handler)
+    app.add_exception_handler(DatabaseCommitOutcomeUnknownError, _commit_outcome_unknown_handler)
     app.add_exception_handler(StarletteHTTPException, _http_exception_handler)
     app.add_exception_handler(RequestValidationError, _validation_exception_handler)

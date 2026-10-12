@@ -2,7 +2,7 @@
 
 Barcode tracking system: **C# / .NET 10 / WinForms client → HTTPS JSON API → Python / FastAPI backend → PostgreSQL**.
 
-This repository is at the **M0 baseline — Project Foundation, completed** (Phase 0), including the M0.1 hardening and the M0.2 logging foundation: a buildable, testable skeleton with configuration, logging, an API skeleton and tests. It contains no business functionality. Of the Phase 1 internal MVP, only the PostgreSQL infrastructure (increment 1.1A: connection, sessions, transactions, migration tooling, no application tables) is in place; the rest is planned and not implemented.
+This repository is at the **M0 baseline — Project Foundation, completed** (Phase 0), including the M0.1 hardening and the M0.2 logging foundation: a buildable, testable skeleton with configuration, logging, an API skeleton and tests. It contains no business functionality. Of the Phase 1 internal MVP, two increments are in place: the PostgreSQL infrastructure (1.1A: connection, sessions, transactions, migration tooling) and the configuration records (1.1B: Factory, Product and versioned Product Barcode Profile, with their tables and endpoints). The rest is planned and not implemented.
 
 The design is defined by the documents in [`docs/architecture/`](docs/architecture/): the architecture, its addendum, and the [MVP requirements and revised roadmap](docs/architecture/SMART_TRACK_V2_MVP_REQUIREMENTS.md), which takes precedence where they differ. The first two were unmodified copies of the reviewed originals at the M0 baseline and have since been amended with pointers to the third. Read them before changing structure. The independent M0 review is [`M0_REVIEW.md`](M0_REVIEW.md); the responses to it and to the follow-up review are [`M0_1_FIX_REPORT.md`](M0_1_FIX_REPORT.md) and [`M0_2_FIX_REPORT.md`](M0_2_FIX_REPORT.md).
 
@@ -103,7 +103,45 @@ Migrations are run explicitly, from the `backend` directory:
 .\.venv\Scripts\python.exe -m alembic upgrade head --sql  # print the SQL, connect to nothing
 ```
 
-The only revision so far is an empty baseline: it creates Alembic's `alembic_version` table and no application table.
+Revisions so far:
+
+| Revision | Content |
+|---|---|
+| `0001` | Empty baseline: Alembic's `alembic_version` table and no application table. |
+| `0002` | `factories`, `products` and `barcode_profile_versions` (Phase 1.1B). Downgrading it drops the three tables with their rows. |
+
+### Product configuration (Phase 1.1B)
+
+| Table | Holds | Rules enforced by the database |
+|---|---|---|
+| `factories` | `code`, `name` | `code` unique; no blank or padded code or name |
+| `products` | `factory_id`, `code`, `name` | belongs to one Factory; `code` unique within its Factory |
+| `barcode_profile_versions` | `product_id`, `version_number`, `min_camera_score`, `expected_camera_count`, `barcode_format` | version numbers unique per Product; threshold and count required, with no default; count at least 1; threshold finite; format is a JSON object |
+
+- A profile version is written once and never changed or deleted. A change to a Product's limits is a new version; the highest version number is the one in force. Later scan records will store the ID of the version that evaluated them.
+- Nothing supplies a built-in Score threshold or Expected Count. A profile cannot be stored without both, and a Product without a profile answers with an error (`barcode_profile_not_configured`), never with default limits.
+- The Barcode format options are not specified yet, so the only accepted `barcode_format` is the empty object `{}`.
+- Records can be created and read. There is no update and no delete.
+
+Endpoints, under `/api/v1`:
+
+| Method and path | Purpose |
+|---|---|
+| `POST /factories`, `GET /factories`, `GET /factories/{factory_id}` | Create, list, read a Factory |
+| `POST /factories/{factory_id}/products`, `GET /factories/{factory_id}/products`, `GET /products/{product_id}` | Create, list, read a Product |
+| `POST /products/{product_id}/barcode-profile-versions` | Add the next profile version |
+| `GET /products/{product_id}/barcode-profile-versions`, `GET .../barcode-profile-versions/{version_number}` | List versions, read one |
+| `GET /products/{product_id}/barcode-profile` | The version in force; `404` when the Product has none |
+
+These endpoints have no authentication, because authentication arrives in Phase 2. Until then they are restricted to this machine:
+
+- **Production:** the endpoints are not mounted at all.
+- **Development and test, configuration:** `SMARTTRACK_HOST` must be a loopback IP address. `0.0.0.0`, a LAN address or a host name (including `localhost`) stops startup.
+- **Development and test, every request:** the endpoints answer `403` unless the connection is loopback at both ends: the local address it was accepted on and the peer address. This holds even if the server is started another way, for example `uvicorn app.main:create_app --factory --host 0.0.0.0`. The `Host` header and forwarding headers (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) are never used for this decision.
+
+This is not authentication. Any program or user on the same machine can use the endpoints, and a reverse proxy, port forward or tunnel on the same machine that relays outside traffic to the backend makes that traffic look local. Do not put one in front of a development or test backend.
+
+Several design points behind these endpoints are proposals awaiting owner approval (one Factory per Product, append-only versions, the identifying `code`, the numeric limits); see the MVP requirements, section 6 and items P-04, P-11 and P-32.
 
 Code that needs the database uses `Database.transaction()` (`app/infrastructure/database.py`). What the caller knows afterwards:
 
@@ -172,7 +210,7 @@ Read from `SMARTTRACK_*` environment variables, then a `.env` file in the reposi
 |---|---|---|
 | `SMARTTRACK_ENVIRONMENT` | **none — required** | `development`, `test` or `production` |
 | `SMARTTRACK_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
-| `SMARTTRACK_HOST` / `SMARTTRACK_PORT` | `127.0.0.1` / `8000` | local development bind address |
+| `SMARTTRACK_HOST` / `SMARTTRACK_PORT` | `127.0.0.1` / `8000` | bind address; in development and test the host must be a loopback IP address (`127.0.0.1`, `::1`), anything else stops startup |
 | `SMARTTRACK_INSTALLATION_ID` | unset | stable identifier of this backend instance; required in production; not a credential |
 | `SMARTTRACK_DEPLOYMENT_MODEL` | `single_instance_prototype` | only supported value |
 | `SMARTTRACK_LICENSE_AUTHORITY_MODE` | `local_admin` | only supported value; license checks arrive in Phase 2 |
@@ -268,14 +306,16 @@ A local Git repository exists in this directory with no remote. `.gitignore` exc
 - FastAPI application with `/api/v1` prefix, `GET /api/v1/health`, fail-closed central configuration, structured logging that never records exception text, standard error responses, correlation IDs, startup/shutdown hooks
 - Reserved configuration boundaries for installation identity, deployment model, license authority, scan authentication mode, scanner mode and feature availability
 - PostgreSQL infrastructure (Phase 1.1A): validated database URL, one application-owned engine, session and transaction helpers with an explicit "commit outcome unknown" result, credential-free database errors, a readiness endpoint, Alembic with an empty baseline revision
+- Product configuration (Phase 1.1B): Factory, Product and versioned Product Barcode Profile tables (revision `0002`), value rules, create/read use cases and endpoints, not mounted in production
 - pytest and xUnit suites
 
 ## What it does not include
 
-Application database tables (the only migration is an empty baseline), authentication, users and roles, permissions, customer licenses and entitlements, device authentication, the scanner abstraction and fake scanner, real scanner integration, barcode validation, duplicate detection, batches, scan events, barcode records, camera or PLC communication, reject requests, history, Excel or CSV export, print, reports, AI, Tailscale or any production deployment.
+Any table beyond Factory, Product and Barcode Profile versions, updating or deleting configuration records, Barcode format options, selecting the Product of a scan, authentication, users and roles, permissions, customer licenses and entitlements, device authentication, the scanner abstraction and fake scanner, real scanner integration, barcode validation, duplicate detection, batches, scan events, barcode records, camera or PLC communication, reject requests, history, Excel or CSV export, print, reports, AI, Tailscale or any production deployment.
 
 ## Known limitations
 
+- The configuration endpoints are protected by a loopback-only rule, not by authentication: anyone on the same machine can use them, and a local proxy or tunnel that relays outside traffic defeats the rule. Authentication is Phase 2.
 - The backend serves plain HTTP on localhost. TLS is a deployment concern for a later milestone.
 - A crash before logging is configured (for example an import error at startup) is printed by Python as an ordinary traceback, outside the structured log.
 - If application startup or shutdown code raises, the web server reports it as a pre-formatted traceback. The log formatter removes that text, so the entry says only that a traceback was removed; startup code added later should catch and log its own failures to stay diagnosable.
@@ -293,7 +333,7 @@ The proposed revised roadmap is MVP-first. It is defined in [`docs/architecture/
 | Phase | Content | State |
 |---|---|---|
 | 0 | M0 foundation and baseline | Completed |
-| 1 — Internal MVP Core | Factory, Product and versioned per-Product Barcode Profile, Batch lifecycle, local PostgreSQL, FakeCamera and parsing, Score / Count validation against the Product's profile, global Duplicate detection (unique Barcodes across Products, Batches and Factories in the customer database, as defined in section 5.1 of the MVP requirements), NO_READ handling, FakePLC and logical Reject request flow, History ON/OFF, History query with colour status, Excel export | Increment 1.1A (PostgreSQL infrastructure) done; nothing else started |
+| 1 — Internal MVP Core | Factory, Product and versioned per-Product Barcode Profile, Batch lifecycle, local PostgreSQL, FakeCamera and parsing, Score / Count validation against the Product's profile, global Duplicate detection (unique Barcodes across Products, Batches and Factories in the customer database, as defined in section 5.1 of the MVP requirements), NO_READ handling, FakePLC and logical Reject request flow, History ON/OFF, History query with colour status, Excel export | Increments 1.1A (PostgreSQL infrastructure) and 1.1B (Factory, Product, Barcode Profile versions) done; nothing else started |
 | 2 — Production Readiness | Authentication, roles and permissions, customer licence and entitlements, production device identity, real Camera / PLC integration and safety verification, optional customer-configured cloud storage or cloud SQL, connection and sync | Not started |
 | 3 — AI and Mobile | Local AI Server, summary and anomaly reports, read-only mobile monitoring | Not started |
 
