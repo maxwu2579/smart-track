@@ -293,8 +293,8 @@ The proposed revised roadmap is MVP-first. It is defined in [`docs/architecture/
 | Phase | Content | State |
 |---|---|---|
 | 0 | M0 foundation and baseline | Completed |
-| 1 — Internal MVP Core | Factory Barcode Profile, Batch lifecycle, local PostgreSQL, FakeCamera and parsing, Score / Count / Duplicate validation, NO_READ handling, FakePLC and logical Reject request flow, History ON/OFF, History query with colour status, Excel export | Not started |
-| 2 — Production Readiness | Authentication, roles and permissions, customer licence and entitlements, production device identity, real Camera / PLC integration and safety verification, optional cloud connection and sync | Not started |
+| 1 — Internal MVP Core | Factory, Product and versioned per-Product Barcode Profile, Batch lifecycle, local PostgreSQL, FakeCamera and parsing, Score / Count validation against the Product's profile, global Duplicate detection (unique Barcodes across Products, Batches and Factories in the customer database, as defined in section 5.1 of the MVP requirements), NO_READ handling, FakePLC and logical Reject request flow, History ON/OFF, History query with colour status, Excel export | Increment 1.1A (PostgreSQL infrastructure) done; nothing else started |
+| 2 — Production Readiness | Authentication, roles and permissions, customer licence and entitlements, production device identity, real Camera / PLC integration and safety verification, optional customer-configured cloud storage or cloud SQL, connection and sync | Not started |
 | 3 — AI and Mobile | Local AI Server, summary and anomaly reports, read-only mobile monitoring | Not started |
 
 Phase 1 uses fake devices and synthetic data only. Authentication, permissions and customer licensing were previously planned first (as "M1"); they now follow the internal MVP and remain mandatory before any customer production deployment. Cloud services are not part of the internal MVP and must never be required for local duplicate detection.

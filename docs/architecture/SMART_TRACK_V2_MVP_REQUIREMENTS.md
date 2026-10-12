@@ -1,7 +1,8 @@
 # Smart Track V2 — MVP Requirements and Revised Roadmap
 
-> Version 1.0 · 2026-10-09 (Asia/Shanghai) · Architecture amendment to `SMART_TRACK_V2_ARCHITECTURE.md` (v1.0) and `SMART_TRACK_V2_ARCHITECTURE_ADDENDUM.md` (v1.0).<br>
-> Status: **documentation only.** Independently reviewed with the result PASS WITH NOTES; the review findings are incorporated. Nothing described here is implemented. The repository contains the M0 foundation (baseline commit `492413af12c1d2b03cbcc58457e096cd8317c2cb`) and no scan, batch, camera, PLC, database, history or export functionality.<br>
+> Version 1.1 · 2026-10-12 (Asia/Shanghai) · first issued as 1.0 on 2026-10-09 · Architecture amendment to `SMART_TRACK_V2_ARCHITECTURE.md` (v1.0) and `SMART_TRACK_V2_ARCHITECTURE_ADDENDUM.md` (v1.0).<br>
+> Status: **requirements document.** Version 1.0 was independently reviewed with the result PASS WITH NOTES and committed. Revision 1.1 was corrected after its independent review and an onsite clarification (section 17.5) and is awaiting a targeted recheck. Of what is described here, only the PostgreSQL infrastructure of Phase 1 exists (increment 1.1A, commit `1b1be701190d6dcef185803670c2cffedd16bf59`: connection, sessions, transactions and migration tooling, with no application tables). No Factory, Product, Batch, scan, Duplicate, camera, PLC, history or export functionality is implemented.<br>
+> **Revision 1.1** records three owner decisions made after Phase 1.1A: the Score threshold, the Expected Count and the Barcode format rules are configured **per Product**; a **Batch may contain several Products**; and **Barcode uniqueness is global** within the customer's database instead of per Factory and Batch. Section 17 lists every statement of version 1.0 that this revision replaces.<br>
 > No real device was contacted and no customer production data was accessed to write this document.
 
 ## 1. Purpose, precedence and labels
@@ -20,6 +21,8 @@ Every statement in sections 3–11 carries one of these labels:
 | **DECISION** | Product or delivery decision approved by the owner. |
 | **PROPOSED** | Engineering proposal made in this document. Subject to review; may change before or during implementation. |
 | **PENDING** | Unresolved. Must not be assumed. Tracked in section 15 with an ID. |
+
+A label followed by *(rev 1.1)* was added or changed by revision 1.1 on the owner's decision of that revision. Section 17 names the version 1.0 statement it replaces. Version 1.0 remains readable in Git history (commit `9624112cc6c009e089bf33081989cbcc17e4020a`); that commit is not rewritten.
 
 ## 2. System context and responsibilities
 
@@ -61,6 +64,11 @@ In the MVP (Phase 1) both devices are fakes. Real Camera and real PLC integratio
 Rules for the input boundary:
 
 - **CONFIRMED** — A valid empty OCR result is a scan (NO_READ). It must not be confused with a TCP disconnection, a missing frame or a parsing failure. Those three are device or input faults: they are not scan results, do not create a scan record, do not occupy a Barcode key and do not belong to any of the four categories in section 4.
+- **CONFIRMED** *(rev 1.1, onsite clarification)* — In the intended normal workflow the camera provides the Barcode/OCR, the Camera Score and the Camera Count together, as one complete scan result. A **valid scan event** is such a complete result, received and parsed successfully. A valid result with a non-empty Barcode is evaluated under sections 4–6. A valid result with empty OCR is `NO_READ`; it is not a disconnection.
+- **CONFIRMED** *(rev 1.1, onsite clarification)* — A camera disconnection, an incomplete frame or an unparseable scan message is a **communication/input fault**, not a valid scan event. It generates no Duplicate key, no PASS and no `NO_READ`, even when part of a Barcode can be read from it.
+- **CONFIRMED** *(rev 1.1, onsite clarification)* — The Product context is available during normal factory operation, and it can remain available when camera communication is disconnected. Where the Product context comes from has not been conclusively established and is **PENDING P-28** (section 6.4).
+- **CONFIRMED** *(rev 1.1)* — The OCR text, the Camera Score and the Camera Count are measurements received from the camera. Configuration supplies the limits they are compared against (section 6.2). It never changes, rounds, defaults or replaces a measurement, and the measurements are stored as received.
+- **CONFIRMED** *(rev 1.1, onsite clarification)* — The Camera Count is the measurement received from the camera. It is never replaced by a locally calculated length of the Barcode string. Its exact protocol semantics still require confirmation by the camera engineer (**P-04**).
 - **PROPOSED** — `192.168.3.100:8500` is a site value. It belongs in deployment configuration and is never a built-in default in source code or in the committed `appsettings` / `.env.example` files.
 - **PROPOSED** — The camera source implements the existing `IScanSource` contract (main document, chapter 18). The scan envelope gains the raw OCR text, the raw Camera Score and the raw Camera Count exactly as received, before any interpretation. `FakeCamera` produces the same envelope from synthetic data and opens no socket.
 - **PROPOSED** — Parsing is a pure, separately testable function from received bytes to "one scan envelope", "valid empty OCR" or "parse failure". It is written and tested against synthetic frames in Phase 1; its real frame definition is fixed only after **P-02** and **P-03** are resolved.
@@ -71,14 +79,15 @@ Rules for the input boundary:
 
 | Category | Condition | Display | Windows M420 Reject request | Label |
 |---|---|---|---|---|
-| `DUPLICATE` | The non-empty Barcode has already appeared in the current Batch | RED | Yes | CONFIRMED |
-| `LOW_SCORE` | Camera Score is strictly below 30 | RED | Yes | CONFIRMED |
-| `COUNT_TOO_SHORT` | Camera Count is below the factory-configured Expected Count | RED | Yes | CONFIRMED |
+| `DUPLICATE` | The non-empty Barcode already occupies a key in the global Duplicate key store of the customer's database: it was scanned before, in any Product, Batch or Factory (section 5) | RED | Yes | CONFIRMED *(rev 1.1)* |
+| `LOW_SCORE` | Camera Score is strictly below the minimum Camera Score threshold of the scan's Product (section 6.2) | RED | Yes | CONFIRMED *(rev 1.1)* |
+| `COUNT_TOO_SHORT` | Camera Count is below the Expected Count of the scan's Product (section 6.2) | RED | Yes | CONFIRMED *(rev 1.1)* |
 | `NO_READ` | Barcode is empty | ORANGE | **No** | CONFIRMED |
 
 Boundaries (**CONFIRMED**), stated explicitly so they are tested:
 
-- The Score threshold is fixed at 30 for this MVP. A Camera Score of exactly 30 is not `LOW_SCORE`; a Camera Score below 30 is.
+- *(rev 1.1)* The Score threshold is the one configured for the scan's Product, in the profile version that applies to the scan. It is no longer fixed at 30. A Camera Score equal to the threshold is not `LOW_SCORE`; a Camera Score below it is.
+- *(rev 1.1)* Both limits come from the same Product profile version. A scan is never evaluated against one Product's threshold and another Product's Expected Count.
 - Camera Count below Expected Count is `COUNT_TOO_SHORT`. Camera Count equal to Expected Count is not a Count shortage. Camera Count above Expected Count is not `COUNT_TOO_SHORT` either.
 
 ### 4.2 Combination rules
@@ -87,14 +96,16 @@ Boundaries (**CONFIRMED**), stated explicitly so they are tested:
 - **CONFIRMED** — `NO_READ`: an empty-Barcode scan record is saved when History is enabled, shown in orange, and Windows does not issue an M420 Reject request for it.
 - **CONFIRMED** — `PASS`: a non-empty Barcode passes only when all applicable confirmed checks are satisfied. A missing or invalid Camera Score or Camera Count is never defaulted to PASS.
 - Consequence of the two rules above (not a new rule): `NO_READ` is exclusive. An empty-Barcode scan carries no RED reason, because any RED reason would create an M420 request, which is forbidden for NO_READ. The Camera Score and Camera Count received with an empty Barcode are stored as raw values and are not evaluated into reasons.
-- **PENDING P-06** — What a non-empty Barcode with a missing or unparseable Camera Score or Camera Count becomes. It is not PASS. It is not one of the four confirmed categories, and this document does not invent a fifth. Whether it produces a Reject request is a safety decision for the owner and PLC engineers. Until decided, the implementation must surface it as an unclassified input fault that is visible to the operator and never green.
-- **CONFIRMED** (closes P-08) — A Camera Count *above* Expected Count is not `COUNT_TOO_SHORT`, creates no reason of its own and triggers no M420 request. Any additional restriction on a Barcode belongs to the separate factory-format requirements (**P-11**); no new Reject category or M420 trigger is added for it here.
+- **CONFIRMED** *(rev 1.1, onsite clarification)* — A message from which the Barcode/OCR, the Camera Score and the Camera Count cannot all be obtained is not "a scan with missing fields". It is a communication/input fault (section 3): never PASS, never `NO_READ`, none of the four categories, and it occupies no Duplicate key. It is shown to the operator as a fault and is never green.
+- **PENDING P-06** *(narrowed by rev 1.1)* — Two exceptional points remain open. Neither can change the Duplicate rule of section 5. (a) Whether any action beyond the operator-visible fault is required when an input fault occurs, for example for a product that passed the camera without a valid scan. A Reject request for that case is a safety decision for the owner and PLC engineers; none is defined here. (b) How a complete, parseable result is treated when its Camera Score or Camera Count lies outside the values the protocol allows (**P-04**): either as an unparseable message (input fault, no key) or as a valid scan (never PASS; the section 5.1 contract applies to its Barcode). There is no third outcome.
+- **CONFIRMED** (closes P-08) — A Camera Count *above* Expected Count is not `COUNT_TOO_SHORT`, creates no reason of its own and triggers no M420 request. Any additional restriction on a Barcode belongs to the Product-specific format rules (**P-11**); no new Reject category or M420 trigger is added for it here.
+- **PENDING P-11** *(rev 1.1)* — A Product profile holds Barcode format and validation rules (section 6.2), but what a non-empty Barcode that does not match them becomes is undecided. A format mismatch does not create an M420 Reject request of its own and is not a fifth category. It also does not exempt the Barcode from Duplicate detection: the Barcode is non-empty, so the section 5.1 contract applies to it unchanged.
 
 ### 4.3 Worked examples
 
-Expected Count is whatever the factory configured; "ok" means Count ≥ Expected Count (equal or above). "Seen" means the same Barcode key already exists in the current Batch.
+*(rev 1.1)* Rows 1–10 use a Product whose profile has a Score threshold of 30. "ok" means Count ≥ that Product's Expected Count (equal or above). "Key occupied" means the same Barcode already has an entry in the global Duplicate key store, from any Product, Batch or Factory in the same customer database. Every row that is a scan is a complete valid scan with a usable Product context.
 
-| # | Barcode | Camera Score | Camera Count | Seen in current Batch | Result | Stored reasons | Reject requests |
+| # | Barcode | Camera Score | Camera Count | Key occupied | Result | Stored reasons | Reject requests |
 |---|---|---|---|---|---|---|---|
 | 1 | A | 90 | ok | No | PASS | — | 0 |
 | 2 | A | 30 | equal | No | PASS | — | 0 |
@@ -103,52 +114,136 @@ Expected Count is whatever the factory configured; "ok" means Count ≥ Expected
 | 5 | A | 90 | ok | Yes | RED | `DUPLICATE` | 1 |
 | 6 | A | 20 | short | Yes | RED | `DUPLICATE`, `LOW_SCORE`, `COUNT_TOO_SHORT` | 1 |
 | 7 | empty | any | any | n/a | ORANGE | `NO_READ` | 0 |
-| 8 | A | missing / invalid | ok | No | not PASS — see **P-06** | pending | pending |
+| 8 | A, in an incomplete or unparseable message (for example no usable Score) | — | — | — | not a scan — communication/input fault; not PASS, not `NO_READ`, no key occupied | — | none defined (**P-06**) |
 | 9 | (no frame, disconnect, parse failure) | — | — | — | not a scan — device/input fault | — | 0 |
 | 10 | A | 90 | above | No | PASS | — | 0 |
 
-## 5. Current-Batch Duplicate policy
+Rows added by revision 1.1. Product X has threshold 30, Product Y has threshold 50; both Counts are ok.
 
-This policy is **CONFIRMED** and replaces every earlier "Duplicate scope TBC" statement.
+| # | Scan | Earlier in the same customer database | Result | Stored reasons | Reject requests |
+|---|---|---|---|---|---|
+| 11 | Barcode B, Score 40, Product X | B never scanned | PASS | — | 0 |
+| 12 | Barcode C, Score 40, Product Y | C never scanned | RED | `LOW_SCORE` | 1 |
+| 13 | Barcode A, Score 90, Product X, Batch 2 | A scanned in Batch 1 | RED | `DUPLICATE` | 1 |
+| 14 | Barcode A, Score 90, Product Y | A scanned as Product X | RED | `DUPLICATE` | 1 |
+| 15 | Barcode A, Score 90, Factory 2 | A scanned in Factory 1 | RED | `DUPLICATE` | 1 |
+| 16 | Barcode A, Score 90 | A scanned once and rejected for `LOW_SCORE` | RED | `DUPLICATE` | 1 |
+| 17 | Barcode A, the same source event sent again | That event already has a result | The original result of that event; not `DUPLICATE` | as originally stored | no additional request |
 
-**Every non-empty Barcode participates in Duplicate detection within the current Batch, including Barcodes previously rejected for `LOW_SCORE` or `COUNT_TOO_SHORT`.**
+## 5. Global Duplicate policy
 
-Confirmed example: first scan, Barcode A, Score 20 → `LOW_SCORE`, one Reject request. Second independent scan, Barcode A, Score 90 → `DUPLICATE`, one Reject request.
+*(rev 1.1)* This policy is **CONFIRMED** by the owner. It replaces the current-Batch policy of version 1.0 and every earlier "Duplicate scope TBC" statement.
+
+**Within one customer's authoritative database, non-empty Barcodes are unique across all Products, all Batches and all Factories that share that database. For a complete valid scan with a usable Product context, the first occurrence of a non-empty Barcode occupies the global uniqueness key, even when `LOW_SCORE` or `COUNT_TOO_SHORT` applies, and every later independent such scan of the same Barcode is `DUPLICATE`.**
+
+Section 5.1 is the authoritative contract; other sections refer to it. The one exception is a complete Camera result without a usable Product context: it never silently passes, and whether its Barcode occupies a key is pending under **P-29**. Communication/input faults are not scans and occupy no key.
+
+Confirmed example (complete valid scans with a usable Product context): first scan, Barcode A, Score 20, Product threshold 30 → `LOW_SCORE`, one Reject request. A later independent scan of Barcode A with Score 90 → `DUPLICATE`, one Reject request. This holds whether the later scan is in the same Batch, another Batch, another Product or another Factory of the same customer database.
+
+### 5.1 Rules
 
 | Rule | Label |
 |---|---|
-| Duplicate scope is the current Factory and Batch. | CONFIRMED |
-| A new Batch has a separate Duplicate scope. The same Barcode in a different Batch is not a duplicate. | CONFIRMED |
-| A non-empty Barcode occupies its key on its first appearance in the Batch, whatever the result of that scan (PASS or RED). | CONFIRMED (follows directly from the policy and its example) |
-| `NO_READ` does not occupy a Barcode key. | CONFIRMED |
-| A transmission retry of an event is not a new scan and cannot create a duplicate. | CONFIRMED |
-| Batch state is durable and protected by a database transaction. | CONFIRMED |
-| Raw OCR, Camera Count and rule-version details are preserved. | CONFIRMED |
-| Barcode normalization follows explicit factory-specific rules. | CONFIRMED |
-| The normalization rules themselves (case, whitespace, control characters, leading zeros, length). | PENDING **P-09** |
+| The Duplicate scope is one customer's authoritative database: all Products, all Batches and all Factories sharing it. The scope is no longer Factory + Batch. | CONFIRMED *(rev 1.1)* |
+| A new Batch does not start a new Duplicate scope. The same Barcode in a different Batch, a different Product or a different Factory of the same database is `DUPLICATE`. | CONFIRMED *(rev 1.1)* |
+| For a complete valid scan with a usable Product context, the first occurrence of a non-empty Barcode occupies the global uniqueness key, even when `LOW_SCORE` or `COUNT_TOO_SHORT` applies. A complete Camera result without a usable Product context remains governed by pending decision **P-29**. | CONFIRMED *(rev 1.1)*; exception PENDING **P-29** |
+| A communication/input fault (section 3) is not a scan and occupies no key. | CONFIRMED *(rev 1.1, onsite clarification)* |
+| `NO_READ` never occupies a key. | CONFIRMED |
+| A retry with the same source event ID is not a new scan. It cannot create a duplicate and receives the original result of that event. | CONFIRMED |
+| The global Duplicate key store survives restarts, Batch changes and History OFF. | CONFIRMED *(rev 1.1)* |
+| The MVP has no automatic key deletion and no Barcode reuse. | CONFIRMED *(rev 1.1)* |
+| The uniqueness mechanism is enforced by the database and is atomic and concurrency-safe. | CONFIRMED *(rev 1.1)* |
+| Product-specific format rules must not silently alter the global uniqueness key. | CONFIRMED *(rev 1.1)* |
+| The global Duplicate key store is separate from the optional Scan History. Scan History allows repeated observations of the same Barcode. | CONFIRMED |
+| Any future database migration or storage-mode change must preserve the global Barcode uniqueness records. | CONFIRMED *(rev 1.1)* |
+| Raw OCR, Camera Score, Camera Count, and the Product and profile version of each evaluated scan are preserved. | CONFIRMED |
+| For the MVP the global key is matched as an exact string, preserving case and leading zeros. | CONFIRMED *(rev 1.1)* |
+| Whether any normalization will be introduced in the future, what counts as "empty" beyond the zero-length string, and the maximum Barcode length accepted as a key. | PENDING **P-09** |
+| Which database is authoritative when one customer has more than one installation, and how uniqueness holds between separate databases. | PENDING **P-30** |
 
-Design consequences:
+### 5.2 Design consequences
 
-- **PROPOSED** — Retries are told apart from new scans by the source event identifier already defined in the main document (chapter 20.1): a new observation gets a new identifier, a retry reuses it. The Duplicate store records which event occupied each key, so a retry of that same event returns its original result instead of being reported as a duplicate of itself. This must hold with History OFF as well.
-- **PROPOSED** — Because the scope is now confirmed, the concurrency guard can be a uniqueness guarantee on *(Factory, Batch, normalized Barcode key)* in the Batch Duplicate store, taken in the same transaction that records the scan result and the Reject request. Two simultaneous independent scans of the same Barcode must yield exactly one "first" and one `DUPLICATE`. This is not a global `UNIQUE(barcode)`: the main document's rule against a global Barcode uniqueness constraint still stands. In-process locks are not an acceptable substitute.
-- **PROPOSED** — Duplicate comparison uses the normalized key; the raw OCR text is stored unchanged next to it. Until **P-09** is resolved the only normalization used is identity (exact string match), recorded with an explicit rule version, and never silently extended with trimming or case folding.
-- **PROPOSED** — Durable means the Duplicate scope survives an application restart, a backend restart and a PC reboot in the middle of a Batch.
+Unless marked otherwise, the items in this subsection are **PROPOSED** engineering design for review. None is implemented.
 
-**Onsite regression case `STV2-SITE-BUG-001` (CONFIRMED as a required test).** Reported onsite: two independent scans of the same Barcode in the same Batch were not detected as duplicates. The MVP must carry a permanent regression test with this identifier: two scans with different event identifiers, same Factory, same Batch, same Barcode → the second is `DUPLICATE` with exactly one Reject request. The required variants are listed in section 14.
+- **One key store per database, with no scope columns in the key.** The store holds one entry per key occupied under section 5.1. The key is the Barcode string alone. The entry also records, as attributes and not as part of the key: the source event that occupied it, when, and the Factory, Product, Batch and profile version of that first scan.
+- **Database-level uniqueness.** A uniqueness constraint on the key in that store, taken in the same transaction that records the scan decision and the Reject request (section 7.4). The decision "first or duplicate" is the outcome of attempting the insert, not of a query made beforehand: check-then-insert is not acceptable, and neither are in-process locks.
+- **Concurrent first observations.** Two independent scans of the same new Barcode submitted at the same time yield exactly one first occurrence and one `DUPLICATE`. Neither is reported as an error and they are never both "first". If the transaction of the scan that reached the key first rolls back, the other becomes the first occurrence.
+- **Retries.** A retry is recognised by its source event ID (main document, chapter 20.1): a new observation gets a new ID, a retry reuses it. Because the key entry names the event that occupied it, a retry of that event returns its original result instead of being reported as a duplicate of itself. A retry never changes the key entry. This must hold with History OFF. Source event IDs therefore have to be unique within the database, across Factories.
+- **Unknown commit outcome.** The Phase 1.1A transaction contract can report that a commit was sent and no answer came back. The caller then looks up the source event ID in the database before deciding anything. The occupying event recorded in the key entry is what makes that lookup conclusive for a first occurrence.
+- **Exact string means exactly that.** The rule itself is CONFIRMED for the MVP (section 5.1); what follows spells it out. No trimming, case folding, Unicode normalization, padding or removal of leading zeros. `ABC` and `abc` are different keys; `0012` and `12` are different keys. The rule is recorded with an explicit rule version. If a normalization is approved in the future (**P-09**), existing keys are converted by an explicit, reviewed migration that detects collisions; the rule is never changed implicitly.
+- **Format rules stay outside the key.** A Product's format rules (section 6.2) may judge a Barcode. They do not rewrite it, and the key is taken from the Barcode as received.
+- **The uniqueness constraint is on the key store only.** Scan History and any scan-event record keep every observation, including repeats, and carry no Barcode uniqueness constraint. This is the remaining meaning of the main document's rule against `UNIQUE(barcode)`: that rule was written while the scope was undecided, and it still forbids making the scan record itself unique.
+- **Durable** means the store survives an application restart, a backend restart, a PC reboot, the end of a Batch and any change of the History switch.
 
-## 6. Factory Barcode Profile and Batch lifecycle
+Consequences of permanence that the owner should be aware of. They follow from the confirmed rules and are not new rules.
+
+- A key occupied under section 5.1 by mistake, during commissioning or as a test in a customer database stays occupied. The MVP has no procedure to release it (**P-31**). Synthetic test data must therefore never be scanned into a customer database, and a customer database must start empty.
+- The key store grows by one entry for every key occupied under section 5.1 and is never trimmed. Its size is a capacity-planning input, not a reason to delete keys.
+- Uniqueness is guaranteed inside one database. Two installations with separate local databases do not see each other's keys (**P-30**).
+
+**Onsite regression case `STV2-SITE-BUG-001` (CONFIRMED as a required test).** Reported onsite: two independent scans of the same Barcode in the same Batch were not detected as duplicates. The MVP must carry a permanent regression test with this identifier: two scans with different event identifiers, same Factory, same Batch, same Barcode → the second is `DUPLICATE` with exactly one Reject request. The global policy covers this case and widens it; the required variants are listed in section 14.
+
+## 6. Factory, Product, Barcode Profile and Batch
+
+*(rev 1.1)* Version 1.0 described one Barcode Profile per Factory and a Score threshold fixed at 30. Both are replaced by the owner decisions below.
+
+### 6.1 Relationships
+
+| Relationship | Statement | Label |
+|---|---|---|
+| Factory → Product | A Factory can have multiple Products. | CONFIRMED *(rev 1.1)* |
+| Product → Barcode Profile | Each Product has its own Barcode Profile. The profile is versioned. | CONFIRMED *(rev 1.1)* |
+| Batch → Product | A single Batch may contain multiple Products. No one-Batch-to-one-Product relationship is enforced. | CONFIRMED *(rev 1.1)* |
+| Scan → Product and profile version | Each scan identifies the applicable Product and the profile version used to evaluate it. | CONFIRMED *(rev 1.1)* |
+| Factory → Batch | A Batch belongs to a Factory. Carried over from version 1.0; not changed by this revision. | CONFIRMED |
+| Product in several Batches | A Product is not tied to one Batch either: the same Product may be scanned in any number of Batches. | PROPOSED |
+| Product in several Factories | A Product belongs to exactly one Factory; the same article made in two Factories is two Products, each with its own profile. | PROPOSED — see **P-32** |
+| Global Duplicate key | Belongs to none of the above. It is scoped by the database only (section 5). | CONFIRMED *(rev 1.1)* |
+
+### 6.2 Product Barcode Profile
 
 | Item | Statement | Label |
 |---|---|---|
-| Factory Barcode Profile | Per-Factory, versioned configuration holding at least the Expected Count and the normalization rules. The version in force is stored with each evaluated scan. | DECISION (Phase 1 scope); contents PROPOSED |
-| Score threshold | Fixed at 30 for this MVP, strict "below". It is not a Factory Barcode Profile setting and is not configurable per Factory. Per-Factory configurability may be reconsidered later as a separate feature. | CONFIRMED (closes P-10) |
-| Expected Count | Configured per Factory in the profile. | CONFIRMED |
-| Barcode format | Factory-specific. | CONFIRMED |
-| Further factory-specific format rules (length, pattern, character set, any limit on a Camera Count above Expected Count) | None confirmed. No additional category or M420 trigger is defined for them. | PENDING **P-11** |
-| Batch | Unit of Duplicate scope within a Factory. Has a durable lifecycle. | CONFIRMED |
+| Minimum Camera Score threshold | Configured per Product in the profile. A Camera Score strictly below it is `LOW_SCORE`. | CONFIRMED *(rev 1.1)* |
+| The value 30 | No longer a fixed, universal threshold. It may remain the proposed initial default. It is not hardcoded in the evaluation. | CONFIRMED *(rev 1.1)* |
+| Expected Camera Count | Configured per Product in the profile. A Camera Count below it is `COUNT_TOO_SHORT`. | CONFIRMED *(rev 1.1)* |
+| Barcode format and validation rules | Configured per Product in the profile. | CONFIRMED *(rev 1.1)* |
+| Content of the format rules (length, pattern, character set) and what a mismatch produces | Not stated. No additional category or M420 trigger is defined for a mismatch. | PENDING **P-11** |
+| Measurements | The profile never modifies the OCR text, the Camera Score or the Camera Count (section 3). | CONFIRMED *(rev 1.1)* |
+| Global uniqueness key | The profile never alters it (section 5). | CONFIRMED *(rev 1.1)* |
+| Missing required limits (fail closed) | A missing Score threshold or Expected Count must never be silently replaced by a built-in default, including 30, and must never produce PASS. A profile without both limits is invalid configuration. | CONFIRMED *(rev 1.1)* |
+| How 30 is used as a default | Every profile version stores its threshold explicitly. 30 is only the value offered when a profile is first created; it is never applied at evaluation time. | PROPOSED |
+| Permitted range and numeric type of the threshold and of the Expected Count | Depend on the Camera Score range and the meaning of Camera Count. | PENDING **P-04** |
+
+### 6.3 Profile versions
+
+- **CONFIRMED** *(rev 1.1)* — The profile is versioned, and the version used is stored with each evaluated scan.
+- **PROPOSED** — A profile version is immutable once it has been used. A change to the threshold, the Expected Count or the format rules creates a new version of that Product's profile; the earlier version is kept.
+- **PROPOSED** — A scan is evaluated against exactly one profile version, the one in force for its Product when the scan is evaluated. A new version never re-evaluates earlier scans, never changes their stored reasons, and never touches the global Duplicate key store.
+- **PROPOSED** — Every profile change is recorded in the operational records (section 8.1): Product, old version, new version, time, and the actor once authentication exists.
+- **PENDING P-32** — Who creates Products and profiles, how a Product is identified, and when a new profile version takes effect relative to scans already in progress.
+
+### 6.4 Product context of a scan
+
+- **CONFIRMED** *(rev 1.1)* — Each scan must identify its Product and profile version.
+- **CONFIRMED** *(rev 1.1, onsite clarification)* — The Product context is available during normal factory operation. It can remain available when camera communication is disconnected: a disconnection is a communication fault (section 3), not in itself a loss of Product context.
+- **PENDING P-28** — The actual source of the Product context has not been conclusively established, and neither has the mechanism by which a Product is selected. This document does not assume manual selection by an operator, automatic identification from the Barcode, mapping from SAP or any other system, or any particular relation between the Product context and the camera message.
+- **CONFIRMED** *(rev 1.1)* — Fail closed. If a complete camera result arrives without a usable Product context (no Product context, no usable profile version for the Product, or a required limit missing), it must never silently produce PASS, no built-in default takes the place of a missing limit, and it is never assigned to an arbitrary, default or previously used Product. This condition is distinct from a camera disconnection and from a malformed camera message: here the camera result itself is complete and valid.
+- The global uniqueness of section 5 is confirmed for normal, valid scanning with a usable Product context. It is **not** confirmed for this exceptional condition, and this document does not decide it.
+- **PENDING P-29** — For a complete camera result without a usable Product context, all of the following are undecided: whether a non-empty Barcode occupies the global Duplicate key, the final status of the result, any Reject behaviour, and how the condition is recovered from. No Reject request or M420 action is defined for it here.
+- **PROPOSED** — In Phase 1 the fake scan source is given the Product context explicitly as part of its synthetic test setup. This is test scaffolding so that the evaluation can be built and tested; it is not an answer to **P-28**.
+
+### 6.5 Batch
+
+| Item | Statement | Label |
+|---|---|---|
+| Batch | A production grouping within a Factory, with a durable lifecycle. It is used to group, filter and export scans. | CONFIRMED |
+| Batch and Duplicate scope | A Batch is no longer the unit of Duplicate scope. Opening, closing or changing a Batch has no effect on the global Duplicate key store. | CONFIRMED *(rev 1.1)* |
+| Products in a Batch | Several Products may be scanned in one Batch. | CONFIRMED *(rev 1.1)* |
+| Whether a Batch declares in advance which Products it may contain | Not stated. | PENDING **P-12** |
 | Who creates or names a Batch, how it is opened and closed, whether a closed Batch can be reopened, whether one Factory can have more than one open Batch | Not stated. | PENDING **P-12** |
 | What happens to a scan that arrives when no Batch is open | Not stated. It must not be silently attached to the previous Batch or silently passed. | PENDING **P-13** |
-| How "Factory" relates to the `customers` / `lines` / `machines` scope of the main document | Not stated. Phase 1 uses Factory and Batch as the scope keys; the mapping to the Customer model is settled before Phase 2 authentication work. | PENDING **P-14** |
+| How "Factory" relates to the `customers` / `lines` / `machines` scope of the main document, and what "one customer's database" corresponds to in that model | Not stated. Phase 1 uses Factory, Product and Batch as the scope keys; the mapping to the Customer model is settled before Phase 2 authentication work. | PENDING **P-14** |
 
 ## 7. PLC Reject request boundary
 
@@ -204,7 +299,7 @@ All four Windows responsibilities and all three PLC-engineer responsibilities ar
 Required order:
 
 1. Receive one valid scan event.
-2. Evaluate the current Factory and Batch rules.
+2. Evaluate the scan against the profile version of its Product and against the global Duplicate key store (sections 4–6).
 3. Persist the necessary scan decision, the Duplicate state and the unique Reject request atomically, in one database transaction.
 4. Commit that transaction successfully.
 5. Only after the commit, allow the approved Reject Dispatcher to invoke FakePLC or the PLC adapter.
@@ -229,19 +324,21 @@ Consequences:
 ### 8.1 Storage
 
 - **DECISION** — The first MVP stores data in **local PostgreSQL**. Cloud storage, cloud APIs and local-to-cloud synchronisation are **not** part of the internal MVP (they are optional Phase 2 items, section 11).
+- **CONFIRMED** *(rev 1.1)* — Phase 1 remains local PostgreSQL only. Optional customer-configured cloud storage or cloud SQL belongs to a later phase. No cloud connection, remote database selection or synchronisation is built in Phase 1, including increment 1.1B.
+- **CONFIRMED** *(rev 1.1)* — Any future database migration or storage-mode change must preserve the global Barcode uniqueness records.
 - **DECISION** — Real-time Duplicate detection must never depend on a cloud service, in any phase.
 - **PROPOSED** — Storage is described as logical stores. Tables, columns and migrations are decided in the Phase 1 schema review, not here.
 
 | Logical store | Content | Written when |
 |---|---|---|
-| Factory, Factory Barcode Profile versions | Section 6 | Always |
+| Factory, Product, Product Barcode Profile versions | Section 6 | Always |
 | Batch | Batch identity and lifecycle state | Always |
-| **Batch Duplicate store** | One entry per non-empty Barcode key per Batch: Factory, Batch, normalized key, the event that occupied it, when, and the rule version used | **Always — History ON and OFF** |
-| **Reject request records** | One per RED scan: causing event, Batch, reasons, state, state timestamps | **Always — History ON and OFF** |
+| **Global Duplicate key store** *(rev 1.1)* | One entry per key occupied under the section 5.1 contract, for the whole database: the key, the event that occupied it, when, the Factory, Product, Batch and profile version of that first scan, and the key rule version. Never deleted in the MVP | **Always — History ON and OFF** |
+| **Reject request records** | One per RED scan: causing event, Batch, Product and profile version, reasons, state, state timestamps | **Always — History ON and OFF** |
 | Operational safety and audit records | History switch changes, Batch lifecycle changes, profile changes, device and dispatch faults | **Always — History ON and OFF** |
-| **Scan History** | Full, user-queryable record of every scan: PASS and all four categories, raw OCR, Camera Score, Camera Count, Expected Count, reasons, rule version, link to the Reject request | **History ON only** |
+| **Scan History** | Full, user-queryable record of every scan: PASS and all four categories, raw OCR, Camera Score, Camera Count, Product, profile version and the limits it applied, reasons, link to the Reject request. Repeated observations of the same Barcode are all kept | **History ON only** |
 
-The Batch Duplicate store is logically separate from Scan History. Duplicate detection never reads Scan History, so it behaves identically in both modes.
+The global Duplicate key store is logically separate from Scan History. Duplicate detection never reads Scan History, so it behaves identically in both modes. The key store holds each occupied key once; Scan History holds every observation.
 
 ### 8.2 The History switch
 
@@ -251,8 +348,8 @@ A configurable History switch is a **DECISION** for the MVP.
 |---|---|---|
 | Full scan history written | Yes: PASS, `DUPLICATE`, `LOW_SCORE`, `COUNT_TOO_SHORT`, `NO_READ` | **No new entries** |
 | Queries, filters, Excel export | Available | Available for what was recorded while ON; scans made while OFF never appear |
-| Duplicate detection in the current Batch | Active | **Active, unchanged** |
-| Batch Duplicate store written | Yes | Yes |
+| Global Duplicate detection | Active | **Active, unchanged** |
+| Global Duplicate key store written | Yes | Yes |
 | Reject request created, dispatched and its state recorded | Yes | Yes |
 | Operational safety and audit records | Yes | Yes |
 | Empty-Barcode (`NO_READ`) scan record | Saved | Not saved (no History entry; it occupies no key and creates no Reject request, so nothing durable remains) |
@@ -260,7 +357,7 @@ A configurable History switch is a **DECISION** for the MVP.
 Rules (all **CONFIRMED** unless marked):
 
 - Changing the switch never erases existing history automatically.
-- Changing the switch never clears, closes or resets the current Batch. The Duplicate scope continues across the change in both directions.
+- Changing the switch never clears, closes or resets the current Batch, and never changes the global Duplicate key store. Duplicate detection continues across the change in both directions.
 - History OFF does not disable Duplicate detection, Reject requests or their state records.
 - **PROPOSED** — Scans made while History was OFF are not back-filled when it is switched ON again. The export for that period is simply empty of them.
 - **PROPOSED** — Every change of the switch is itself recorded (old value, new value, time, and the actor once authentication exists in Phase 2; before that, the installation).
@@ -270,15 +367,15 @@ Rules (all **CONFIRMED** unless marked):
 
 The product must state this plainly wherever the switch is offered (**CONFIRMED** requirement; wording **PROPOSED**):
 
-> **History OFF does not mean "nothing is stored".** While History is OFF the system still stores, for the current Batch: each scanned Barcode (as a duplicate-detection key, with the time it was first seen), every Reject request with its reasons and dispatch state, and operational records such as this switch change. It does not store the full scan record, so scans made while History is OFF cannot be searched, filtered or exported to Excel later, and PASS and NO_READ scans from that period leave no queryable record.
+> **History OFF does not mean "nothing is stored".** While History is OFF the system still stores: each Barcode that occupied a duplicate-detection key (with the time, Factory, Product and Batch of its first scan), every Reject request with its reasons and dispatch state, and operational records such as this switch change. Duplicate-detection keys are kept permanently and are not removed when a Batch ends. It does not store the full scan record, so scans made while History is OFF cannot be searched, filtered or exported to Excel later, and PASS and NO_READ scans from that period leave no queryable record.
 
 ### 8.4 Audit and retention boundaries
 
 | Data | Boundary | Label |
 |---|---|---|
 | Existing Scan History | Never deleted by the switch, by a Batch change or by any automatic job in the MVP. | CONFIRMED / DECISION |
-| Batch Duplicate store | Kept at least for as long as its Batch is open. | CONFIRMED (needed for the policy) |
-| Batch Duplicate store after the Batch is closed | Retention period not stated. | PENDING **P-19** |
+| Global Duplicate key store | Never deleted automatically and never reused in the MVP. It survives restarts, Batch changes and History OFF, and must be preserved by any later migration or storage-mode change. | CONFIRMED *(rev 1.1)* |
+| Releasing or correcting a key by a controlled manual procedure | None exists in the MVP. Whether one will ever exist is not stated. | PENDING **P-31** |
 | Reject request and operational records | Retention period not stated. Proposed: retained like audit records, not user-deletable. | PENDING **P-19** |
 | Actor attribution | The internal MVP has no authentication, so records cannot name a person. They are attributed to the installation. Named attribution arrives with Phase 2 and is mandatory before customer production. | DECISION |
 | Technical logs | Unchanged from M0: diagnostic, rotatable, never a data source, never containing raw Barcode values. | CONFIRMED (M0) |
@@ -288,6 +385,7 @@ The main document's statement "SQL history is permanent" now reads: **history th
 ## 9. History query and UI status
 
 - **DECISION** — Phase 1 includes a History query over Scan History with filters by date range, Batch, Barcode and status / exception reason.
+- **PROPOSED** *(rev 1.1)* — Because a Batch can contain several Products, the History view shows the Product of each scan and offers Product as an additional filter. Awaiting owner confirmation; the four filters above stay as decided.
 - **CONFIRMED** — Colour rules, used identically in the live scan view, the History view and the Excel export:
 
 | Result | Styling |
@@ -315,10 +413,12 @@ Recommended columns (**DECISION** as the starting contract; order and header wor
 | 4 | Barcode | Text. Empty for `NO_READ`. Leading zeros preserved. |
 | 5 | Camera Score | As received |
 | 6 | Camera Count | As received |
-| 7 | Expected Count | The value in force when the scan was evaluated |
+| 7 | Expected Count | The value in force when the scan was evaluated, from the profile version of the scan's Product |
 | 8 | Validation Status | Text: `PASS`, `REJECT` (any RED reason) or `NO_READ`. Label wording **PROPOSED** |
 | 9 | Exception Reasons | Text, all applicable reasons, e.g. `DUPLICATE; LOW_SCORE` |
 | 10 | Reject Request Status | Text state from section 7.3; empty when no request exists |
+
+**PROPOSED** *(rev 1.1)* — Two further columns, awaiting owner confirmation: **Product**, and **Score Threshold** (the value in force when the scan was evaluated). Without them a row from a multi-Product Batch does not show which limits it was judged against. The ten columns above stay as decided.
 
 Rules:
 
@@ -340,9 +440,10 @@ M0 foundation and baseline (commit `492413af12c1d2b03cbcc58457e096cd8317c2cb`), 
 
 ### Phase 1 — Internal MVP Core
 
-- Factory Barcode Profile
+- Factory, Product and versioned Product Barcode Profile *(rev 1.1)*
 - Batch lifecycle and persistence
-- Local PostgreSQL foundation
+- Local PostgreSQL foundation — increment 1.1A completed (commit `1b1be701190d6dcef185803670c2cffedd16bf59`)
+- Global Duplicate key store *(rev 1.1)*
 - FakeCamera and testable parsing
 - Score / Count / Duplicate validation
 - NO_READ handling
@@ -359,10 +460,10 @@ Conditions: implemented incrementally, each increment with independent tests and
 - Customer Licence and entitlement controls
 - Production device identity
 - Real Camera / PLC integration and safety verification
-- Optional cloud API connection and local-to-cloud data sync
+- Optional customer-configured cloud storage or cloud SQL, cloud API connection and local-to-cloud data sync *(rev 1.1 wording)*
 - Cloud credentials, connectivity tests and failure recovery
 
-**Production gates.** Authentication, permissions and customer licensing remain **mandatory before any customer production deployment**. Deferring them to Phase 2 changes their order, not their necessity; their design in the main document (chapters 13–15) and in the addendum (chapters 2–4) remains the reference. Cloud services must not become a required dependency for real-time local Duplicate detection.
+**Production gates.** Authentication, permissions and customer licensing remain **mandatory before any customer production deployment**. Deferring them to Phase 2 changes their order, not their necessity; their design in the main document (chapters 13–15) and in the addendum (chapters 2–4) remains the reference. Cloud services must not become a required dependency for real-time local Duplicate detection. How that rule and the global uniqueness of section 5 are both kept if a customer later chooses a cloud database as its authoritative store is unresolved (**P-30**) and must be settled before any cloud storage work starts.
 
 ### Phase 3 — AI and Mobile
 
@@ -381,7 +482,7 @@ The previous plan used two overlapping vocabularies: milestones **M0 / M1 / M2**
 |---|---|---|---|
 | D1 | M1 = Authentication / Permission, including the minimal Customer Licence model, came **before** the Barcode core | Authentication, roles, permissions and Customer Licence move to **Phase 2**, after the internal MVP | Reordered. Still mandatory before customer production. |
 | D2 | M2 = Barcode Core came after authentication | Barcode core (profile, Batch, validation, Duplicate) is **Phase 1** | Reordered, brought forward |
-| D3 | Duplicate scope, action and normalization were TBC; only `UnconfiguredPolicy` and a test-only policy were planned | Scope **confirmed**: current Factory and Batch. Action confirmed: RED and one Reject request. Normalization: factory-specific, rules still pending | Requirement resolved |
+| D3 | Duplicate scope, action and normalization were TBC; only `UnconfiguredPolicy` and a test-only policy were planned | Scope **confirmed**: current Factory and Batch *(scope and normalization changed again by revision 1.1, see R3 and R6 in section 12.1)*. Action confirmed: RED and one Reject request. Normalization: factory-specific, rules still pending | Requirement resolved |
 | D4 | Validation was a format check with statuses Valid / Invalid | Validation is Camera Score, Camera Count vs Expected Count and Duplicate, with four named categories | Requirement replaced |
 | D5 | "Phase 1 sends no device command"; a duplicate was only recorded | Windows creates and dispatches a logical Reject request (M420) for RED results; FakePLC in Phase 1, real PLC in Phase 2 | New scope |
 | D6 | Scan source was an unspecified scanner (V1 context: Keyence); sender, port and payload all TBC; Camera/Vision out of scope | Source is a **SICK Camera** data stream with OCR/Barcode, Camera Score and Camera Count at `192.168.3.100:8500`; framing details still pending | Requirement resolved in part |
@@ -393,6 +494,21 @@ The previous plan used two overlapping vocabularies: milestones **M0 / M1 / M2**
 | D12 | AI and reports were unscheduled future modules; no mobile interface was planned | **Phase 3**: local AI Server, summary and anomaly reports, mobile read-only monitoring | New later scope |
 | D13 | Print was an optional future module | Unchanged; not scheduled in any phase of this roadmap | No change |
 
+### 12.1 Changes made by revision 1.1
+
+These rows change version 1.0 of this document. The details are in section 17.
+
+| # | Version 1.0 | Revision 1.1 | Kind of change |
+|---|---|---|---|
+| R1 | One Barcode Profile per Factory | A versioned Barcode Profile per Product; a Factory has many Products | Requirement changed |
+| R2 | Score threshold fixed at 30, not configurable (P-10 closed) | Threshold configured per Product; 30 is only a proposed initial default | Requirement changed; closure of P-10 superseded |
+| R3 | Duplicate scope = current Factory and Batch; the same Barcode in another Batch is not a duplicate | Duplicate scope = the customer's whole database, across Products, Batches and Factories | Requirement changed |
+| R4 | Batch is the unit of Duplicate scope | Batch is a production grouping that may contain several Products and has no effect on Duplicate detection | Requirement changed |
+| R5 | "Still no global Barcode uniqueness"; a scoped guard on (Factory, Batch, key) | A database-level uniqueness guarantee on the global Duplicate key store. Scan History stays non-unique | Design changed |
+| R6 | Normalization "follows explicit factory-specific rules"; identity until P-09 | One common key rule for the database, confirmed for the MVP as exact string. Product rules never alter the key | Requirement changed |
+| R7 | Duplicate store kept "at least while its Batch is open"; later retention pending | Keys are never deleted automatically and never reused in the MVP | Requirement resolved |
+| R8 | Cloud: optional API connection and sync in Phase 2 | Unchanged in substance. Optional customer-configured cloud storage or cloud SQL is named explicitly as later-phase work; any storage change must preserve the key records | Clarified |
+
 ## 13. What this document overrides
 
 Main document `SMART_TRACK_V2_ARCHITECTURE.md`:
@@ -400,14 +516,15 @@ Main document `SMART_TRACK_V2_ARCHITECTURE.md`:
 | Chapter | Earlier statement | Now |
 |---|---|---|
 | 1, 4 | Flow "Scan → Validation → Duplicate → SQL → History → CSV"; Duplicate rules TBC; permanent history of every scan | Sections 4, 5, 8 and 10 here |
+| 1 | "No `UNIQUE(barcode)`, and no `UNIQUE(customer_id, barcode)` to settle the business question" | *(rev 1.1)* The business question is settled: Barcodes are globally unique within the customer's database. A uniqueness guarantee is required on the global Duplicate key store (section 5). Scan events and Scan History remain free of any Barcode uniqueness constraint |
 | 5 | Business TBC list: Duplicate scope/action, CSV format | Duplicate scope and action resolved (section 5). T05–T11 partly answered by section 3; the rest is P-01 to P-05 |
 | 9, 12 | Diagram and endpoint list with CSV export and authenticated access as Phase 1 | Export is Excel; authentication is Phase 2 |
 | 13–15 | Authentication, permissions and user management as Phase 1 steps | Design kept as the Phase 2 reference; schedule per section 11 |
-| 16.3 | `validation_status` Valid/Invalid; `duplicate_status` incl. Undetermined; `processing_status` incl. PendingPolicy; nullable `batch_reference`; "no History table" | Status model follows section 4; Batch is a first-class entity; stores follow section 8.1. Concrete schema is a Phase 1 review item |
+| 16.3 | `validation_status` Valid/Invalid; `duplicate_status` incl. Undetermined; `processing_status` incl. PendingPolicy; nullable `batch_reference`; "no History table" | Status model follows section 4; Factory, Product and Batch are first-class entities (section 6); stores follow section 8.1. Concrete schema is a Phase 1 review item |
 | 18–19 | Scan envelope with `raw_value` only; Fake scanner | Envelope also carries raw Camera Score and Camera Count; FakeCamera (section 3) |
 | 20 | Pipeline ends at CSV; "Phase 1 sends no device command"; Invalid events for empty values | Empty Barcode is `NO_READ` (section 4); RED creates a Reject request (section 7) |
-| 21 | Four candidate scopes all TBC; `UnconfiguredPolicy` / `TestDuplicatePolicy`; "do not use a unique index as the duplicate service" | Section 5. The confirmed Batch scope permits a scoped uniqueness guard; still no global Barcode uniqueness |
-| 22 | BarcodeRecord as the policy-approved tracking record | Whether BarcodeRecord is still needed beside the Batch Duplicate store is a Phase 1 schema review item (**P-26**) |
+| 21 | Four candidate scopes all TBC; `UnconfiguredPolicy` / `TestDuplicatePolicy`; "do not use a unique index as the duplicate service" | Section 5. *(rev 1.1)* The scope is the customer's whole database, and a database-level uniqueness guarantee on the global Duplicate key store is required |
+| 22 | BarcodeRecord as the policy-approved tracking record | Whether BarcodeRecord is still needed beside the global Duplicate key store is a Phase 1 schema review item (**P-26**) |
 | 23 | Permanent retention of every scan; no switch | Section 8 |
 | 24 | CSV export | Section 10. The chapter's safety principles carry over |
 | 28 | "Phase 1 has no stop/release protocol" | Section 7. Still no line-stop claim |
@@ -425,38 +542,77 @@ Addendum `SMART_TRACK_V2_ARCHITECTURE_ADDENDUM.md`:
 | 4, 6.1, 7.3 | Phase 1 Fake scanning depends on a valid Operator Session | The internal MVP has no session; operator/device identity is Phase 2 |
 | 7 | M0 / M1 / M2 impact | Read with the mapping in section 12 (D1, D2) |
 | 8 | Decision deadlines expressed as "before M1" | Read as "before the Phase 2 authentication and licensing work" |
+| 5 | Multi-customer deployment options A, B and C | Unchanged as analysis. *(rev 1.1)* The Duplicate scope is now "one customer's authoritative database", so the deployment topology decides which Barcodes are unique against which: **P-30** |
 
 Not overridden: the technology stack, the client/backend/database layering, the M0 configuration and logging behaviour, the licence, permission and identity *designs*, the deployment-topology analysis, and the whole V1 review.
 
 ## 14. Required acceptance cases for the MVP
 
-These are requirements for future tests. None has been written or run. All use fakes and synthetic data.
+These are requirements for future tests. None has been written or run. All use fakes and synthetic data, in a test database that is never a customer database.
 
-| ID | Case | Expected |
-|---|---|---|
-| `STV2-SITE-BUG-001` | Two independent scans (different event identifiers), same Factory, same Batch, same Barcode | First per its own checks; second `DUPLICATE`; exactly one Reject request for the second |
-| `STV2-SITE-BUG-001-a` | Same, with History OFF for both scans | Same result |
-| `STV2-SITE-BUG-001-b` | Same, with the application and backend restarted between the scans | Same result |
-| `STV2-SITE-BUG-001-c` | Same, first scan `LOW_SCORE` (Score 20), second Score 90 | First `LOW_SCORE` + one request; second `DUPLICATE` + one request |
-| `STV2-SITE-BUG-001-d` | Same, the two scans submitted concurrently | Exactly one first and one `DUPLICATE` |
-| `STV2-SITE-BUG-001-e` | Same, History switched between the two scans (both directions) | Same result; Batch not cleared |
-| DUP-NEWBATCH | Same Barcode in two different Batches | Not a duplicate |
-| DUP-RETRY | The same event transmitted twice | One scan, one result, at most one Reject request, not a duplicate of itself; holds with History OFF |
-| DUP-NOREAD | Several empty-Barcode scans in one Batch | Each `NO_READ`; none `DUPLICATE`; no key occupied |
-| RULE-BOUNDARY | Score 30; Count equal to Expected Count | PASS |
-| RULE-COUNT-ABOVE | Count above Expected Count, Score 30 or more, Barcode not seen | PASS; not `COUNT_TOO_SHORT`; no Reject request |
-| RULE-MULTI | Duplicate + low score + short count in one scan | Three reasons stored, red, one Reject request |
-| RULE-MISSING | Non-empty Barcode with missing or invalid Score or Count | Never PASS (final treatment per **P-06**) |
-| NOREAD-NOREJECT | Empty Barcode | Orange, History entry when ON, **no** Reject request |
-| INPUT-FAULT | Disconnect, missing frame, parse failure | Not recorded as `NO_READ`, not a scan, visible as a fault |
-| DB-COMMIT-FAIL | A RED scan whose database transaction fails | A failed database transaction must produce zero FakePLC calls. Not reported as dispatched; explicit failure state visible |
-| PLC-ONE | RED scan with FakePLC success | One request, `DISPATCHED`; no wording implying physical rejection |
-| PLC-UNCERTAIN | FakePLC times out | `UNCERTAIN`; no automatic resend |
-| PLC-STALE | Dispatch delayed beyond the budget | `EXPIRED`; not sent |
-| HIST-OFF | History OFF, then query and export | Earlier history intact; scans made while OFF absent; Duplicate detection and Reject requests unaffected |
-| XLSX-COLOUR | Export with all result types | Red / orange / normal rows, and text status present in every row |
-| XLSX-INJECT | Barcodes beginning with `=`, `+`, `-`, `@`, tab, CR | Stored as text; nothing evaluated on open; leading zeros kept |
-| NO-CLOUD | Network to anything but the local machine unavailable | Scanning, Duplicate detection, Reject request flow, History and export all work |
+*(rev 1.1)* "Same database" below means the same customer database. Unless a row says otherwise, scans are complete valid scans with a usable Product context, independent (different source event IDs), and each Product has a valid profile version. The Changed column marks rows added or altered by revision 1.1.
+
+### 14.1 Duplicate
+
+| ID | Case | Expected | Changed |
+|---|---|---|---|
+| `STV2-SITE-BUG-001` | Two independent scans, same Factory, same Batch, same Barcode | First per its own checks; second `DUPLICATE`; exactly one Reject request for the second | — |
+| `STV2-SITE-BUG-001-a` | Same, with History OFF for both scans | Same result | — |
+| `STV2-SITE-BUG-001-b` | Same, with the application and backend restarted between the scans | Same result | — |
+| `STV2-SITE-BUG-001-c` | Same, first scan `LOW_SCORE` (Score below its Product's threshold), second scan with a passing Score | First `LOW_SCORE` + one request; second `DUPLICATE` + one request | reworded |
+| `STV2-SITE-BUG-001-d` | Same, the two scans submitted concurrently | Exactly one first occurrence and one `DUPLICATE` | — |
+| `STV2-SITE-BUG-001-e` | Same, History switched between the two scans (both directions) | Same result; Batch not cleared; key store unchanged by the switch | — |
+| DUP-PRODUCT | Same Barcode scanned as two different Products | Second is `DUPLICATE`, one Reject request | **new** |
+| DUP-NEWBATCH | Same Barcode in two different Batches | Second is `DUPLICATE`, one Reject request. (Version 1.0 expected "not a duplicate"; that expectation is withdrawn.) | **reversed** |
+| DUP-FACTORY | Same Barcode in two different Factories sharing the same database | Second is `DUPLICATE`, one Reject request | **new** |
+| DUP-REJECTED-FIRST | First scan of a Barcode is rejected (`LOW_SCORE`, `COUNT_TOO_SHORT`, or both); the Barcode is scanned again in another Batch and Product | Second is `DUPLICATE`; the first scan's reasons are unchanged | **new** |
+| DUP-RETRY | The same source event transmitted twice, for a first occurrence and for a scan that was itself `DUPLICATE` | One scan, the original result returned both times, at most one Reject request, never a duplicate of itself, key entry unchanged; holds with History OFF and after a restart | extended |
+| DUP-HISTORY-OFF | History OFF throughout: a Barcode scanned in one Batch and Product, then again in another | Second is `DUPLICATE`; identical to the History ON result | **new** |
+| DUP-CONCURRENT | Two concurrent first observations of the same new Barcode, in different Batches and different Products | Exactly one first occurrence and exactly one `DUPLICATE`; one key entry; neither fails with an error | **new** |
+| DUP-CONCURRENT-ROLLBACK | Two concurrent first observations; the transaction that reached the key first fails | The other becomes the first occurrence; exactly one key entry; no request dispatched for the failed one | **new** |
+| DUP-BATCH-CLOSE | A Barcode is scanned, its Batch is closed, a new Batch is opened, the Barcode is scanned again | Second is `DUPLICATE`; no key was released by the Batch change | **new** |
+| DUP-EXACT | `ABC` then `abc`; `0012` then `12`; `A1` then `A1` | The first two pairs are four distinct keys and not duplicates of each other; the third pair is a duplicate. Stored Barcodes are unchanged | **new** |
+| DUP-PROFILE-INDEPENDENT | Two Products with different format rules scan the same Barcode string | Second is `DUPLICATE`; the format rules of neither Product altered the key | **new** |
+| DUP-NOREAD | Several empty-Barcode scans, in one Batch and across Batches | Each `NO_READ`; none `DUPLICATE`; no key occupied | extended |
+| DUP-NO-REUSE | Any sequence of restarts, Batch changes, History switches and profile changes | No key entry is deleted or changed | **new** |
+| HIST-REPEAT | History ON; the same Barcode observed three times | Three Scan History entries, one key entry | **new** |
+
+### 14.2 Product rules
+
+| ID | Case | Expected | Changed |
+|---|---|---|---|
+| RULE-BOUNDARY | Score equal to the Product's threshold; Count equal to its Expected Count | PASS | reworded |
+| RULE-PRODUCT-THRESHOLD | Two Products with different thresholds, two different Barcodes with the same Score lying between the thresholds | PASS for the lower threshold, `LOW_SCORE` for the higher | **new** |
+| RULE-PRODUCT-COUNT | Two Products with different Expected Counts, same Camera Count lying between them | PASS for one, `COUNT_TOO_SHORT` for the other | **new** |
+| RULE-THRESHOLD-NOT-30 | A Product with a threshold other than 30; Scores on both sides of 30 and of its threshold | The Product's threshold decides; 30 has no effect | **new** |
+| RULE-NO-FALLBACK | A Product profile lacking the Score threshold or the Expected Count: (a) when it is saved; (b) when a complete camera result meets it anyway | (a) Refused as invalid configuration. (b) Never PASS; never evaluated against 30 or any other built-in value. Everything else about (b) is the condition of RULE-NO-PRODUCT and is pending under **P-29** | **new** |
+| RULE-PROFILE-VERSION | A Product's profile is changed between two scans | Each scan stores the version that evaluated it; the earlier scan's result and reasons are unchanged | **new** |
+| RULE-MIXED-BATCH | One Batch containing scans of two Products with different limits | Each scan is judged by its own Product's profile version | **new** |
+| RULE-RAW | Any evaluated scan | OCR text, Camera Score and Camera Count are stored exactly as received, whatever the profile says | **new** |
+| RULE-COUNT-MEASURED | A Barcode whose string length differs from the Camera Count received with it, in both directions | The received Camera Count is the value stored and compared with the Expected Count; the string length is never used in its place | **new** |
+| RULE-COUNT-ABOVE | Count above Expected Count, passing Score, Barcode not seen | PASS; not `COUNT_TOO_SHORT`; no Reject request | reworded |
+| RULE-MULTI | Duplicate + low score + short count in one scan | Three reasons stored, red, one Reject request | — |
+| RULE-MISSING | A message that carries a Barcode but from which the Score or the Count cannot be obtained (incomplete or unparseable) | Communication/input fault, not a scan: never PASS, not `NO_READ`, no key occupied; the same Barcode in a later valid scan is a first occurrence. Any further action per **P-06** | reworded |
+| RULE-NO-PRODUCT | A complete, valid camera result arriving without a usable Product context (camera connected, message well-formed) | Required now: never PASS; never assigned to an arbitrary, default or previously used Product; no built-in limits used; not reported as a camera disconnection or a malformed message. Not decided, so not asserted by this case until **P-29** is closed: whether the Barcode occupies the global key, the final status, any Reject behaviour, and recovery | **new** |
+| RULE-FORMAT | A non-empty Barcode that does not match its Product's format rules | No M420 request caused by the mismatch itself (final treatment per **P-11**) | **new** |
+
+### 14.3 Other cases
+
+Unchanged from version 1.0 except where noted.
+
+| ID | Case | Expected | Changed |
+|---|---|---|---|
+| NOREAD-NOREJECT | Empty Barcode | Orange, History entry when ON, **no** Reject request | — |
+| INPUT-FAULT | Camera disconnection, incomplete frame, unparseable message | Not a scan: no PASS, no `NO_READ`, no key occupied; visible as a fault. The fault does not by itself remove an available Product context, and the next valid scan is evaluated normally | extended |
+| NOREAD-NOT-FAULT | A valid, complete camera result with empty OCR, received while the connection is healthy | `NO_READ` (orange, no Reject request); not reported as a disconnection or input fault | **new** |
+| DB-COMMIT-FAIL | A RED scan whose database transaction fails | A failed database transaction must produce zero FakePLC calls. Not reported as dispatched; explicit failure state visible; no key entry remains from that transaction | extended |
+| PLC-ONE | RED scan with FakePLC success | One request, `DISPATCHED`; no wording implying physical rejection | — |
+| PLC-UNCERTAIN | FakePLC times out | `UNCERTAIN`; no automatic resend | — |
+| PLC-STALE | Dispatch delayed beyond the budget | `EXPIRED`; not sent | — |
+| HIST-OFF | History OFF, then query and export | Earlier history intact; scans made while OFF absent; Duplicate detection and Reject requests unaffected | — |
+| XLSX-COLOUR | Export with all result types | Red / orange / normal rows, and text status present in every row | — |
+| XLSX-INJECT | Barcodes beginning with `=`, `+`, `-`, `@`, tab, CR | Stored as text; nothing evaluated on open; leading zeros kept | — |
+| NO-CLOUD | Network to anything but the local machine unavailable | Scanning, Duplicate detection, Reject request flow, History and export all work | — |
 
 ## 15. Remaining TBD register
 
@@ -467,37 +623,111 @@ Closed items keep their ID so earlier references stay valid.
 | P-01 | Which device owns `192.168.3.100:8500` and which side opens the TCP connection | Site / camera engineer | Real Camera integration (Phase 2); FakeCamera is not blocked |
 | P-02 | Stream framing: field order, separators, terminator, encoding, results per message | Camera engineer; captured samples | Final parser; synthetic parser tests are not blocked |
 | P-03 | Wire representation of a valid empty OCR result | Camera engineer | Final parser |
-| P-04 | Camera Score range and numeric type; exact meaning of Camera Count; underlying metric of Camera Score | Camera engineer / SICK configuration | Final parser; renaming "Camera Score" |
+| P-04 | Camera Score range and numeric type; exact protocol semantics of Camera Count (it is the received measurement and is not replaced by a locally calculated Barcode length, section 3); underlying metric of Camera Score | Camera engineer / SICK configuration | Final parser; renaming "Camera Score" |
 | P-05 | Connection lifetime, reconnect behaviour, any expected reply | Camera engineer | Real Camera integration |
-| P-06 | Classification and reject behaviour for a non-empty Barcode with missing or invalid Score or Count | Owner + PLC engineers | Phase 1 validation increment |
+| P-06 | *(rev 1.1, narrowed)* An incomplete or unparseable message is a communication/input fault and occupies no key (section 4.2, confirmed). Still open: (a) whether any action beyond the operator-visible fault is required when an input fault occurs; (b) whether a complete result with a Score or Count outside the protocol's allowed values is an input fault or a valid scan. Neither changes the Duplicate rule | Owner + PLC engineers; camera engineer for (b) | Phase 1 validation increment |
 | P-07 | Time budget from scan to M420, and how the PLC ties a request to a product | PLC engineers | Real PLC integration; stale threshold |
 | ~~P-08~~ | **Closed 2026-10-09.** A Camera Count above Expected Count is not `COUNT_TOO_SHORT` and triggers no Reject request (section 4). Any further restriction is a factory-format rule under P-11 | — | — |
-| P-09 | Factory-specific normalization rules | Owner / factory | Before any real Barcode data; identity rule until then |
-| ~~P-10~~ | **Closed 2026-10-09.** The Score threshold is fixed at 30 for this MVP and is not configurable per Factory (section 6). Configurability may be reconsidered as a separate future feature | — | — |
-| P-11 | Any further factory-specific format rules | Owner / factory | Factory Barcode Profile increment |
-| P-12 | Batch identity, open/close/reopen rules, number of open Batches per Factory | Owner / factory | Batch lifecycle increment |
+| P-09 | *(rev 1.1, reworded)* Exact-string matching of the global key, preserving case and leading zeros, is confirmed for the MVP and is not open. Open: whether any normalization will be introduced in the future; whether anything other than the zero-length string counts as empty (for example whitespace only); the maximum Barcode length accepted as a key | Owner | Not blocking the MVP key rule; the empty definition and the maximum length are needed for the global Duplicate key store increment |
+| ~~P-10~~ | Closed 2026-10-09 as "fixed at 30, not configurable". **That closure is superseded by revision 1.1 (2026-10-12):** the threshold is configured per Product in the versioned profile, and 30 is only a proposed initial default (section 6.2). The item stays closed | — | — |
+| P-11 | *(rev 1.1, reworded)* Product-specific Barcode format and validation rules: their content, and what a non-empty Barcode that does not match them becomes (display, status, whether it can be PASS). No M420 trigger is added for it without an explicit decision | Owner / factory | Before format rules are evaluated; the profile's threshold and Expected Count are not blocked |
+| P-12 | Batch identity, open/close/reopen rules, number of open Batches per Factory. *(rev 1.1)* Also whether a Batch declares in advance which Products it may contain | Owner / factory | Batch lifecycle increment |
 | P-13 | Handling of a scan when no Batch is open | Owner | Batch lifecycle increment |
-| P-14 | Mapping of Factory to the Customer / Line / Machine model | Owner | Phase 2 authentication and licensing work |
+| P-14 | Mapping of Factory to the Customer / Line / Machine model. *(rev 1.1)* Also what "one customer's database" corresponds to in that model | Owner | Phase 2 authentication and licensing work |
 | P-15 | M420 write semantics: value, pulse, reset owner, handshake | PLC engineers | Real PLC integration |
 | P-16 | MX Component version, bitness, compatibility with the .NET 10 client | PLC engineers / developer, on a test bench | Real PLC integration |
 | P-17 | Whether any physical-reject feedback exists | PLC engineers | Real PLC integration; wording of statuses |
 | P-18 | Site procedure when a Reject request fails, is uncertain or expires | Owner / site safety | Real PLC integration |
-| P-19 | Retention of the Batch Duplicate store after Batch close, and of Reject request and operational records | Owner | Phase 1 storage increment |
+| P-19 | Retention of Reject request and operational records. *(rev 1.1)* The Duplicate-store part is closed: keys are never deleted automatically in the MVP (section 8.4) | Owner | Phase 1 storage increment |
 | P-20 | Exact colours and on-screen label wording | Owner | UI increment |
 | P-21 | Whether CSV export is still needed by anyone | Owner | Not blocking |
 | P-22 | Timestamp time zone and format in UI and export | Owner | History / export increment |
 | P-23 | Extra neutralising prefix for formula-like text in exports | Owner | Export increment |
 | P-24 | `.xlsx` writer library | Developer, reviewed | Export increment |
 | P-25 | M0 reserves `SMARTTRACK_SCAN_AUTH_MODE=operator_session` as the only supported value, but the internal MVP has no operator session. How the MVP expresses "no authentication, internal only" in configuration is undecided and is a separate implementation task; no configuration is changed by this document. The future design must provide an explicit safe internal testing mode: Development/Test only; loopback-only backend access; FakeCamera and FakePLC only; no real device control; rejected by Production configuration; existing M0 fail-closed behaviour intact | Developer, reviewed | Required decision before the first end-to-end scan submission |
-| P-26 | Whether `barcode_records` remains beside the Batch Duplicate store | Developer, reviewed | Phase 1 schema review |
+| P-26 | Whether `barcode_records` remains beside the global Duplicate key store | Developer, reviewed | Phase 1 schema review |
 | P-27 | Whether evaluation staying in the backend (section 2) meets the reject timing once **P-07** is known | Developer + PLC engineers | Real PLC integration |
+| P-28 | *(rev 1.1)* The actual source of the Product context and the mechanism by which a Product is selected. Confirmed: the Product context is available during normal factory operation and can remain available when camera communication is disconnected. Not established and not assumed: manual selection, automatic identification from the Barcode, SAP mapping, or whether the camera message plays any part | Owner / factory / site engineers | First end-to-end scan flow with more than a test-supplied Product |
+| P-29 | *(rev 1.1)* Behaviour when a complete camera result arrives without a usable Product context (distinct from a camera disconnection and from a malformed message). Confirmed: it never silently produces PASS, never uses built-in defaults and is never assigned an arbitrary Product. Undecided: whether a non-empty Barcode occupies the global Duplicate key, the final status, any Reject behaviour (none is defined), and recovery handling | Owner + PLC engineers | Phase 1 validation increment |
+| P-30 | *(rev 1.1)* The boundary of "one customer's authoritative database": which database is authoritative when a customer has several PCs, lines or sites with separate local databases; how global uniqueness is kept between them; and how it is kept, without making real-time Duplicate detection depend on a cloud service, if a cloud database is later chosen | Owner | Any deployment with more than one database for a customer; any cloud storage work |
+| P-31 | *(rev 1.1)* Whether a controlled manual procedure to release or correct a Duplicate key will ever exist (a Barcode scanned by mistake, in commissioning, or legitimately reworked). None in the MVP | Owner | Before customer production |
+| P-32 | *(rev 1.1)* Product identity and lifecycle: who creates Products and profile versions, how a Product is identified, whether a Product can be shared between Factories, and when a new profile version takes effect relative to scans in progress | Owner / factory | Product and profile increment |
 
 Still open from the earlier documents and unaffected by this amendment: T01–T04, T12–T13 (V1 site baseline and Print), the non-Duplicate items of the main document's chapter 34, and the addendum's L01–L05, I01–I04 and D01–D04, with deadlines read per section 13.
 
-## 16. Boundaries of this amendment
+## 16. Boundaries of the version 1.0 amendment (2026-10-09)
+
+Kept as written for version 1.0. It describes the state on 2026-10-09; the boundaries of revision 1.1 are in section 17.3.
 
 - Documentation only. No application source, test, configuration, project or dependency file was changed.
 - No database model, migration, API route, UI screen, Camera adapter or PLC adapter was created.
 - No real industrial equipment was contacted; no customer production data was accessed.
 - The M0 baseline commit is unchanged. Nothing was committed, amended, reset or pushed.
 - This document does not authorise the start of Phase 1 coding. That needs its own approval after independent review.
+
+## 17. Revision 1.1 (2026-10-12)
+
+### 17.1 Statements of version 1.0 that are replaced
+
+| Section | Version 1.0 | Revision 1.1 | Source |
+|---|---|---|---|
+| 4.2, 4.3 | P-06: a non-empty Barcode with a missing Score or Count as an undecided kind of scan | An incomplete or unparseable message is a communication/input fault: not a scan, no key | Onsite clarification |
+| 4.1 | `DUPLICATE`: "already appeared in the current Batch" | Already occupies a key in the customer database, in any Product, Batch or Factory | Owner decision |
+| 4.1 | `LOW_SCORE`: "strictly below 30"; "the Score threshold is fixed at 30 for this MVP" | Strictly below the threshold of the scan's Product | Owner decision |
+| 4.1 | `COUNT_TOO_SHORT`: below "the factory-configured Expected Count" | Below the Expected Count of the scan's Product | Owner decision |
+| 5 | "Current-Batch Duplicate policy"; scope "current Factory and Batch"; "the same Barcode in a different Batch is not a duplicate" | Global Duplicate policy; scope is the customer's database | Owner decision |
+| 5 | "Barcode normalization follows explicit factory-specific rules" (CONFIRMED) | One common key rule for the whole database; Product rules never alter the key | Owner decision |
+| 5 | Identity normalization "until P-09 is resolved" | Exact-string matching confirmed for the MVP, preserving case and leading zeros; future normalization pending | Owner decision |
+| 5 | "This is not a global `UNIQUE(barcode)`" ; guard on (Factory, Batch, key) | Database-level uniqueness on the global Duplicate key store | Owner decision (atomic, concurrency-safe); mechanism proposed |
+| 6 | "Factory Barcode Profile", per Factory | Product Barcode Profile, per Product, versioned | Owner decision |
+| 6 | Score threshold "not a Factory Barcode Profile setting and not configurable" | A setting of each Product's profile | Owner decision |
+| 6 | Batch: "unit of Duplicate scope within a Factory" | Batch: production grouping that may contain several Products | Owner decision |
+| 8.1, 8.2 | "Batch Duplicate store", one entry per key per Batch | Global Duplicate key store, one entry per key per database | Owner decision |
+| 8.3 | Notice text "for the current Batch" | Notice says keys are kept permanently | Follows from the decision; wording proposed |
+| 8.4 | Duplicate store "kept at least for as long as its Batch is open"; retention after close pending | Never deleted automatically, never reused in the MVP | Owner decision |
+| 14 | DUP-NEWBATCH expected "not a duplicate" | Expected `DUPLICATE` | Owner decision |
+| 15 | P-10 closed as "fixed at 30" | Closure superseded | Owner decision |
+
+### 17.2 What revision 1.1 does not change
+
+- The four categories and their colours; `NO_READ` is orange and creates zero Windows M420 requests.
+- One logical Reject request per RED scan, however many reasons apply, with every reason retained.
+- The database commit barrier of section 7.4, and every rule of section 7 on the PLC boundary.
+- History ON/OFF behaviour, the History query and the Excel export contract, apart from the proposed Product additions in sections 9 and 10.
+- Local PostgreSQL as the only Phase 1 storage; no cloud dependency for Duplicate detection.
+- The roadmap phases and the production gates of section 11.
+- The Phase 1.1A PostgreSQL infrastructure. Nothing in this revision requires a change to it.
+
+### 17.3 Confirmed, proposed and unresolved in this revision
+
+| Kind | Items |
+|---|---|
+| Confirmed by the owner | Per-Product versioned profile with threshold, Expected Count and format rules. 30 not hardcoded. Measurements never modified by configuration. A Batch may contain several Products. Each scan identifies its Product and profile version. Global uniqueness of non-empty Barcodes within the customer database (contract: section 5.1). Retry by the same source event is not a new scan. `NO_READ` never occupies a key. Keys survive restarts, Batch changes and History OFF, with no automatic deletion or reuse. Format rules never alter the key. Exact-string key matching for the MVP, preserving case and leading zeros. For a complete valid scan with a usable Product context, the first occurrence of a non-empty Barcode occupies the global uniqueness key, even when `LOW_SCORE` or `COUNT_TOO_SHORT` applies. Communication/input faults are not scans. Product context available during normal factory operation and able to remain available during a camera disconnection. A result without a usable Product context never silently produces PASS and is never assigned an arbitrary Product. Camera Count is the received measurement, not a calculated string length. Missing Product limits fail closed. Key store separate from Scan History. Atomic, concurrency-safe database mechanism. Phase 1 local PostgreSQL only. Future migrations preserve the key records |
+| Proposed engineering design | Key store entry content and the insert-decides approach (section 5.2). 30 offered only as the initial value when a profile is created (section 6.2). Immutable profile versions (section 6.3). A Product belonging to one Factory (section 6.1). Test-supplied Product in Phase 1 fakes (section 6.4). Product filter and the Product and Score Threshold export columns (sections 9, 10) |
+| Unresolved | **P-28** the source of the Product context and the selection mechanism. **P-29** key occupation, final status, Reject behaviour and recovery for a complete camera result without a usable Product context. Future normalization (**P-09**). Exact Camera Count semantics (**P-04**). **P-30** boundary of the customer database. **P-31** key release procedure. **P-32** Product identity and lifecycle. Reworded: **P-06**, **P-09**, **P-11**, **P-12**, **P-14**, **P-19** |
+
+### 17.4 Boundaries of this revision
+
+- Documentation only. No application source, test, configuration, project, dependency or migration file was changed.
+- No database table, model or migration was created. No Factory, Product or Batch model exists.
+- The Phase 1.1A infrastructure (commit `1b1be701190d6dcef185803670c2cffedd16bf59`) is unchanged.
+- No real industrial equipment was contacted; no production database was accessed.
+- Earlier commits are not rewritten. Nothing was staged, committed, amended or pushed.
+- This revision does not start Phase 1.1B.
+
+### 17.5 Corrections after the review of revision 1.1
+
+Made on 2026-10-12 after the independent review of revision 1.1 (result: FAIL) and an onsite clarification. They correct revision 1.1 before it is committed; the revision number is unchanged.
+
+| # | As first written in revision 1.1 | Corrected |
+|---|---|---|
+| C1 | Exact-string key matching labelled PROPOSED | CONFIRMED for the MVP, preserving case and leading zeros. Only future normalization stays pending (P-09) |
+| C2 | No explicit definition of a valid scan event | Sections 3 and 4.2: a valid scan event is one complete camera result (Barcode/OCR, Score, Count). Disconnection, incomplete frames and unparseable messages are communication/input faults and generate no Duplicate key, PASS or `NO_READ`. Empty OCR in a valid result remains `NO_READ` |
+| C3 | P-06 left open whether a message with missing fields occupies the global key | An incomplete or unparseable message is a communication/input fault and occupies no key; P-06 is narrowed to the points still undecided (see C8 for P-29) |
+| C4 | Section 6.4 treated the Product context as wholly pending | Confirmed: the Product context is available during normal factory operation and can remain available during a camera disconnection. Its source and the selection mechanism stay pending (P-28; see C9) |
+| C5 | Camera Count described only as "stored as received" | Stated explicitly: the received measurement, never replaced by a locally calculated Barcode length; exact semantics pending (P-04) |
+| C6 | "No built-in fallback" labelled PROPOSED; RULE-NO-FALLBACK covered only saving a profile | Fail-closed configuration is CONFIRMED: missing limits never use a built-in default and never produce PASS. RULE-NO-FALLBACK covers both saving and scan time |
+| C7 | Acceptance cases | Reworded: RULE-NO-FALLBACK, RULE-MISSING, RULE-NO-PRODUCT, INPUT-FAULT. Added: RULE-COUNT-MEASURED, NOREAD-NOT-FAULT |
+| C8 | First correction round stated as following from the confirmed rule that a result without a usable Product context still occupies the global key | Withdrawn as unsupported. Global uniqueness is confirmed for normal valid scanning with a usable Product context. For a complete camera result without one, key occupation, final status, Reject behaviour and recovery are all pending under P-29; only "never silently PASS, never an arbitrary Product, no built-in defaults" is required. RULE-NO-PRODUCT and RULE-NO-FALLBACK (b) no longer assert the pending behaviours |
+| C9 | First correction round stated as confirmed that the Product context does not come from the camera message | Withdrawn as unsupported. The source of the Product context is not conclusively established and stays pending under P-28; manual selection, automatic Barcode identification and SAP mapping are not assumed |
+| C10 | Several passages still stated key occupation without its condition: the section 5 policy statement and example, section 5.2 (key store entry, permanence), section 8.1 (store description and the sentence after the table), the section 8.3 notice, the section 4.3 and section 14 introductions, and section 17.3 | All now state or refer to the section 5.1 contract: key occupation is confirmed for a complete valid scan with a usable Product context; a complete Camera result without one stays pending under P-29; communication/input faults occupy no key |

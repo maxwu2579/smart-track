@@ -1,7 +1,8 @@
 # Smart Track V2 Architecture Addendum
 
-> 日期：2026-10-08（Asia/Shanghai） · 版本：1.1 · 修订：2026-10-09<br>
+> 日期：2026-10-08（Asia/Shanghai） · 版本：1.1 · 修订：2026-10-09、2026-10-12<br>
 > **2026-10-09 修订（MVP）**：交付顺序已改为 MVP 优先，见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 11–13 节。本文的 License、权限与身份设计保留为 Phase 2 的参考设计；凡写“M1”之处按新路线读作 Phase 2 的认证与授权工作，“M2”读作 Phase 1 的 Barcode 核心。下文“原架构文档保持不变”等表述描述的是 2026-10-08 当时的状态。凡未单独标注的段落，如写到“Phase 1 依赖 Operator Session”或“CSV 导出”，均为 1.0 的历史表述：Phase 1 是仅使用 Fake 设备和合成数据的内部 MVP，不含登录、角色、权限与 License；这些在 Phase 2 实现，且仍是任何客户生产部署前的强制条件。Phase 1 的历史导出为 Excel `.xlsx`。与 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 冲突处以该文为准。<br>
+> **2026-10-12 修订（MVP 1.1）**：[MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 已更新为 1.1：Barcode Profile 按 Product 配置并版本化，一个 Batch 可包含多个 Product，非空 Barcode 在同一客户的权威数据库内全局唯一（key 占用的适用条件及 P-29 例外见该文第 5.1 节）。本文的 License、权限与身份设计不受影响；第 5 章的部署拓扑现在同时决定“哪些 Barcode 彼此唯一”，见该章提示。<br>
 > 范围：Customer License、Operator/Device Identity、Multi-customer Server Topology 三项补充评审。  
 > 基线：已完整阅读 `SMART_TRACK_V2_ARCHITECTURE.md`，共 35 章、921 行。  
 > 本文为架构建议和阶段边界，不是已实现功能、商业授权条款或现场验证结论。原架构文档保持不变。
@@ -198,6 +199,8 @@ Phase 1 Fake 源会话失效时停止产生新观察，已在内存中的 pendin
 设备接入时再增加带 FK 的 device principal 关联、actor_user_id 条件可空与相应约束，并记录独立 operator context。不要现在为了未来新增通用 polymorphic principal 表、虚构 device users 或大量空接口。正常化、校验、判重、ScanEvent/BarcodeRecord 事务无需因身份来源变更重写，只在其入口接受后端已验证的授权上下文。
 
 ## 5. Multi-customer Deployment Options
+
+> **2026-10-12 修订（MVP 1.1）**：判重范围现为“同一客户的权威数据库”。因此 A/B/C 的选择不仅是数据隔离问题，也决定全局唯一性的边界：共享数据库边界内的多个 Factory 互相判重；各自独立的数据库之间互不可见。一个客户存在多台 PC、多条线或多个站点时哪个数据库为权威、以及日后若选用云数据库如何保持唯一性而不让实时判重依赖云端，均未决定，列为 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 的 P-30。本章分析本身不变。
 
 ### 5.1 比较范围
 

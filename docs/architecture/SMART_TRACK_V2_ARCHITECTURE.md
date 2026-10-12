@@ -1,7 +1,8 @@
 # Smart Track V2 Architecture
 
-> 文档版本：1.1 · 编写日期：2026-10-08（Asia/Shanghai） · 修订：2026-10-09<br>
+> 文档版本：1.1 · 编写日期：2026-10-08（Asia/Shanghai） · 修订：2026-10-09、2026-10-12<br>
 > **2026-10-09 修订（MVP）**：现场确认的需求与 MVP 优先路线记录在 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md)，与本文冲突处以该文为准；被覆盖的章节在章首有同样的修订提示，其余内容及第 2–3 章 V1 审查保持 1.0 原文。本文其余各处的“本轮”仍指 2026-10-08 的规划轮次。凡未单独标注的段落，如写到“Phase 1 需要登录/Operator Session”“CSV 导出”或“M1/M2”，均为 1.0 的历史表述，不是内部 MVP 的实现契约：Phase 1 是仅使用 Fake 设备和合成数据的内部 MVP，不含登录、角色、权限与 License；这些在 Phase 2 实现，且仍是任何客户生产部署前的强制条件。Phase 1 的历史导出为 Excel `.xlsx`，原 CSV 要求为历史记录或延后事项。<br>
+> **2026-10-12 修订（MVP 1.1）**：[MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 已更新为 1.1，记录负责人新确认的三项决定：Score 阈值、Expected Count 与 Barcode 格式规则按 **Product** 的版本化 Barcode Profile 配置（阈值不再固定为 30，Profile 不再按 Factory）；一个 Batch 可包含多个 Product；非空 Barcode 在同一客户的权威数据库内**全局唯一**（跨 Product、Batch、Factory），不再以 Factory + Batch 为范围；key 占用的适用条件（具备可用 Product 上下文的完整有效扫描）及 P-29 例外以该文第 5.1 节为准。本文及 2026-10-09 修订提示中凡写“当前 Factory + Batch 判重”“Batch Duplicate store”“Factory Barcode Profile”“阈值 30”或“不设全局 barcode 唯一约束”之处，均为历史表述，以该文第 4–6、8、14、17 节为准。<br>
 > 状态：架构规划完成，供下一轮实施评审；不代表已实现、已测试或获准生产部署。  
 > 唯一源码审查对象：`C:\Users\25795\OneDrive\Desktop\v1.0.0.2 - test`。  
 > **Current V1 test-copy implementation ≠ Current production version on-site。**  
@@ -10,6 +11,8 @@
 ## 1. Executive Summary
 
 > **2026-10-09 修订（MVP）**：下列摘要是 1.0 的结论。判重范围、四类扫描异常、PLC Reject 请求、History 开关、Excel 导出和交付顺序已变更，见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 4–11 节；认证/权限/License 顺延到新路线的 Phase 2，仍是客户生产部署前的强制门槛。
+>
+> **2026-10-12 修订（MVP 1.1）**：判重范围再次变更为客户权威数据库内全局唯一；下文“不设 `UNIQUE(barcode)`”是范围未定时的结论，现仅指扫描记录与 Scan History 不加 Barcode 唯一约束，全局 Duplicate key store 必须有数据库级唯一性保证。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5 节。
 
 推荐把 V2 重新设计为 **Scan-first、后端集中业务判断、SQL 永久留存** 的 Barcode Tracking System：
 
@@ -28,7 +31,7 @@ Phase 1 使用 `IScanSource → FakeScanSource`，与未来真实 Adapter 共用
 | 客户端 | modern .NET 10 LTS + WinForms，简单 Presenter 分离 | 现场 Windows、位数、运行时安装权限待核实；旧 SDK 兼容性不绑架 Phase 1 |
 | 后端 | FastAPI 模块化单体，SQLAlchemy 2 + Psycopg 3 | 不采用微服务、队列中间件或双数据库业务写入 |
 | 主数据库 | PostgreSQL 18 受支持补丁版 | 开始实施时锁定并复核补丁；不追逐预览版本 |
-| 判重 | 独立 Policy + 事务内查询及并发保护 | ~~真实 scope、时间窗、批次和重复后的动作均 TBC~~ **已确认（2026-10-09）**：当前 Factory + Batch，见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5 节 |
+| 判重 | 独立 Policy + 事务内查询及并发保护 | ~~真实 scope、时间窗、批次和重复后的动作均 TBC~~ ~~**已确认（2026-10-09）**：当前 Factory + Batch~~ **2026-10-12 变更**：客户权威数据库内全局唯一（跨 Product、Batch、Factory），见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5 节 |
 | 账号 | 公司建号；Role 默认权限 + 单用户 Allow/Deny | 客户用户不能获得公司级管理能力 |
 | 离线 | Phase 1 在线原型；服务不可用时暂停 Fake 输入、明确未入库 | 不承诺断网/断电零丢失；若现场必须不停线，先评审持久化待上传队列 |
 | 历史 | SQL 永久保存；备份、恢复验证和容量监测 | 永久不等于无限容量；无自动清空历史任务。**2026-10-09**：新增 History ON/OFF 开关，见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 8 节 |
@@ -145,6 +148,8 @@ Program → Splash → Form1
 ## 4. Confirmed V2 Requirements
 
 > **2026-10-09 修订（MVP）**：下表是 2026-10-08 的确认基线。其中“核心流程”“判重”“存储”“Phase 1”四行已被更新：导出改为 Excel，判重范围已确认，History 可开关，Phase 1 范围重排。现行需求见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md)；未被该文覆盖的行继续有效。
+>
+> **2026-10-12 修订（MVP 1.1）**：“判重”一行的范围已改为客户权威数据库内全局唯一；Score 阈值与 Expected Count 改为按 Product 配置。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5、6 节。
 
 | 需求组 | 本轮确定的基线 |
 |---|---|
@@ -184,7 +189,7 @@ Program → Splash → Form1
 | T12 | Actual QDot / Print data source | TCP/共享文件/其他软件、样本语义 | 未来 Print |
 | T13 | Actual Printer communication flow | 谁生成码、谁下发打印、谁报告完成/质量 | 未来 Print |
 
-独立于设备的业务待确认：~~Duplicate scope/动作~~（**已于 2026-10-09 确认**，见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5、7 节）、Normalization 规则、BarcodeRecord 业务身份、峰值扫描量、联网可用性、Windows 版本、账号期限时区、是否需要无人值守、RPO/RTO、CSV 兼容格式、旧历史迁移。它们不阻塞 Fake 原型架构；其中实际判重和断网策略必须在真实生产使用前签字确认。
+独立于设备的业务待确认：~~Duplicate scope/动作~~（**已于 2026-10-09 确认**，范围于 **2026-10-12** 改为客户数据库内全局唯一，见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5、7 节）、Normalization 规则、BarcodeRecord 业务身份、峰值扫描量、联网可用性、Windows 版本、账号期限时区、是否需要无人值守、RPO/RTO、CSV 兼容格式、旧历史迁移。它们不阻塞 Fake 原型架构；其中实际判重和断网策略必须在真实生产使用前签字确认。
 
 ## 6. Recommended Technology Stack
 
@@ -468,6 +473,8 @@ Line 可空是为了“尚未登记/没有产线层级”，不是允许跨客�
 ### 16.3 条码、扫描和审计
 
 > **2026-10-09 修订（MVP）**：本节的状态取值（Valid/Invalid、Undetermined、PendingPolicy）、可空 `batch_reference` 以及“暂不需要独立 History 表”的结论已不适用：状态按四类异常表达，Batch 成为一等实体，Batch Duplicate store 与可选的 Scan History 逻辑分离。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 4、8 节；具体 schema 留待 Phase 1 schema 评审，本修订不定义表结构。
+>
+> **2026-10-12 修订（MVP 1.1）**：上述“Batch Duplicate store”现为**全局 Duplicate key store**（每个数据库内每个按该文第 5.1 节占用的 key 一条）；Factory、Product、Batch 均为一等实体，每次扫描记录其 Product 与 Profile 版本。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5、6、8 节；本修订同样不定义表结构。
 
 | Table Name | Purpose | Important Fields | Primary Key | Important Foreign Keys | Important Indexes / Constraints |
 |---|---|---|---|---|---|
@@ -621,6 +628,8 @@ Phase 1 仅保证**SQL 已提交的业务历史永久保留**，不承诺尚未�
 ## 21. Duplicate Detection Strategy
 
 > **2026-10-09 修订（MVP）**：**本章的 scope TBC 已被覆盖。** 已确认策略：当前 Factory + Batch 内，每个非空 Barcode 都参与判重，包括此前因 `LOW_SCORE` 或 `COUNT_TOO_SHORT` 被拒的 Barcode；`NO_READ` 不占用 key；传输重试不算新扫描。下表四种候选范围及 `UnconfiguredPolicy` / `TestDuplicatePolicy` 仅作历史记录。范围确认后可在 Batch 范围内使用唯一性保护，但仍不设全局 barcode 唯一约束。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5 节及回归用例 `STV2-SITE-BUG-001`。
+>
+> **2026-10-12 修订（MVP 1.1）**：**上一条提示中的“当前 Factory + Batch”范围及“仍不设全局 barcode 唯一约束”已被取代。** 现行策略：同一客户权威数据库内，非空 Barcode 跨 Product、Batch、Factory 全局唯一；对于具备可用 Product 上下文的完整有效扫描，非空 Barcode 首次出现即占用全局 key（即使该次为 `LOW_SCORE` 或 `COUNT_TOO_SHORT`），之后同样条件下的独立扫描均为 `DUPLICATE`；完整的 Camera 结果若没有可用的 Product 上下文，绝不静默 PASS，其是否占用 key、最终状态、Reject 行为与恢复均待定（P-29）；权威表述以该文第 5.1 节为准；同一 source event ID 的重试不是新扫描；`NO_READ` 不占用 key；MVP 不自动删除 key、不复用 Barcode；唯一性由数据库以原子、并发安全的方式保证。MVP 的 key 比较规则已确认为精确字符串（保留大小写与前导零），未来是否引入归一化仍待定（P-09）；Product 的格式规则不得改变 key。Camera 断线、不完整帧或无法解析的消息是通信/输入故障，不是有效扫描事件，不占用 key，也不产生 PASS 或 `NO_READ`。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5 节与第 14.1 节。
 
 独立 `IDuplicatePolicy`（或 `IDuplicateCheckService`）返回 Decision，而不是抛出 Duplicate Exception。概念输入：CustomerContext、NormalizedValue、业务上下文、选定策略版本、候选历史查询接口；输出：status、reason_code、matched_event_id?、matched_record_id?、policy_version_id。策略选择来自服务器受控配置，客户端不能覆盖。
 
@@ -647,6 +656,8 @@ Phase 1 提供两种明确模式：
 ## 22. Scan Event vs Barcode Record Design
 
 > **2026-10-09 修订（MVP）**：判重现由独立的 Batch Duplicate store 承担。`barcode_records` 是否仍需保留，列为 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 的 P-26，在 Phase 1 schema 评审时决定。
+>
+> **2026-10-12 修订（MVP 1.1）**：该存储现为全局 Duplicate key store，不再按 Batch 划分。P-26 仍待 Phase 1 schema 评审。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5、8.1 节。
 
 拆分合理，但 **BarcodeRecord 不能预先被定义为“全局一个条码一条记录”**。它是一次获认可的追踪实例/策略归组，同一 barcode 字符串可以在不同 Customer、Batch 或将来允许的场景里有多条 record。
 
@@ -666,6 +677,8 @@ ScanEvent 提交后原始值、Customer、设备快照、时间和原始判断�
 ## 23. History & Permanent Retention Design
 
 > **2026-10-09 修订（MVP）**：新增 History ON/OFF 开关：OFF 时停止写入完整、可查询的扫描历史，但继续保存当前 Batch 判重所需的最小数据、Reject 请求状态和必要的运行安全记录；切换不删除已有历史，也不清空当前 Batch。“永久保存”现指**已记录的历史不被删除**。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 8 节。本章的分页、索引与备份原则继续适用。
+>
+> **2026-10-12 修订（MVP 1.1）**：History OFF 时继续保存的是**全局**判重 key（不限当前 Batch），且 MVP 中不自动删除；Scan History 允许同一 Barcode 的多次观察记录。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 8 节。
 
 History 默认查 scan_events，BarcodeRecord 详情通过 ID 关联。支持 Barcode（exact 优先）、日期范围、Customer、Machine、Line、Scanner、Validation/Processing Status、Duplicate Status 组合查询。授权 customer predicate 必须进入所有列表、详情、计数、聚合和导出查询，不允许靠 UI 过滤结果。
 
@@ -892,7 +905,7 @@ Phase 1 完成定义：上述合成测试通过、API/Schema 文档与实现一�
 |---|---|---|---|
 | Test copy 与现场不一致 | 相同文件版本的两个 EXE hash 不同，输出配置不同 | 现场端口/行为与文档不符 | T01–T04 基线取证；不直接部署现有 EXE |
 | 文档结论超出源码 | 旧规划把 Sender/生产通道当事实 | 依据变量名实现错误 Adapter | 第 3 章降级证据，保留原文不修改 |
-| Duplicate 规则错误或不确定 | ~~用户明确 scope TBC~~ **2026-10-09**：scope 已确认为当前 Factory + Batch；Normalization 规则仍待定（P-09） | 合法重扫被拦、跨客户信息泄漏；同 Batch 重复未被发现（`STV2-SITE-BUG-001`） | 按 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5、14 节实现并保留回归用例 |
+| Duplicate 规则错误或不确定 | ~~用户明确 scope TBC~~ **2026-10-09**：scope 已确认为当前 Factory + Batch；**2026-10-12**：scope 改为客户权威数据库内全局唯一；MVP 的 key 规则已确认为精确字符串，未来归一化待定（P-09）；客户数据库边界待定（P-30） | 合法重扫被拦、跨客户信息泄漏；同 Batch 重复未被发现（`STV2-SITE-BUG-001`） | 按 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5、14 节实现并保留回归用例 |
 | 并发判重竞态 | 多 Scanner / 多请求未来需要支持 | 同一测试比较域同时出现多个首次接受 | PG 事务锁 + 重查 + 真 DB 并发测试，非进程锁 |
 | 服务/网络单点 | Backend/SQL 初期同机、无持久化客户端队列 | 断网时真实设备不停发送，pending 耗尽 | Phase 1 仅暂停 Fake；生产前决定耐久队列/流控，不夸大保障 |
 | 长期增长与恢复 | 永久保留已确认，量/RPO 未确认 | 磁盘满、备份不可恢复、多年查询超时 | 容量估算、监测、索引测量、restore drill，再考虑分区 |
@@ -919,7 +932,7 @@ Phase 1 完成定义：上述合成测试通过、API/Schema 文档与实现一�
 
 | 优先级 / 负责人 | 问题 | 决策影响 |
 |---|---|---|
-| ~~P0 业务负责人~~ **已确认 2026-10-09** | Duplicate 的比较范围是什么？是否允许跨 Customer？重扫/返工/重工/同码不同批次怎么办？ | 当前 Factory + Batch；新 Batch 为独立范围。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5 节 |
+| ~~P0 业务负责人~~ **已确认 2026-10-09** | Duplicate 的比较范围是什么？是否允许跨 Customer？重扫/返工/重工/同码不同批次怎么办？ | ~~当前 Factory + Batch；新 Batch 为独立范围。~~ **2026-10-12 变更**：同一客户权威数据库内全局唯一，跨 Product、Batch、Factory；不同批次的同码为 `DUPLICATE`。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 5 节 |
 | ~~P0 业务负责人~~ **已确认 2026-10-09** | 重复应只告警、拒收、继续记录还是触发设备动作？ | 显示红色并生成一条 M420 Reject 请求。见 [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) 第 4、7 节 |
 | P0 业务负责人 | 大小写、空格、控制字符、前导零、长度、编码规则是什么？ | Normalization/Validation 版本；不能默认去尾符 |
 | P0 设备工程师 | T01–T13 的完整现场证据能否提供，尤其 Sender/Payload/ACK？ | Phase 2 Adapter 与可靠性 |
