@@ -1,7 +1,8 @@
 """ORM models: Factory, Product, versioned Product Barcode Profile (Phase 1.1B),
-Batch and its association with Products (Phase 1.1C).
+Batch and its association with Products (Phase 1.1C), the global Barcode store
+and the minimal event receipts (Phase 1.1D).
 
-The tables are created by Alembic revisions 0002 and 0003, never by the application.
+The tables are created by Alembic revisions 0002 to 0004, never by the application.
 
 A barcode profile version is written once and never changed or deleted: later
 scan records will store the ID of the version that evaluated them, and that
@@ -23,7 +24,9 @@ from sqlalchemy import (
     Index,
     Integer,
     Numeric,
+    SmallInteger,
     String,
+    Text,
     UniqueConstraint,
     Uuid,
     func,
@@ -32,6 +35,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.domain.product_configuration import CODE_MAX_LENGTH, NAME_MAX_LENGTH
+from app.domain.scan_observation import BARCODE_MAX_LENGTH, BarcodeClaim
 from app.infrastructure.orm_base import Base
 
 
@@ -147,4 +151,72 @@ class BatchProduct(Base):
     batch_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     product_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     factory_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class EventReceipt(Base):
+    """What is kept about one recorded source event, for idempotency and recovery.
+
+    Written once, complete, in the same transaction as the Barcode claim, and
+    never changed or deleted afterwards. It is not scan history: it holds no
+    Barcode text, Camera Score or Camera Count, only a digest of them. The
+    Factory follows from the Product.
+    """
+
+    __tablename__ = "event_receipts"
+    __table_args__ = (
+        CheckConstraint("fingerprint_version >= 1", name="fingerprint_version_positive"),
+        CheckConstraint("fingerprint ~ '^[0-9a-f]{64}$'", name="fingerprint_is_sha256_hex"),
+        CheckConstraint(
+            "barcode_claim IN ("
+            + ", ".join(f"'{claim.value}'" for claim in BarcodeClaim)
+            + ")",
+            name="barcode_claim_known",
+        ),
+    )
+
+    # One independent scan observation. A retry reuses it; a new observation never does.
+    source_event_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    fingerprint_version: Mapped[int] = mapped_column(SmallInteger)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    product_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("products.id", ondelete="RESTRICT"))
+    # The version in force for the Product when the event was recorded.
+    profile_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("barcode_profile_versions.id", ondelete="RESTRICT")
+    )
+    # Optional: whether a scan needs a Batch is not decided (P-12, P-13).
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("batches.id", ondelete="RESTRICT")
+    )
+    barcode_claim: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class GlobalBarcode(Base):
+    """One row per Barcode that occupies the database-wide uniqueness key.
+
+    The primary key is the uniqueness rule. The Barcode is stored exactly as
+    received and compared byte for byte: the "C" collation is named explicitly
+    so that this does not depend on the database's default collation. There is
+    no Factory, Product or Batch column: the scope is the whole database.
+
+    Rows are never updated or deleted, whatever happens to Batches, History or
+    profiles.
+    """
+
+    __tablename__ = "global_barcodes"
+    __table_args__ = (
+        UniqueConstraint("first_source_event_id", name="uq_global_barcodes_first_source_event_id"),
+        # char_length counts Unicode code points in a UTF-8 database, which
+        # revision 0004 requires.
+        CheckConstraint(
+            f"char_length(barcode) BETWEEN 1 AND {BARCODE_MAX_LENGTH}", name="barcode_length"
+        ),
+    )
+
+    barcode: Mapped[str] = mapped_column(Text(collation="C"), primary_key=True)
+    # The event whose transaction occupied the key.
+    first_source_event_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("event_receipts.source_event_id", ondelete="RESTRICT")
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

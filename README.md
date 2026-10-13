@@ -2,7 +2,7 @@
 
 Barcode tracking system: **C# / .NET 10 / WinForms client → HTTPS JSON API → Python / FastAPI backend → PostgreSQL**.
 
-This repository is at the **M0 baseline — Project Foundation, completed** (Phase 0), including the M0.1 hardening and the M0.2 logging foundation: a buildable, testable skeleton with configuration, logging, an API skeleton and tests. It contains no business functionality. Of the Phase 1 internal MVP, three increments are in place: the PostgreSQL infrastructure (1.1A: connection, sessions, transactions, migration tooling), the configuration records (1.1B: Factory, Product and versioned Product Barcode Profile, with their tables and endpoints) and Batch records with their Product associations (1.1C). The rest is planned and not implemented.
+This repository is at the **M0 baseline — Project Foundation, completed** (Phase 0), including the M0.1 hardening and the M0.2 logging foundation: a buildable, testable skeleton with configuration, logging, an API skeleton and tests. It contains no business functionality. Of the Phase 1 internal MVP, four increments are in place: the PostgreSQL infrastructure (1.1A: connection, sessions, transactions, migration tooling), the configuration records (1.1B: Factory, Product and versioned Product Barcode Profile, with their tables and endpoints), Batch records with their Product associations (1.1C), and the global Barcode store with minimal event receipts (1.1D: database-wide Barcode uniqueness and event idempotency, without any scan evaluation). The rest is planned and not implemented.
 
 The design is defined by the documents in [`docs/architecture/`](docs/architecture/): the architecture, its addendum, and the [MVP requirements and revised roadmap](docs/architecture/SMART_TRACK_V2_MVP_REQUIREMENTS.md), which takes precedence where they differ. The first two were unmodified copies of the reviewed originals at the M0 baseline and have since been amended with pointers to the third. Read them before changing structure. The independent M0 review is [`M0_REVIEW.md`](M0_REVIEW.md); the responses to it and to the follow-up review are [`M0_1_FIX_REPORT.md`](M0_1_FIX_REPORT.md) and [`M0_2_FIX_REPORT.md`](M0_2_FIX_REPORT.md).
 
@@ -110,6 +110,7 @@ Revisions so far:
 | `0001` | Empty baseline: Alembic's `alembic_version` table and no application table. |
 | `0002` | `factories`, `products` and `barcode_profile_versions` (Phase 1.1B). Downgrading it drops the three tables with their rows. |
 | `0003` | `batches` and `batch_products` (Phase 1.1C), plus a unique constraint on `products (id, factory_id)` that the association refers to. Downgrading it drops the two tables with their rows and removes that constraint. |
+| `0004` | `event_receipts` and `global_barcodes` (Phase 1.1D). Requires a UTF-8 database. Downgrading it drops the two tables with their rows, which discards the uniqueness keys: never downgrade a database whose keys matter. |
 
 ### Product configuration (Phase 1.1B)
 
@@ -169,6 +170,43 @@ Endpoints, under `/api/v1`, with the same restrictions as the configuration endp
 
 Proposals in this increment that await owner approval: the Batch `code` being unique per Factory, and a Batch being limited to Products of its own Factory.
 
+### Global Barcode store and event receipts (Phase 1.1D)
+
+The contract for this increment is [`docs/architecture/SMART_TRACK_V2_PHASE_1_1D_CONTRACT.md`](docs/architecture/SMART_TRACK_V2_PHASE_1_1D_CONTRACT.md).
+
+| Table | Holds | Rules enforced by the database |
+|---|---|---|
+| `global_barcodes` | `barcode`, `first_source_event_id`, `created_at` | the Barcode is the primary key for the whole database (no Factory, Product or Batch in it); compared byte for byte (`"C"` collation); 1 to 256 Unicode code points; one key per event |
+| `event_receipts` | `source_event_id`, fingerprint and its version, `product_id`, `profile_version_id`, optional `batch_id`, `barcode_claim`, `created_at` | one receipt per source event; the claim is `FIRST_OCCURRENCE`, `DUPLICATE` or `NOT_APPLICABLE` |
+
+- This is the duplicate and idempotency component only. It does not evaluate Camera Score, Camera Count or format rules, produces no PASS or RED result and creates no Reject request. Those belong to the next increment, which extends the same database transaction.
+- A Barcode is kept and compared exactly as received: case, spaces, leading zeros and the Unicode representation all matter. Nothing is trimmed or normalized. More than 256 Unicode code points is refused.
+- The first recorded observation of a non-empty Barcode occupies the key, whatever its Score and Count. A later observation with another event ID is `DUPLICATE`, in any Product, Batch or Factory of the same database.
+- The same `source_event_id` sent again with the same content returns the original receipt (it is never a duplicate of itself). The same ID with different content is refused with `409` (`idempotency_conflict`) and changes nothing.
+- The receipt and the key are written in one transaction. A failed or rolled-back transaction leaves neither.
+- When the commit outcome is unknown, the backend looks the receipt up once by `source_event_id`. If that does not settle it, the answer is `500` (`commit_outcome_unknown`): send the same event again with the same ID. Never generate a new ID for the same observation, which would turn it into a false duplicate.
+- An empty Barcode (empty read) leaves a receipt and occupies no key. Whitespace-only text is refused, because whether it is an empty read is undecided (MVP requirements, P-09).
+- Rows of both tables are never updated or deleted: there is no expiry, no clean-up job and no release of a key. Both are kept whether History is on or off (the History switch itself is not built yet).
+- A receipt holds no Barcode text, Score or Count, only a SHA-256 fingerprint of them. It is not scan history and cannot be searched by Barcode.
+- The Product context is supplied explicitly by the caller, as test scaffolding. Where it really comes from (P-28) and what happens to a result without a usable one (P-29) are undecided. A Product that does not exist or has no profile version is refused and nothing is written; that refusal is not a scan outcome.
+
+Internal Fake-only endpoints, under `/api/v1/internal/fake`:
+
+| Method and path | Purpose |
+|---|---|
+| `POST /scan-observations` | Record one synthetic observation (`source_event_id`, `product_id`, optional `batch_id`, `barcode`, `camera_score`, `camera_count`). `201` when recorded, `200` when it is a replay |
+| `GET /scan-observations/{source_event_id}` | Read a receipt. `404` means it is not there now; after an unknown commit outcome that is not proof it was never committed |
+
+These endpoints have no authentication and are more restricted than the configuration endpoints:
+
+- They exist only when `SMARTTRACK_INTERNAL_FAKE_SCAN_ENABLED=true`. The default is `false`.
+- Setting it to `true` with `SMARTTRACK_ENVIRONMENT=production` is a configuration error and the backend does not start. The router is never mounted in production either.
+- Loopback connections only, checked on the connection itself and never on request headers, as for the configuration endpoints.
+- The same limitation applies: do not expose them through a local proxy, tunnel or port forward.
+- **Use only with a development or test database.** Every Barcode recorded occupies a key permanently; there is no way to release it.
+
+Proposals in this increment that await owner approval: counting the 256-character limit in Unicode code points; refusing whitespace-only text until P-09 is decided; a UUID as the event ID; the Batch being optional on an observation.
+
 Code that needs the database uses `Database.transaction()` (`app/infrastructure/database.py`). What the caller knows afterwards:
 
 | Result | Meaning |
@@ -177,7 +215,7 @@ Code that needs the database uses `Database.transaction()` (`app/infrastructure/
 | `DatabaseCommitOutcomeUnknownError` | The commit was sent and no definite answer came back (for example the connection dropped). The work **may or may not** be saved. |
 | Any other exception | Nothing was saved: the block raised, the server rejected the commit (`DatabaseTransactionError`), or the connection was lost before the commit was sent (`DatabaseUnavailableError`). |
 
-An unknown outcome is never reported as "not saved" and nothing is retried automatically. Future scan workflows must write a stable event ID with their data and, after an unknown outcome, look that ID up in the database before deciding whether to retry.
+An unknown outcome is never reported as "not saved" and nothing is retried automatically. Future scan workflows must write a stable event ID with their data and, after an unknown outcome, look that ID up in the database before deciding whether to retry. The Phase 1.1D observation component does this: see the section above.
 
 ## Client
 
@@ -242,6 +280,7 @@ Read from `SMARTTRACK_*` environment variables, then a `.env` file in the reposi
 | `SMARTTRACK_LICENSE_AUTHORITY_MODE` | `local_admin` | only supported value; license checks arrive in Phase 2 |
 | `SMARTTRACK_SCAN_AUTH_MODE` | `operator_session` | only supported value; device authentication is a separate, future concept |
 | `SMARTTRACK_SCANNER_MODE` | `fake` | only supported value |
+| `SMARTTRACK_INTERNAL_FAKE_SCAN_ENABLED` | `false` | mounts the internal Fake-only scan observation endpoints; development and test only; `true` in production stops startup |
 | `SMARTTRACK_FEATURE_PRINT_ENABLED`, `..._REPORT_ENABLED`, `..._AI_ENABLED` | `false` | must stay `false`; the modules do not exist |
 | `SMARTTRACK_DATABASE_URL` | unset | local PostgreSQL URL (`postgresql://…`); a secret, masked wherever settings are printed; no fallback database. See [Database](#database) |
 
@@ -334,14 +373,17 @@ A local Git repository exists in this directory with no remote. `.gitignore` exc
 - PostgreSQL infrastructure (Phase 1.1A): validated database URL, one application-owned engine, session and transaction helpers with an explicit "commit outcome unknown" result, credential-free database errors, a readiness endpoint, Alembic with an empty baseline revision
 - Product configuration (Phase 1.1B): Factory, Product and versioned Product Barcode Profile tables (revision `0002`), value rules, create/read use cases and endpoints, not mounted in production
 - Batches (Phase 1.1C): Batch and Batch/Product association tables (revision `0003`), create/read use cases, an idempotent association endpoint, the same access restrictions
+- Global Barcode store and minimal event receipts (Phase 1.1D): two tables (revision `0004`), database-wide exact-string Barcode uniqueness, event idempotency with replay and conflict detection, reconciliation after an unknown commit outcome, and an opt-in internal Fake-only endpoint that production rejects
 - pytest and xUnit suites
 
 ## What it does not include
 
-Any table beyond Factory, Product, Barcode Profile versions, Batch and the Batch/Product association; updating or deleting any of those records; Batch lifecycle (open, close, reopen, current Batch); Barcode format options; selecting the Product or Batch of a scan; authentication, users and roles, permissions, customer licenses and entitlements, device authentication, the scanner abstraction and fake scanner, real scanner integration, barcode validation, duplicate detection, scan events, barcode records, camera or PLC communication, reject requests, history, Excel or CSV export, print, reports, AI, Tailscale or any production deployment.
+Any table beyond Factory, Product, Barcode Profile versions, Batch, the Batch/Product association, the global Barcode store and the event receipts; updating or deleting any of those records; evaluation of a scan (Score, Count, format, PASS or RED); scan decisions; Batch lifecycle (open, close, reopen, current Batch); Barcode format options; selecting the Product or Batch of a scan; authentication, users and roles, permissions, customer licenses and entitlements, device authentication, the scanner abstraction and fake scanner, real scanner integration, barcode validation, a `BarcodeRecord` table, camera or PLC communication (real or fake), reject requests, history, Excel or CSV export, print, reports, AI, Tailscale or any production deployment.
 
 ## Known limitations
 
+- With the internal Fake-only scan mode enabled, anyone on the same machine can occupy Barcode keys permanently. The mode is off by default and must only be used with a development or test database.
+- The History switch does not exist yet. That keys and receipts are kept with History off follows from no code path reading such a setting; it has to be re-verified when the switch is built.
 - The configuration endpoints are protected by a loopback-only rule, not by authentication: anyone on the same machine can use them, and a local proxy or tunnel that relays outside traffic defeats the rule. Authentication is Phase 2.
 - The backend serves plain HTTP on localhost. TLS is a deployment concern for a later milestone.
 - A crash before logging is configured (for example an import error at startup) is printed by Python as an ordinary traceback, outside the structured log.
@@ -360,7 +402,7 @@ The proposed revised roadmap is MVP-first. It is defined in [`docs/architecture/
 | Phase | Content | State |
 |---|---|---|
 | 0 | M0 foundation and baseline | Completed |
-| 1 — Internal MVP Core | Factory, Product and versioned per-Product Barcode Profile, Batch lifecycle, local PostgreSQL, FakeCamera and parsing, Score / Count validation against the Product's profile, global Duplicate detection (unique Barcodes across Products, Batches and Factories in the customer database, as defined in section 5.1 of the MVP requirements), NO_READ handling, FakePLC and logical Reject request flow, History ON/OFF, History query with colour status, Excel export | Increments 1.1A (PostgreSQL infrastructure), 1.1B (Factory, Product, Barcode Profile versions) and 1.1C (Batch records and Product associations, without lifecycle) done; nothing else started |
+| 1 — Internal MVP Core | Factory, Product and versioned per-Product Barcode Profile, Batch lifecycle, local PostgreSQL, FakeCamera and parsing, Score / Count validation against the Product's profile, global Duplicate detection (unique Barcodes across Products, Batches and Factories in the customer database, as defined in section 5.1 of the MVP requirements), NO_READ handling, FakePLC and logical Reject request flow, History ON/OFF, History query with colour status, Excel export | Increments 1.1A (PostgreSQL infrastructure), 1.1B (Factory, Product, Barcode Profile versions) 1.1C (Batch records and Product associations, without lifecycle) and 1.1D (global Barcode store and minimal event receipts, without scan evaluation) done; nothing else started |
 | 2 — Production Readiness | Authentication, roles and permissions, customer licence and entitlements, production device identity, real Camera / PLC integration and safety verification, optional customer-configured cloud storage or cloud SQL, connection and sync | Not started |
 | 3 — AI and Mobile | Local AI Server, summary and anomaly reports, read-only mobile monitoring | Not started |
 

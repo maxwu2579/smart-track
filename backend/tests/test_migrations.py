@@ -40,22 +40,26 @@ def test_alembic_ini_holds_no_connection_url() -> None:
 def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     scripts = ScriptDirectory.from_config(alembic_config())
 
-    assert scripts.get_heads() == ["0003"]
+    assert scripts.get_heads() == ["0004"]
     assert scripts.get_bases() == ["0001"]
     assert scripts.get_revision("0001").down_revision is None
     assert scripts.get_revision("0002").down_revision == "0001"
     assert scripts.get_revision("0003").down_revision == "0002"
+    assert scripts.get_revision("0004").down_revision == "0003"
 
 
 def test_only_the_reviewed_tables_are_defined() -> None:
     # Factory, Product and profile versions (1.1B); Batch and its Product
-    # association (1.1C). No Duplicate, scan, Reject request or History table.
+    # association (1.1C); the global Barcode store and the event receipts
+    # (1.1D). No BarcodeRecord, scan decision, Reject request or History table.
     assert set(Base.metadata.tables) == {
         "factories",
         "products",
         "barcode_profile_versions",
         "batches",
         "batch_products",
+        "event_receipts",
+        "global_barcodes",
     }
 
 
@@ -84,10 +88,18 @@ def test_offline_upgrade_generates_sql_without_any_database() -> None:
     sql = config.output_buffer.getvalue()
     assert "CREATE TABLE alembic_version" in sql
     assert "INSERT INTO alembic_version (version_num) VALUES ('0001')" in sql
-    for table in ("factories", "products", "barcode_profile_versions", "batches", "batch_products"):
+    for table in (
+        "factories",
+        "products",
+        "barcode_profile_versions",
+        "batches",
+        "batch_products",
+        "event_receipts",
+        "global_barcodes",
+    ):
         assert f"CREATE TABLE {table} (" in sql
-    # Alembic's bookkeeping table and the five application tables; nothing else.
-    assert sql.count("CREATE TABLE") == 6
+    # Alembic's bookkeeping table and the seven application tables; nothing else.
+    assert sql.count("CREATE TABLE") == 8
     assert "DROP " not in sql
 
 
@@ -100,8 +112,8 @@ def test_profile_limits_are_required_and_have_no_default_in_the_schema() -> None
     assert "min_camera_score NUMERIC NOT NULL" in sql
     assert "expected_camera_count INTEGER NOT NULL" in sql
     # The only column defaults are the creation timestamps.
-    assert sql.count(" DEFAULT ") == 5
-    assert sql.count("created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 5
+    assert sql.count(" DEFAULT ") == 7
+    assert sql.count("created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 7
 
 
 def test_offline_downgrade_drops_only_the_1_1b_tables() -> None:
@@ -126,6 +138,55 @@ def test_offline_downgrade_of_the_batch_revision_touches_nothing_else() -> None:
         assert f"DROP TABLE {table};" in sql
     assert "ALTER TABLE products DROP CONSTRAINT uq_products_id_factory_id;" in sql
     for kept in ("factories", "barcode_profile_versions"):
+        assert kept not in sql
+
+
+def test_barcode_store_schema_is_global_exact_and_minimal() -> None:
+    config = alembic_config()
+
+    command.upgrade(config, "0003:0004", sql=True)
+
+    sql = config.output_buffer.getvalue()
+    # The key is the Barcode alone, compared byte for byte, 1 to 256 code points.
+    assert 'barcode TEXT COLLATE "C" NOT NULL' in sql
+    assert "CONSTRAINT pk_global_barcodes PRIMARY KEY (barcode)" in sql
+    assert "CHECK (char_length(barcode) BETWEEN 1 AND 256)" in sql
+    # Code-point counting needs UTF-8; the revision refuses any other encoding.
+    assert "current_setting('server_encoding') <> 'UTF8'" in sql
+    assert "CONSTRAINT pk_event_receipts PRIMARY KEY (source_event_id)" in sql
+    # No existing table is altered, and nothing is dropped.
+    assert "ALTER TABLE" not in sql
+    assert "DROP " not in sql
+
+    # No scope, lifecycle, expiry or scan-content column in either store.
+    assert set(Base.metadata.tables["global_barcodes"].columns.keys()) == {
+        "barcode",
+        "first_source_event_id",
+        "created_at",
+    }
+    assert set(Base.metadata.tables["event_receipts"].columns.keys()) == {
+        "source_event_id",
+        "fingerprint_version",
+        "fingerprint",
+        "product_id",
+        "profile_version_id",
+        "batch_id",
+        "barcode_claim",
+        "created_at",
+    }
+
+
+def test_offline_downgrade_of_the_barcode_revision_touches_nothing_else() -> None:
+    config = alembic_config()
+
+    command.downgrade(config, "0004:0003", sql=True)
+
+    sql = config.output_buffer.getvalue()
+    assert sql.count("DROP TABLE") == 2
+    for table in ("global_barcodes", "event_receipts"):
+        assert f"DROP TABLE {table};" in sql
+    assert "ALTER TABLE" not in sql
+    for kept in ("factories", "products", "barcode_profile_versions", "batches"):
         assert kept not in sql
 
 

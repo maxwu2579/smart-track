@@ -156,6 +156,7 @@ def test_defaults_are_safe_local_values() -> None:
     assert settings.license_authority_mode == "local_admin"
     assert settings.scan_auth_mode == "operator_session"
     assert settings.scanner_mode == "fake"
+    assert settings.internal_fake_scan_enabled is False
     assert not (
         settings.feature_print_enabled
         or settings.feature_report_enabled

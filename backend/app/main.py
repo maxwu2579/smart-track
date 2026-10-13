@@ -13,7 +13,7 @@ from fastapi import FastAPI
 
 from app import __version__
 from app.api.errors import ErrorResponse, register_error_handlers
-from app.api import batches, product_configuration
+from app.api import batches, internal_fake_scan, product_configuration
 from app.api.middleware import RequestContextMiddleware
 from app.api.router import API_V1_PREFIX, api_v1_router
 from app.config import ConfigurationError, Settings, load_settings
@@ -68,6 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_error_handlers(app)
     product_configuration.register_product_configuration_error_handlers(app)
     batches.register_batch_error_handlers(app)
+    internal_fake_scan.register_internal_fake_scan_error_handlers(app)
     app.include_router(api_v1_router)
     if not settings.is_production:
         # The configuration and Batch endpoints have no authentication yet (Phase 2), so a
@@ -75,6 +76,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # loopback connections only (app.api.dependencies).
         app.include_router(product_configuration.router, prefix=API_V1_PREFIX)
         app.include_router(batches.router, prefix=API_V1_PREFIX)
+        if settings.internal_fake_scan_enabled:
+            # Fake-only and opt-in. Settings refuse the flag in production, and
+            # this branch is not reached there either.
+            app.include_router(internal_fake_scan.router, prefix=API_V1_PREFIX)
     return app
 
 

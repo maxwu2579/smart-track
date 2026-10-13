@@ -85,6 +85,12 @@ class Settings(BaseSettings):
     feature_report_enabled: bool = False
     feature_ai_enabled: bool = False
 
+    # Mounts the internal, unauthenticated, Fake-only scan observation endpoint
+    # (app.api.internal_fake_scan). Off unless asked for, and refused outright
+    # in production (see _check_supported). Every Barcode it records occupies
+    # a permanent key, so it belongs with a development or test database only.
+    internal_fake_scan_enabled: bool = False
+
     # Local PostgreSQL URL, credentials included, so it is a secret. There is no
     # default and no fallback database: when unset, anything that needs the
     # database fails with DatabaseNotConfiguredError.
@@ -125,6 +131,11 @@ class Settings(BaseSettings):
                 )
         if self.environment == "production" and not self.installation_id:
             raise ValueError("installation_id is required when environment is production")
+        if self.environment == "production" and self.internal_fake_scan_enabled:
+            raise ValueError(
+                "internal_fake_scan_enabled cannot be true when environment is production:"
+                " the internal fake scan mode has no authentication"
+            )
         if self.environment != "production" and not is_loopback_address(self.host):
             # Development and test mount configuration endpoints without
             # authentication; they must not be reachable from another machine.

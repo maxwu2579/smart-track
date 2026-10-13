@@ -1,8 +1,9 @@
 # Smart Track V2 — MVP Requirements and Revised Roadmap
 
-> Version 1.1 · 2026-10-12 (Asia/Shanghai) · first issued as 1.0 on 2026-10-09 · Architecture amendment to `SMART_TRACK_V2_ARCHITECTURE.md` (v1.0) and `SMART_TRACK_V2_ARCHITECTURE_ADDENDUM.md` (v1.0).<br>
+> Version 1.2 · 2026-10-13 (Asia/Shanghai) · first issued as 1.0 on 2026-10-09 · Architecture amendment to `SMART_TRACK_V2_ARCHITECTURE.md` (v1.0) and `SMART_TRACK_V2_ARCHITECTURE_ADDENDUM.md` (v1.0).<br>
 > Status: **requirements document.** Version 1.0 was independently reviewed with the result PASS WITH NOTES and committed. Revision 1.1 was corrected after its independent review and an onsite clarification (section 17.5) and is awaiting a targeted recheck. Of what is described here, only the PostgreSQL infrastructure of Phase 1 exists (increment 1.1A, commit `1b1be701190d6dcef185803670c2cffedd16bf59`: connection, sessions, transactions and migration tooling, with no application tables). No Factory, Product, Batch, scan, Duplicate, camera, PLC, history or export functionality is implemented.<br>
 > **Revision 1.1** records three owner decisions made after Phase 1.1A: the Score threshold, the Expected Count and the Barcode format rules are configured **per Product**; a **Batch may contain several Products**; and **Barcode uniqueness is global** within the customer's database instead of per Factory and Batch. Section 17 lists every statement of version 1.0 that this revision replaces.<br>
+> **Revision 1.2** (2026-10-13) records the owner decisions for increment 1.1D (global Barcode store and minimal event receipts): the 256-character Barcode limit, exact comparison without trimming or normalization, permanent event receipts kept in both History modes, the idempotency conflict rule, no separate `BarcodeRecord` table, and the internal Fake-only test mode. Section 18 lists the changes; the implementation detail is in the [Phase 1.1D contract](SMART_TRACK_V2_PHASE_1_1D_CONTRACT.md).<br>
 > No real device was contacted and no customer production data was accessed to write this document.
 
 ## 1. Purpose, precedence and labels
@@ -150,6 +151,7 @@ Confirmed example (complete valid scans with a usable Product context): first sc
 | A communication/input fault (section 3) is not a scan and occupies no key. | CONFIRMED *(rev 1.1, onsite clarification)* |
 | `NO_READ` never occupies a key. | CONFIRMED |
 | A retry with the same source event ID is not a new scan. It cannot create a duplicate and receives the original result of that event. | CONFIRMED |
+| A source event ID reused with different meaningful content is rejected as an idempotency conflict. It claims no key and does not change the stored result. | CONFIRMED *(rev 1.2)* |
 | The global Duplicate key store survives restarts, Batch changes and History OFF. | CONFIRMED *(rev 1.1)* |
 | The MVP has no automatic key deletion and no Barcode reuse. | CONFIRMED *(rev 1.1)* |
 | The uniqueness mechanism is enforced by the database and is atomic and concurrency-safe. | CONFIRMED *(rev 1.1)* |
@@ -158,19 +160,23 @@ Confirmed example (complete valid scans with a usable Product context): first sc
 | Any future database migration or storage-mode change must preserve the global Barcode uniqueness records. | CONFIRMED *(rev 1.1)* |
 | Raw OCR, Camera Score, Camera Count, and the Product and profile version of each evaluated scan are preserved. | CONFIRMED |
 | For the MVP the global key is matched as an exact string, preserving case and leading zeros. | CONFIRMED *(rev 1.1)* |
-| Whether any normalization will be introduced in the future, what counts as "empty" beyond the zero-length string, and the maximum Barcode length accepted as a key. | PENDING **P-09** |
+| The Barcode is kept as received, with no trimming, case conversion or Unicode normalization. Spaces and the Unicode representation distinguish two Barcodes, as case and leading zeros do. | CONFIRMED *(rev 1.2)* |
+| The maximum Barcode length is 256 Unicode characters. A longer value is rejected and occupies no key. | CONFIRMED *(rev 1.2)* |
+| The 256 characters are counted as Unicode code points, not UTF-8 bytes or UTF-16 code units. | PROPOSED *(rev 1.2)* |
+| No additional `BarcodeRecord` table exists beside the global key store and the minimal event receipt store (section 8.1). | CONFIRMED *(rev 1.2)* |
+| Whether any normalization will be introduced in the future, and what counts as "empty" beyond the zero-length string (for example whitespace only). | PENDING **P-09** |
 | Which database is authoritative when one customer has more than one installation, and how uniqueness holds between separate databases. | PENDING **P-30** |
 
 ### 5.2 Design consequences
 
-Unless marked otherwise, the items in this subsection are **PROPOSED** engineering design for review. None is implemented.
+Unless marked otherwise, the items in this subsection are **PROPOSED** engineering design for review. *(rev 1.2)* Increment 1.1D implements the key store and the event receipts as specified in the [Phase 1.1D contract](SMART_TRACK_V2_PHASE_1_1D_CONTRACT.md); where that contract is more specific than this subsection, the contract describes what is built.
 
-- **One key store per database, with no scope columns in the key.** The store holds one entry per key occupied under section 5.1. The key is the Barcode string alone. The entry also records, as attributes and not as part of the key: the source event that occupied it, when, and the Factory, Product, Batch and profile version of that first scan.
+- **One key store per database, with no scope columns in the key.** The store holds one entry per key occupied under section 5.1. The key is the Barcode string alone. The entry also records, as attributes and not as part of the key: the source event that occupied it and when. *(rev 1.2)* The Product, the profile version and the Batch of that first scan are held once, on the minimal event receipt of that event (section 8.1), and the Factory follows from the Product; they are not repeated in the key entry.
 - **Database-level uniqueness.** A uniqueness constraint on the key in that store, taken in the same transaction that records the scan decision and the Reject request (section 7.4). The decision "first or duplicate" is the outcome of attempting the insert, not of a query made beforehand: check-then-insert is not acceptable, and neither are in-process locks.
 - **Concurrent first observations.** Two independent scans of the same new Barcode submitted at the same time yield exactly one first occurrence and one `DUPLICATE`. Neither is reported as an error and they are never both "first". If the transaction of the scan that reached the key first rolls back, the other becomes the first occurrence.
 - **Retries.** A retry is recognised by its source event ID (main document, chapter 20.1): a new observation gets a new ID, a retry reuses it. Because the key entry names the event that occupied it, a retry of that event returns its original result instead of being reported as a duplicate of itself. A retry never changes the key entry. This must hold with History OFF. Source event IDs therefore have to be unique within the database, across Factories.
 - **Unknown commit outcome.** The Phase 1.1A transaction contract can report that a commit was sent and no answer came back. The caller then looks up the source event ID in the database before deciding anything. The occupying event recorded in the key entry is what makes that lookup conclusive for a first occurrence.
-- **Exact string means exactly that.** The rule itself is CONFIRMED for the MVP (section 5.1); what follows spells it out. No trimming, case folding, Unicode normalization, padding or removal of leading zeros. `ABC` and `abc` are different keys; `0012` and `12` are different keys. The rule is recorded with an explicit rule version. If a normalization is approved in the future (**P-09**), existing keys are converted by an explicit, reviewed migration that detects collisions; the rule is never changed implicitly.
+- **Exact string means exactly that.** The rule itself is CONFIRMED for the MVP (section 5.1); what follows spells it out. No trimming, case folding, Unicode normalization, padding or removal of leading zeros. `ABC` and `abc` are different keys; `0012` and `12` are different keys. *(rev 1.2)* While exact string is the only rule, the key entry carries no rule-version field; a migration that introduces a second rule adds it. If a normalization is approved in the future (**P-09**), existing keys are converted by an explicit, reviewed migration that detects collisions; the rule is never changed implicitly.
 - **Format rules stay outside the key.** A Product's format rules (section 6.2) may judge a Barcode. They do not rewrite it, and the key is taken from the Barcode as received.
 - **The uniqueness constraint is on the key store only.** Scan History and any scan-event record keep every observation, including repeats, and carry no Barcode uniqueness constraint. This is the remaining meaning of the main document's rule against `UNIQUE(barcode)`: that rule was written while the scope was undecided, and it still forbids making the scan record itself unique.
 - **Durable** means the store survives an application restart, a backend restart, a PC reboot, the end of a Batch and any change of the History switch.
@@ -333,7 +339,8 @@ Consequences:
 |---|---|---|
 | Factory, Product, Product Barcode Profile versions | Section 6 | Always |
 | Batch | Batch identity and lifecycle state | Always |
-| **Global Duplicate key store** *(rev 1.1)* | One entry per key occupied under the section 5.1 contract, for the whole database: the key, the event that occupied it, when, the Factory, Product, Batch and profile version of that first scan, and the key rule version. Never deleted in the MVP | **Always — History ON and OFF** |
+| **Global Duplicate key store** *(rev 1.1)* | One entry per key occupied under the section 5.1 contract, for the whole database: the key, the event that occupied it and when. Never deleted in the MVP | **Always — History ON and OFF** |
+| **Minimal event receipt store** *(rev 1.2)* | One entry per recorded source event: its ID, a fingerprint of its content, the Product, profile version and Batch it referred to, and whether it was a first occurrence, a duplicate or carried no Barcode. No Barcode text, Score or Count; not searchable history. Never expires and is never deleted automatically in the MVP | **Always — History ON and OFF** |
 | **Reject request records** | One per RED scan: causing event, Batch, Product and profile version, reasons, state, state timestamps | **Always — History ON and OFF** |
 | Operational safety and audit records | History switch changes, Batch lifecycle changes, profile changes, device and dispatch faults | **Always — History ON and OFF** |
 | **Scan History** | Full, user-queryable record of every scan: PASS and all four categories, raw OCR, Camera Score, Camera Count, Product, profile version and the limits it applied, reasons, link to the Reject request. Repeated observations of the same Barcode are all kept | **History ON only** |
@@ -350,9 +357,10 @@ A configurable History switch is a **DECISION** for the MVP.
 | Queries, filters, Excel export | Available | Available for what was recorded while ON; scans made while OFF never appear |
 | Global Duplicate detection | Active | **Active, unchanged** |
 | Global Duplicate key store written | Yes | Yes |
+| Minimal event receipt written *(rev 1.2)* | Yes | Yes |
 | Reject request created, dispatched and its state recorded | Yes | Yes |
 | Operational safety and audit records | Yes | Yes |
-| Empty-Barcode (`NO_READ`) scan record | Saved | Not saved (no History entry; it occupies no key and creates no Reject request, so nothing durable remains) |
+| Empty-Barcode (`NO_READ`) scan record | Saved | Not saved (no History entry; it occupies no key and creates no Reject request). *(rev 1.2)* Its minimal event receipt remains, as for every recorded event; it holds no scan content |
 
 Rules (all **CONFIRMED** unless marked):
 
@@ -367,7 +375,7 @@ Rules (all **CONFIRMED** unless marked):
 
 The product must state this plainly wherever the switch is offered (**CONFIRMED** requirement; wording **PROPOSED**):
 
-> **History OFF does not mean "nothing is stored".** While History is OFF the system still stores: each Barcode that occupied a duplicate-detection key (with the time, Factory, Product and Batch of its first scan), every Reject request with its reasons and dispatch state, and operational records such as this switch change. Duplicate-detection keys are kept permanently and are not removed when a Batch ends. It does not store the full scan record, so scans made while History is OFF cannot be searched, filtered or exported to Excel later, and PASS and NO_READ scans from that period leave no queryable record.
+> **History OFF does not mean "nothing is stored".** While History is OFF the system still stores: each Barcode that occupied a duplicate-detection key (with the time, Factory, Product and Batch of its first scan), a minimal receipt for every processed scan event (its identifier and a fingerprint, without the Barcode text), every Reject request with its reasons and dispatch state, and operational records such as this switch change. Duplicate-detection keys are kept permanently and are not removed when a Batch ends. It does not store the full scan record, so scans made while History is OFF cannot be searched, filtered or exported to Excel later, and PASS and NO_READ scans from that period leave no queryable record.
 
 ### 8.4 Audit and retention boundaries
 
@@ -375,6 +383,7 @@ The product must state this plainly wherever the switch is offered (**CONFIRMED*
 |---|---|---|
 | Existing Scan History | Never deleted by the switch, by a Batch change or by any automatic job in the MVP. | CONFIRMED / DECISION |
 | Global Duplicate key store | Never deleted automatically and never reused in the MVP. It survives restarts, Batch changes and History OFF, and must be preserved by any later migration or storage-mode change. | CONFIRMED *(rev 1.1)* |
+| Minimal event receipt store | No automatic expiry and no automatic deletion in the MVP. Kept with History ON and OFF. | CONFIRMED *(rev 1.2)* |
 | Releasing or correcting a key by a controlled manual procedure | None exists in the MVP. Whether one will ever exist is not stated. | PENDING **P-31** |
 | Reject request and operational records | Retention period not stated. Proposed: retained like audit records, not user-deletable. | PENDING **P-19** |
 | Actor attribution | The internal MVP has no authentication, so records cannot name a person. They are attributed to the installation. Named attribution arrives with Phase 2 and is mandatory before customer production. | DECISION |
@@ -628,7 +637,7 @@ Closed items keep their ID so earlier references stay valid.
 | P-06 | *(rev 1.1, narrowed)* An incomplete or unparseable message is a communication/input fault and occupies no key (section 4.2, confirmed). Still open: (a) whether any action beyond the operator-visible fault is required when an input fault occurs; (b) whether a complete result with a Score or Count outside the protocol's allowed values is an input fault or a valid scan. Neither changes the Duplicate rule | Owner + PLC engineers; camera engineer for (b) | Phase 1 validation increment |
 | P-07 | Time budget from scan to M420, and how the PLC ties a request to a product | PLC engineers | Real PLC integration; stale threshold |
 | ~~P-08~~ | **Closed 2026-10-09.** A Camera Count above Expected Count is not `COUNT_TOO_SHORT` and triggers no Reject request (section 4). Any further restriction is a factory-format rule under P-11 | — | — |
-| P-09 | *(rev 1.1, reworded)* Exact-string matching of the global key, preserving case and leading zeros, is confirmed for the MVP and is not open. Open: whether any normalization will be introduced in the future; whether anything other than the zero-length string counts as empty (for example whitespace only); the maximum Barcode length accepted as a key | Owner | Not blocking the MVP key rule; the empty definition and the maximum length are needed for the global Duplicate key store increment |
+| P-09 | *(rev 1.1, reworded)* Exact-string matching of the global key, preserving case and leading zeros, is confirmed for the MVP and is not open. *(rev 1.2)* The maximum length is closed: 256 Unicode characters, kept without trimming, case conversion or normalization (section 5.1). Open: whether any normalization will be introduced in the future; whether anything other than the zero-length string counts as empty (for example whitespace only). Until that is decided, increment 1.1D refuses whitespace-only text and writes nothing for it | Owner | Not blocking the MVP key rule; the empty definition is needed before a real scan flow accepts camera text |
 | ~~P-10~~ | Closed 2026-10-09 as "fixed at 30, not configurable". **That closure is superseded by revision 1.1 (2026-10-12):** the threshold is configured per Product in the versioned profile, and 30 is only a proposed initial default (section 6.2). The item stays closed | — | — |
 | P-11 | *(rev 1.1, reworded)* Product-specific Barcode format and validation rules: their content, and what a non-empty Barcode that does not match them becomes (display, status, whether it can be PASS). No M420 trigger is added for it without an explicit decision | Owner / factory | Before format rules are evaluated; the profile's threshold and Expected Count are not blocked |
 | P-12 | Batch identity, open/close/reopen rules, number of open Batches per Factory. *(rev 1.1)* Also whether a Batch declares in advance which Products it may contain | Owner / factory | Batch lifecycle increment |
@@ -638,14 +647,14 @@ Closed items keep their ID so earlier references stay valid.
 | P-16 | MX Component version, bitness, compatibility with the .NET 10 client | PLC engineers / developer, on a test bench | Real PLC integration |
 | P-17 | Whether any physical-reject feedback exists | PLC engineers | Real PLC integration; wording of statuses |
 | P-18 | Site procedure when a Reject request fails, is uncertain or expires | Owner / site safety | Real PLC integration |
-| P-19 | Retention of Reject request and operational records. *(rev 1.1)* The Duplicate-store part is closed: keys are never deleted automatically in the MVP (section 8.4) | Owner | Phase 1 storage increment |
+| P-19 | Retention of Reject request and operational records. *(rev 1.1)* The Duplicate-store part is closed: keys are never deleted automatically in the MVP (section 8.4). *(rev 1.2)* The event-receipt part is closed too: no expiry and no automatic deletion in the MVP | Owner | Phase 1 storage increment |
 | P-20 | Exact colours and on-screen label wording | Owner | UI increment |
 | P-21 | Whether CSV export is still needed by anyone | Owner | Not blocking |
 | P-22 | Timestamp time zone and format in UI and export | Owner | History / export increment |
 | P-23 | Extra neutralising prefix for formula-like text in exports | Owner | Export increment |
 | P-24 | `.xlsx` writer library | Developer, reviewed | Export increment |
-| P-25 | M0 reserves `SMARTTRACK_SCAN_AUTH_MODE=operator_session` as the only supported value, but the internal MVP has no operator session. How the MVP expresses "no authentication, internal only" in configuration is undecided and is a separate implementation task; no configuration is changed by this document. The future design must provide an explicit safe internal testing mode: Development/Test only; loopback-only backend access; FakeCamera and FakePLC only; no real device control; rejected by Production configuration; existing M0 fail-closed behaviour intact | Developer, reviewed | Required decision before the first end-to-end scan submission |
-| P-26 | Whether `barcode_records` remains beside the global Duplicate key store | Developer, reviewed | Phase 1 schema review |
+| P-25 | *(rev 1.2)* **Decided 2026-10-13 for the internal mode:** a strictly Development/Test-only, loopback-protected, Fake-only internal mode is approved and Production must reject it; increment 1.1D implements it as an explicit setting that is off by default ([Phase 1.1D contract](SMART_TRACK_V2_PHASE_1_1D_CONTRACT.md), section 9). `SMARTTRACK_SCAN_AUTH_MODE` is unchanged. Original text: M0 reserves `SMARTTRACK_SCAN_AUTH_MODE=operator_session` as the only supported value, but the internal MVP has no operator session. How the MVP expresses "no authentication, internal only" in configuration is undecided and is a separate implementation task; no configuration is changed by this document. The future design must provide an explicit safe internal testing mode: Development/Test only; loopback-only backend access; FakeCamera and FakePLC only; no real device control; rejected by Production configuration; existing M0 fail-closed behaviour intact | Developer, reviewed | Required decision before the first end-to-end scan submission |
+| ~~P-26~~ | **Closed 2026-10-13.** No additional `BarcodeRecord` table: the global Duplicate key store and the minimal event receipt store are the only two stores of increment 1.1D | — | — |
 | P-27 | Whether evaluation staying in the backend (section 2) meets the reject timing once **P-07** is known | Developer + PLC engineers | Real PLC integration |
 | P-28 | *(rev 1.1)* The actual source of the Product context and the mechanism by which a Product is selected. Confirmed: the Product context is available during normal factory operation and can remain available when camera communication is disconnected. Not established and not assumed: manual selection, automatic identification from the Barcode, SAP mapping, or whether the camera message plays any part | Owner / factory / site engineers | First end-to-end scan flow with more than a test-supplied Product |
 | P-29 | *(rev 1.1)* Behaviour when a complete camera result arrives without a usable Product context (distinct from a camera disconnection and from a malformed message). Confirmed: it never silently produces PASS, never uses built-in defaults and is never assigned an arbitrary Product. Undecided: whether a non-empty Barcode occupies the global Duplicate key, the final status, any Reject behaviour (none is defined), and recovery handling | Owner + PLC engineers | Phase 1 validation increment |
@@ -731,3 +740,22 @@ Made on 2026-10-12 after the independent review of revision 1.1 (result: FAIL) a
 | C8 | First correction round stated as following from the confirmed rule that a result without a usable Product context still occupies the global key | Withdrawn as unsupported. Global uniqueness is confirmed for normal valid scanning with a usable Product context. For a complete camera result without one, key occupation, final status, Reject behaviour and recovery are all pending under P-29; only "never silently PASS, never an arbitrary Product, no built-in defaults" is required. RULE-NO-PRODUCT and RULE-NO-FALLBACK (b) no longer assert the pending behaviours |
 | C9 | First correction round stated as confirmed that the Product context does not come from the camera message | Withdrawn as unsupported. The source of the Product context is not conclusively established and stays pending under P-28; manual selection, automatic Barcode identification and SAP mapping are not assumed |
 | C10 | Several passages still stated key occupation without its condition: the section 5 policy statement and example, section 5.2 (key store entry, permanence), section 8.1 (store description and the sentence after the table), the section 8.3 notice, the section 4.3 and section 14 introductions, and section 17.3 | All now state or refer to the section 5.1 contract: key occupation is confirmed for a complete valid scan with a usable Product context; a complete Camera result without one stays pending under P-29; communication/input faults occupy no key |
+
+## 18. Revision 1.2 (2026-10-13)
+
+Owner decisions for increment 1.1D. The implementation detail (tables, fingerprint, transaction steps, the Fake-only mode and the boundary with increment 1.1E) is in the [Phase 1.1D contract](SMART_TRACK_V2_PHASE_1_1D_CONTRACT.md) and is not repeated here.
+
+| Decision (CONFIRMED) | Where |
+|---|---|
+| History OFF keeps both the global Duplicate key store and the minimal event receipt store | Sections 8.1, 8.2, 8.3 |
+| Event receipts have no automatic expiry or deletion in the MVP | Section 8.4; P-19 |
+| Maximum Barcode length of 256 Unicode characters; the Barcode is kept without trimming, case conversion or Unicode normalization | Section 5.1; P-09 |
+| No additional `BarcodeRecord` table; one global key store and one minimal event receipt store | Sections 5.1, 8.1; P-26 closed |
+| Same source event ID and same content returns the original result; same ID and different content is an idempotency conflict | Section 5.1 |
+| A Development/Test-only, loopback-protected, Fake-only internal mode; rejected by Production | P-25 |
+
+Proposed engineering choices of this revision, open to review: counting the 256 characters as Unicode code points; the key entry holding only the key, the occupying event and the time, with the Product, profile version and Batch on the event receipt; no rule-version field while one rule exists.
+
+Changed by this revision in one respect that the owner should note: with History OFF, an empty-Barcode (`NO_READ`) event was described in revision 1.1 as leaving nothing durable. Because every recorded event now leaves a minimal receipt in both History modes, it leaves that receipt (no Barcode text, no Score, no Count).
+
+Not changed and still pending: **P-28** (source of the Product context), **P-29** (a complete result without a usable Product context), the whitespace-only part of **P-09**, real Camera behaviour (P-01 to P-05), PLC timing and M420 semantics (P-07, P-15 to P-18), Batch lifecycle (P-12, P-13), and every other open item of section 15. Earlier commits are not rewritten.
