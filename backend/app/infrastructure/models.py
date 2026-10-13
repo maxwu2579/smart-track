@@ -1,8 +1,9 @@
 """ORM models: Factory, Product, versioned Product Barcode Profile (Phase 1.1B),
 Batch and its association with Products (Phase 1.1C), the global Barcode store
-and the minimal event receipts (Phase 1.1D).
+and the minimal event receipts (Phase 1.1D), scan decisions, Reject Requests,
+Scan History and the History setting log (Phase 1.1E).
 
-The tables are created by Alembic revisions 0002 to 0004, never by the application.
+The tables are created by Alembic revisions 0002 to 0005, never by the application.
 
 A barcode profile version is written once and never changed or deleted: later
 scan records will store the ID of the version that evaluated them, and that
@@ -17,10 +18,13 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Identity,
     Index,
     Integer,
     Numeric,
@@ -35,6 +39,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.domain.product_configuration import CODE_MAX_LENGTH, NAME_MAX_LENGTH
+from app.domain.scan_event import RejectState, ScanResult
 from app.domain.scan_observation import BARCODE_MAX_LENGTH, BarcodeClaim
 from app.infrastructure.orm_base import Base
 
@@ -220,3 +225,121 @@ class GlobalBarcode(Base):
         ForeignKey("event_receipts.source_event_id", ondelete="RESTRICT")
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ScanDecision(Base):
+    """The committed decision of one scan event: result and every applicable reason.
+
+    Written once, in the same transaction as the event receipt and the Barcode
+    claim, and never changed. With the receipt (Product, profile version, Batch)
+    it is everything a replay returns, so replay never needs Scan History. It
+    holds no Barcode text, Camera Score or Camera Count.
+    """
+
+    __tablename__ = "scan_decisions"
+    __table_args__ = (
+        CheckConstraint(
+            "result IN (" + ", ".join(f"'{result.value}'" for result in ScanResult) + ")",
+            name="result_known",
+        ),
+        # RED exactly when at least one reason applies; PASS and NO_READ carry none.
+        CheckConstraint(
+            "(result = 'RED') = (is_duplicate OR is_low_score OR is_count_too_short)",
+            name="red_iff_reason",
+        ),
+    )
+
+    source_event_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("event_receipts.source_event_id", ondelete="RESTRICT"), primary_key=True
+    )
+    result: Mapped[str] = mapped_column(String(8))
+    is_duplicate: Mapped[bool] = mapped_column(Boolean)
+    is_low_score: Mapped[bool] = mapped_column(Boolean)
+    is_count_too_short: Mapped[bool] = mapped_column(Boolean)
+    # The History setting this scan's transaction used. A scan_history row
+    # exists exactly when it is true.
+    history_recorded: Mapped[bool] = mapped_column(Boolean)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class RejectRequest(Base):
+    """The one logical Reject Request of a RED scan, and its dispatch state.
+
+    Created PENDING in the transaction that commits the decision. Its reasons
+    are those of the decision. It keeps the original Barcode text whether
+    History is on or off; that column has no index and nothing searches by it.
+
+    Only the dispatch columns ever change, and only forward (see
+    app.application.reject_dispatch). No state means "physically rejected".
+    """
+
+    __tablename__ = "reject_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "state IN (" + ", ".join(f"'{state.value}'" for state in RejectState) + ")",
+            name="state_known",
+        ),
+        CheckConstraint(
+            f"char_length(barcode) BETWEEN 1 AND {BARCODE_MAX_LENGTH}", name="barcode_length"
+        ),
+        # An attempt is recorded exactly when the request has left PENDING, and a
+        # result time exactly when an outcome was reported.
+        CheckConstraint(
+            "(state = 'PENDING') = (dispatch_attempt_id IS NULL)"
+            " AND (dispatch_attempt_id IS NULL) = (dispatch_started_at IS NULL)",
+            name="attempt_iff_started",
+        ),
+        CheckConstraint(
+            "(state IN ('PENDING', 'DISPATCHING')) = (dispatch_result_at IS NULL)",
+            name="result_time_iff_outcome",
+        ),
+    )
+
+    source_event_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scan_decisions.source_event_id", ondelete="RESTRICT"), primary_key=True
+    )
+    barcode: Mapped[str] = mapped_column(Text(collation="C"))
+    state: Mapped[str] = mapped_column(String(16))
+    # Chosen by the client. A request accepts exactly one, ever.
+    dispatch_attempt_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    dispatch_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dispatch_result_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ScanHistory(Base):
+    """The complete record of one scan, written only while History is on.
+
+    Holds what no other table keeps: the OCR text, Camera Score, Camera Count
+    and capture time exactly as received. The Product, profile version, Batch,
+    result and reasons are those of the receipt and the decision of the same
+    event. The Barcode is not unique here: every observation is kept.
+    """
+
+    __tablename__ = "scan_history"
+    __table_args__ = (
+        CheckConstraint(f"char_length(barcode) <= {BARCODE_MAX_LENGTH}", name="barcode_length"),
+    )
+
+    source_event_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scan_decisions.source_event_id", ondelete="RESTRICT"), primary_key=True
+    )
+    # Empty for an empty read.
+    barcode: Mapped[str] = mapped_column(Text(collation="C"))
+    camera_score: Mapped[Decimal] = mapped_column(Numeric)
+    camera_count: Mapped[int] = mapped_column(Integer)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class HistorySettingChange(Base):
+    """Append-only log of the History setting. The latest row is the setting in force.
+
+    No row at all means History is on.
+    """
+
+    __tablename__ = "history_setting_changes"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean)
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

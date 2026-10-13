@@ -10,13 +10,22 @@ public partial class MainForm : Form
 {
     private readonly BackendHealthClient _healthClient;
     private readonly FileLogStatus _logStatus;
+    private readonly FakeScanView _fakeScanView;
     private readonly CancellationTokenSource _closing = new();
 
-    public MainForm(BackendHealthClient healthClient, IOptions<ClientOptions> options, FileLogStatus logStatus)
+    public MainForm(
+        BackendHealthClient healthClient,
+        IOptions<ClientOptions> options,
+        FileLogStatus logStatus,
+        FakeScanView fakeScanView)
     {
         _healthClient = healthClient;
         _logStatus = logStatus;
+        _fakeScanView = fakeScanView;
         InitializeComponent();
+        // Below the connection block, filling the rest of the window.
+        _fakeScanView.Dock = DockStyle.Fill;
+        fakeScanHost.Controls.Add(_fakeScanView);
         environmentValueLabel.Text = options.Value.Environment;
         apiValueLabel.Text = options.Value.ApiBaseUrl;
         ShowLogStatus();
@@ -26,6 +35,8 @@ public partial class MainForm : Form
     {
         base.OnShown(e);
         await CheckBackendAsync();
+        // Reads the test context, the History setting and the warnings. Nothing is dispatched.
+        await _fakeScanView.StartAsync();
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)

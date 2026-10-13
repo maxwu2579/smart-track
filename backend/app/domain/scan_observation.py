@@ -150,18 +150,19 @@ class ScanObservation:
         a retry is never mistaken for different content.
         """
         canonical = json.dumps(
-            {
-                "barcode": self.barcode,
-                "batch_id": None if self.batch_id is None else str(self.batch_id),
-                "camera_count": self.camera_count,
-                "camera_score": _canonical_decimal(self.camera_score),
-                "product_id": str(self.product_id),
-            },
-            sort_keys=True,
-            ensure_ascii=True,
-            separators=(",", ":"),
+            self.canonical_content(), sort_keys=True, ensure_ascii=True, separators=(",", ":")
         )
         return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+    def canonical_content(self) -> dict[str, object]:
+        """The meaningful content in its canonical form, as fingerprints digest it."""
+        return {
+            "barcode": self.barcode,
+            "batch_id": None if self.batch_id is None else str(self.batch_id),
+            "camera_count": self.camera_count,
+            "camera_score": _canonical_decimal(self.camera_score),
+            "product_id": str(self.product_id),
+        }
 
 
 def _canonical_decimal(value: Decimal) -> str:

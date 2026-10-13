@@ -276,7 +276,8 @@ def test_readiness_is_200_when_postgresql_answers(
 TABLES_1_1B = {"factories", "products", "barcode_profile_versions"}
 TABLES_1_1C = {"batches", "batch_products"}
 TABLES_1_1D = {"event_receipts", "global_barcodes"}
-ALL_TABLES = TABLES_1_1B | TABLES_1_1C | TABLES_1_1D
+TABLES_1_1E = {"scan_decisions", "reject_requests", "scan_history", "history_setting_changes"}
+ALL_TABLES = TABLES_1_1B | TABLES_1_1C | TABLES_1_1D | TABLES_1_1E
 
 
 def test_migrations_apply_and_revert(database: Database) -> None:
@@ -304,7 +305,7 @@ def test_migrations_apply_and_revert(database: Database) -> None:
 
     try:
         command.upgrade(alembic_config(settings), "head")
-        assert applied_revisions() == ["0004"]
+        assert applied_revisions() == ["0005"]
         assert default_schema_tables() - before == {"alembic_version"} | ALL_TABLES
 
         # The models and the migration describe the same schema.
@@ -312,14 +313,21 @@ def test_migrations_apply_and_revert(database: Database) -> None:
             differences = compare_metadata(MigrationContext.configure(connection), Base.metadata)
         assert differences == []
 
-        # One step back: the Barcode store and the receipts are gone, nothing else.
+        # One step back: the scan slice tables are gone; keys and receipts remain.
+        command.downgrade(alembic_config(settings), "0004")
+        assert applied_revisions() == ["0004"]
+        assert default_schema_tables() - before == (
+            {"alembic_version"} | TABLES_1_1B | TABLES_1_1C | TABLES_1_1D
+        )
+
+        # A second step back: the Barcode store and the receipts are gone too.
         command.downgrade(alembic_config(settings), "0003")
         assert applied_revisions() == ["0003"]
         assert default_schema_tables() - before == (
             {"alembic_version"} | TABLES_1_1B | TABLES_1_1C
         )
 
-        # A second step back: the Batch tables are gone, the 1.1B tables remain.
+        # A third step back: the Batch tables are gone, the 1.1B tables remain.
         command.downgrade(alembic_config(settings), "0002")
         assert applied_revisions() == ["0002"]
         assert default_schema_tables() - before == {"alembic_version"} | TABLES_1_1B
@@ -335,7 +343,7 @@ def test_migrations_apply_and_revert(database: Database) -> None:
         # The constraint added for the association is removed again.
         assert constraints == {"uq_products_factory_id_code"}
 
-        # A third step back: the 1.1B tables are gone, the baseline remains.
+        # A fourth step back: the 1.1B tables are gone, the baseline remains.
         command.downgrade(alembic_config(settings), "0001")
         assert applied_revisions() == ["0001"]
         assert default_schema_tables() - before == {"alembic_version"}

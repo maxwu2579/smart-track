@@ -40,18 +40,20 @@ def test_alembic_ini_holds_no_connection_url() -> None:
 def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     scripts = ScriptDirectory.from_config(alembic_config())
 
-    assert scripts.get_heads() == ["0004"]
+    assert scripts.get_heads() == ["0005"]
     assert scripts.get_bases() == ["0001"]
     assert scripts.get_revision("0001").down_revision is None
     assert scripts.get_revision("0002").down_revision == "0001"
     assert scripts.get_revision("0003").down_revision == "0002"
     assert scripts.get_revision("0004").down_revision == "0003"
+    assert scripts.get_revision("0005").down_revision == "0004"
 
 
 def test_only_the_reviewed_tables_are_defined() -> None:
     # Factory, Product and profile versions (1.1B); Batch and its Product
     # association (1.1C); the global Barcode store and the event receipts
-    # (1.1D). No BarcodeRecord, scan decision, Reject request or History table.
+    # (1.1D); scan decisions, Reject Requests, Scan History and the History
+    # setting log (1.1E). No BarcodeRecord, device or export table.
     assert set(Base.metadata.tables) == {
         "factories",
         "products",
@@ -60,6 +62,10 @@ def test_only_the_reviewed_tables_are_defined() -> None:
         "batch_products",
         "event_receipts",
         "global_barcodes",
+        "scan_decisions",
+        "reject_requests",
+        "scan_history",
+        "history_setting_changes",
     }
 
 
@@ -96,10 +102,14 @@ def test_offline_upgrade_generates_sql_without_any_database() -> None:
         "batch_products",
         "event_receipts",
         "global_barcodes",
+        "scan_decisions",
+        "reject_requests",
+        "scan_history",
+        "history_setting_changes",
     ):
         assert f"CREATE TABLE {table} (" in sql
-    # Alembic's bookkeeping table and the seven application tables; nothing else.
-    assert sql.count("CREATE TABLE") == 8
+    # Alembic's bookkeeping table and the eleven application tables; nothing else.
+    assert sql.count("CREATE TABLE") == 12
     assert "DROP " not in sql
 
 
@@ -111,9 +121,11 @@ def test_profile_limits_are_required_and_have_no_default_in_the_schema() -> None
     sql = config.output_buffer.getvalue()
     assert "min_camera_score NUMERIC NOT NULL" in sql
     assert "expected_camera_count INTEGER NOT NULL" in sql
-    # The only column defaults are the creation timestamps.
-    assert sql.count(" DEFAULT ") == 7
-    assert sql.count("created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 7
+    # The only column defaults are the creation and change timestamps. No
+    # result, reason, state or History value is ever defaulted by the schema.
+    assert sql.count(" DEFAULT ") == 11
+    assert sql.count("created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 10
+    assert sql.count("changed_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 1
 
 
 def test_offline_downgrade_drops_only_the_1_1b_tables() -> None:
@@ -187,6 +199,74 @@ def test_offline_downgrade_of_the_barcode_revision_touches_nothing_else() -> Non
         assert f"DROP TABLE {table};" in sql
     assert "ALTER TABLE" not in sql
     for kept in ("factories", "products", "barcode_profile_versions", "batches"):
+        assert kept not in sql
+
+
+def test_scan_slice_revision_adds_four_tables_and_alters_nothing() -> None:
+    config = alembic_config()
+
+    command.upgrade(config, "0004:0005", sql=True)
+
+    sql = config.output_buffer.getvalue()
+    assert sql.count("CREATE TABLE") == 4
+    # The Phase 1.1D stores are exactly as revision 0004 left them.
+    assert "ALTER TABLE" not in sql
+    assert "DROP " not in sql
+    assert "INSERT INTO history_setting_changes" not in sql
+    # No search structure over operational records, and none yet over History.
+    assert "CREATE INDEX" not in sql
+    assert "CREATE UNIQUE INDEX" not in sql
+    assert sql.count('barcode TEXT COLLATE "C" NOT NULL') == 2
+    assert "(result = 'RED') = (is_duplicate OR is_low_score OR is_count_too_short)" in sql
+
+    # No expiry, device, timing or scan-content column where it does not belong.
+    assert set(Base.metadata.tables["scan_decisions"].columns.keys()) == {
+        "source_event_id",
+        "result",
+        "is_duplicate",
+        "is_low_score",
+        "is_count_too_short",
+        "history_recorded",
+        "created_at",
+    }
+    assert set(Base.metadata.tables["reject_requests"].columns.keys()) == {
+        "source_event_id",
+        "barcode",
+        "state",
+        "dispatch_attempt_id",
+        "dispatch_started_at",
+        "dispatch_result_at",
+        "created_at",
+    }
+    assert set(Base.metadata.tables["scan_history"].columns.keys()) == {
+        "source_event_id",
+        "barcode",
+        "camera_score",
+        "camera_count",
+        "captured_at",
+        "created_at",
+    }
+    assert set(Base.metadata.tables["history_setting_changes"].columns.keys()) == {
+        "id",
+        "enabled",
+        "changed_at",
+    }
+    # The 1.1D tables did not gain a column.
+    assert len(Base.metadata.tables["event_receipts"].columns) == 8
+    assert len(Base.metadata.tables["global_barcodes"].columns) == 3
+
+
+def test_offline_downgrade_of_the_scan_slice_revision_keeps_keys_and_receipts() -> None:
+    config = alembic_config()
+
+    command.downgrade(config, "0005:0004", sql=True)
+
+    sql = config.output_buffer.getvalue()
+    assert sql.count("DROP TABLE") == 4
+    for table in ("history_setting_changes", "scan_history", "reject_requests", "scan_decisions"):
+        assert f"DROP TABLE {table};" in sql
+    assert "ALTER TABLE" not in sql
+    for kept in ("global_barcodes", "event_receipts", "batches", "products"):
         assert kept not in sql
 
 

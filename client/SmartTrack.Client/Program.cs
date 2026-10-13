@@ -87,6 +87,7 @@ internal static class Program
             new FileLoggerProvider(fileLogOptions, provider.GetRequiredService<FileLogStatus>()));
 
         builder.Services.AddSmartTrackClientCore(builder.Configuration);
+        builder.Services.AddTransient<FakeScanView>();
         builder.Services.AddTransient<MainForm>();
         return builder.Build();
     }

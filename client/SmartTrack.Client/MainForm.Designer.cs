@@ -32,6 +32,7 @@ partial class MainForm
         loggingCaptionLabel = new Label();
         loggingValueLabel = new Label();
         checkButton = new Button();
+        fakeScanHost = new Panel();
         logStatusTimer = new System.Windows.Forms.Timer(components);
         layout.SuspendLayout();
         SuspendLayout();
@@ -130,13 +131,21 @@ partial class MainForm
         //
         // checkButton
         //
-        checkButton.Location = new Point(24, 224);
+        checkButton.Location = new Point(440, 20);
         checkButton.Name = "checkButton";
         checkButton.Size = new Size(140, 32);
         checkButton.TabIndex = 2;
         checkButton.Text = "Check backend";
         checkButton.UseVisualStyleBackColor = true;
         checkButton.Click += CheckButton_Click;
+        //
+        // fakeScanHost
+        //
+        fakeScanHost.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        fakeScanHost.Location = new Point(0, 214);
+        fakeScanHost.Name = "fakeScanHost";
+        fakeScanHost.Size = new Size(1280, 506);
+        fakeScanHost.TabIndex = 3;
         //
         // logStatusTimer
         //
@@ -148,11 +157,12 @@ partial class MainForm
         //
         AutoScaleDimensions = new SizeF(7F, 15F);
         AutoScaleMode = AutoScaleMode.Font;
-        ClientSize = new Size(600, 278);
+        ClientSize = new Size(1280, 720);
+        Controls.Add(fakeScanHost);
         Controls.Add(checkButton);
         Controls.Add(layout);
         Controls.Add(titleLabel);
-        MinimumSize = new Size(480, 317);
+        MinimumSize = new Size(1000, 600);
         Name = "MainForm";
         StartPosition = FormStartPosition.CenterScreen;
         Text = "Smart Track V2";
@@ -177,5 +187,6 @@ partial class MainForm
     private Label loggingCaptionLabel;
     private Label loggingValueLabel;
     private Button checkButton;
+    private Panel fakeScanHost;
     private System.Windows.Forms.Timer logStatusTimer;
 }

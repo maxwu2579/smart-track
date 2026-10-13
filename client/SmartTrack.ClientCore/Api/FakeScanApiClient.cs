@@ -1,0 +1,296 @@
+using System.Globalization;
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using SmartTrack.ClientCore.Configuration;
+using SmartTrack.ClientCore.Scanning;
+
+namespace SmartTrack.ClientCore.Api;
+
+/// <summary>
+/// Transport to the backend's internal Fake endpoints and to the read-only
+/// configuration endpoints. Transport only: it decides nothing about a scan.
+///
+/// A request whose outcome is unknown is sent again a bounded number of times
+/// with exactly the same bytes, so the same event ID and content. A refusal is
+/// never retried. Nothing but an understood success answer is a success.
+/// </summary>
+public sealed class FakeScanApiClient(
+    HttpClient httpClient,
+    IOptions<ClientOptions> options,
+    BackendLink link,
+    ILogger<FakeScanApiClient> logger)
+{
+    public const string FakePath = "api/v1/internal/fake";
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        // The backend writes decimal values as JSON strings.
+        NumberHandling = JsonNumberHandling.AllowReadingFromString,
+        // A null where the backend's model has a value is not an answer that is understood.
+        RespectNullableAnnotations = true,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseUpper, allowIntegerValues: false) },
+    };
+
+    // Statuses that mean "refused, and nothing was written": retrying is pointless.
+    private static readonly HashSet<HttpStatusCode> Refusals =
+    [
+        HttpStatusCode.BadRequest, HttpStatusCode.Forbidden, HttpStatusCode.NotFound,
+        HttpStatusCode.MethodNotAllowed, HttpStatusCode.Conflict, HttpStatusCode.RequestEntityTooLarge,
+        HttpStatusCode.UnprocessableEntity,
+    ];
+
+    private readonly ClientOptions _options = options.Value;
+
+    /// <summary>Waits between attempts. Replaceable so tests do not sleep.</summary>
+    internal Func<TimeSpan, CancellationToken, Task> Delay { get; set; } = Task.Delay;
+
+    public Task<ApiResult<ScanEventResponse>> SubmitScanAsync(
+        ScanObservation observation, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(observation);
+        if (HasUnpairedSurrogate(observation.Barcode))
+        {
+            // JSON cannot carry it, and the encoder would replace it silently:
+            // the text sent would no longer be the text received. Nothing is sent.
+            return Task.FromResult(new ApiResult<ScanEventResponse>(
+                ApiOutcome.Refused, null, null, "unencodable_text",
+                "The Barcode text cannot be transmitted unchanged. Nothing was sent.", 0));
+        }
+
+        // Serialised once: every attempt sends these same bytes.
+        var body = JsonSerializer.SerializeToUtf8Bytes(
+            new ScanEventBody(
+                observation.SourceEventId,
+                observation.ProductId,
+                observation.BatchId,
+                observation.Barcode,
+                observation.CameraScore,
+                observation.CameraCount,
+                observation.CapturedAt),
+            Json);
+        return SendAsync<ScanEventResponse>(HttpMethod.Post, $"{FakePath}/scan-events", body, cancellationToken);
+    }
+
+    public Task<ApiResult<HistorySettingResponse>> GetHistorySettingAsync(CancellationToken cancellationToken) =>
+        SendAsync<HistorySettingResponse>(HttpMethod.Get, $"{FakePath}/history-setting", null, cancellationToken);
+
+    public Task<ApiResult<DispatchStartResponse>> StartDispatchAsync(
+        Guid sourceEventId, Guid attemptId, CancellationToken cancellationToken) =>
+        SendAsync<DispatchStartResponse>(
+            HttpMethod.Post,
+            $"{FakePath}/reject-requests/{sourceEventId}/dispatch-start",
+            JsonSerializer.SerializeToUtf8Bytes(new DispatchStartBody(attemptId), Json),
+            cancellationToken);
+
+    public Task<ApiResult<RejectRequestResponse>> ReportDispatchResultAsync(
+        Guid sourceEventId, Guid attemptId, DispatchReport outcome, CancellationToken cancellationToken) =>
+        SendAsync<RejectRequestResponse>(
+            HttpMethod.Post,
+            $"{FakePath}/reject-requests/{sourceEventId}/dispatch-result",
+            JsonSerializer.SerializeToUtf8Bytes(new DispatchResultBody(attemptId, outcome), Json),
+            cancellationToken);
+
+    /// <summary>One page of warnings. Reading only: nothing is dispatched or changed.</summary>
+    public Task<ApiResult<RejectWarningsPage>> GetWarningsAsync(
+        int limit, string? cursor, CancellationToken cancellationToken)
+    {
+        var path = $"{FakePath}/reject-requests/warnings?limit={limit.ToString(CultureInfo.InvariantCulture)}";
+        if (cursor is not null)
+        {
+            path += $"&cursor={Uri.EscapeDataString(cursor)}";
+        }
+
+        return SendAsync<RejectWarningsPage>(HttpMethod.Get, path, null, cancellationToken);
+    }
+
+    public Task<ApiResult<ItemList<FactoryResponse>>> GetFactoriesAsync(CancellationToken cancellationToken) =>
+        SendListAsync<FactoryResponse>("api/v1/factories", cancellationToken);
+
+    public Task<ApiResult<ItemList<ProductResponse>>> GetProductsAsync(
+        Guid factoryId, CancellationToken cancellationToken) =>
+        SendListAsync<ProductResponse>($"api/v1/factories/{factoryId}/products", cancellationToken);
+
+    public Task<ApiResult<ItemList<BatchResponse>>> GetBatchesAsync(
+        Guid factoryId, CancellationToken cancellationToken) =>
+        SendListAsync<BatchResponse>($"api/v1/factories/{factoryId}/batches", cancellationToken);
+
+    private async Task<ApiResult<ItemList<T>>> SendListAsync<T>(string path, CancellationToken cancellationToken)
+    {
+        var result = await SendAsync<List<T>>(HttpMethod.Get, path, null, cancellationToken);
+        return new(
+            result.Outcome,
+            result.Value is null ? null : new ItemList<T>(result.Value),
+            result.StatusCode,
+            result.ErrorCode,
+            result.Message,
+            result.Attempts);
+    }
+
+    private async Task<ApiResult<T>> SendAsync<T>(
+        HttpMethod method, string path, byte[]? body, CancellationToken cancellationToken)
+        where T : class
+    {
+        if (!_options.FakeScanEnabled)
+        {
+            return new(ApiOutcome.Refused, null, null, "fake_scan_disabled", "Fake scanning is not enabled.", 0);
+        }
+
+        var attempts = 1 + Math.Max(0, _options.HttpRetryCount);
+        var result = await SendOnceAsync<T>(method, path, body, 1, cancellationToken);
+        for (var attempt = 2; attempt <= attempts && result.Outcome == ApiOutcome.Unknown; attempt++)
+        {
+            await Delay(TimeSpan.FromMilliseconds(_options.HttpRetryDelayMilliseconds), cancellationToken);
+            result = await SendOnceAsync<T>(method, path, body, attempt, cancellationToken);
+        }
+
+        return result;
+    }
+
+    private async Task<ApiResult<T>> SendOnceAsync<T>(
+        HttpMethod method, string path, byte[]? body, int attempt, CancellationToken cancellationToken)
+        where T : class
+    {
+        var correlationId = Guid.NewGuid().ToString();
+        using var request = new HttpRequestMessage(method, path);
+        request.Headers.Add(BackendHealthClient.CorrelationIdHeader, correlationId);
+        if (body is not null)
+        {
+            request.Content = new ByteArrayContent(body);
+            request.Content.Headers.ContentType = new("application/json");
+        }
+
+        // Logs name the route template, never the path: IDs in it are not needed
+        // here, and no Barcode is ever logged.
+        var route = RouteOf(path);
+        try
+        {
+            using var response = await httpClient.SendAsync(request, cancellationToken);
+            var status = (int)response.StatusCode;
+            var text = await response.Content.ReadAsStringAsync(cancellationToken);
+
+            if (response.IsSuccessStatusCode)
+            {
+                var value = Parse<T>(text);
+                if (value is null)
+                {
+                    logger.LogWarning(
+                        "Backend answer was not understood. Route={Route} Status={Status} Attempt={Attempt} CorrelationId={CorrelationId}",
+                        route, status, attempt, correlationId);
+                    link.Report(true, "Backend returned a response that was not understood.");
+                    return new(
+                        ApiOutcome.Unknown, null, status, null,
+                        "Backend returned a response that was not understood.", attempt);
+                }
+
+                link.Report(true, null);
+                return new(ApiOutcome.Confirmed, value, status, null, "OK", attempt);
+            }
+
+            var error = Parse<ErrorBody>(text);
+            var message = Describe(status, error);
+            logger.LogWarning(
+                "Backend returned an error. Route={Route} Status={Status} ErrorCode={ErrorCode} Attempt={Attempt} CorrelationId={CorrelationId}",
+                route, status, error?.ErrorCode, attempt, correlationId);
+            link.Report(true, message);
+            return new(
+                Refusals.Contains(response.StatusCode) ? ApiOutcome.Refused : ApiOutcome.Unknown,
+                null, status, error?.ErrorCode, message, attempt);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
+        {
+            // Only the exception type is logged: messages can contain host names and URLs.
+            logger.LogWarning(
+                "Backend request failed ({ExceptionType}). Route={Route} Attempt={Attempt} CorrelationId={CorrelationId}",
+                ex.GetType().Name, route, attempt, correlationId);
+            var message = ex is OperationCanceledException
+                ? "Backend did not respond in time."
+                : "Backend is not reachable.";
+            link.Report(false, message);
+            return new(ApiOutcome.Unknown, null, null, null, message, attempt);
+        }
+    }
+
+    private static T? Parse<T>(string text)
+        where T : class
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<T>(text, Json);
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    // The backend's messages are fixed text and its validation details name a
+    // field and a rule, never the rejected value.
+    private static string Describe(int status, ErrorBody? error)
+    {
+        if (error?.ErrorCode is null)
+        {
+            return $"Backend returned HTTP {status}.";
+        }
+
+        var text = $"HTTP {status} {error.ErrorCode}: {error.Message}";
+        if (error.Details is { Count: > 0 })
+        {
+            text += " " + string.Join("; ", error.Details.Take(5).Select(d => $"{d.Field}: {d.Message}"));
+        }
+
+        return text;
+    }
+
+    private static bool HasUnpairedSurrogate(string text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                i++;
+            }
+            else if (char.IsSurrogate(text[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string RouteOf(string path)
+    {
+        var withoutQuery = path.Split('?')[0];
+        return string.Join('/', withoutQuery.Split('/').Select(part => Guid.TryParse(part, out _) ? "{id}" : part));
+    }
+
+    private sealed record ScanEventBody(
+        Guid SourceEventId,
+        Guid ProductId,
+        Guid? BatchId,
+        string Barcode,
+        decimal CameraScore,
+        int CameraCount,
+        DateTimeOffset CapturedAt);
+
+    private sealed record DispatchStartBody(Guid AttemptId);
+
+    private sealed record DispatchResultBody(Guid AttemptId, DispatchReport Outcome);
+
+    private sealed record ErrorBody
+    {
+        public string? ErrorCode { get; init; }
+        public string? Message { get; init; }
+        public List<ErrorDetailBody>? Details { get; init; }
+    }
+
+    private sealed record ErrorDetailBody(string? Field, string? Message);
+}

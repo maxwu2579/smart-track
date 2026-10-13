@@ -1,9 +1,11 @@
 # Smart Track V2 — MVP Requirements and Revised Roadmap
 
-> Version 1.2 · 2026-10-13 (Asia/Shanghai) · first issued as 1.0 on 2026-10-09 · Architecture amendment to `SMART_TRACK_V2_ARCHITECTURE.md` (v1.0) and `SMART_TRACK_V2_ARCHITECTURE_ADDENDUM.md` (v1.0).<br>
+> Version 1.4 · 2026-10-13 (Asia/Shanghai) · first issued as 1.0 on 2026-10-09 · Architecture amendment to `SMART_TRACK_V2_ARCHITECTURE.md` (v1.0) and `SMART_TRACK_V2_ARCHITECTURE_ADDENDUM.md` (v1.0).<br>
 > Status: **requirements document.** Version 1.0 was independently reviewed with the result PASS WITH NOTES and committed. Revision 1.1 was corrected after its independent review and an onsite clarification (section 17.5) and is awaiting a targeted recheck. Of what is described here, only the PostgreSQL infrastructure of Phase 1 exists (increment 1.1A, commit `1b1be701190d6dcef185803670c2cffedd16bf59`: connection, sessions, transactions and migration tooling, with no application tables). No Factory, Product, Batch, scan, Duplicate, camera, PLC, history or export functionality is implemented.<br>
 > **Revision 1.1** records three owner decisions made after Phase 1.1A: the Score threshold, the Expected Count and the Barcode format rules are configured **per Product**; a **Batch may contain several Products**; and **Barcode uniqueness is global** within the customer's database instead of per Factory and Batch. Section 17 lists every statement of version 1.0 that this revision replaces.<br>
 > **Revision 1.2** (2026-10-13) records the owner decisions for increment 1.1D (global Barcode store and minimal event receipts): the 256-character Barcode limit, exact comparison without trimming or normalization, permanent event receipts kept in both History modes, the idempotency conflict rule, no separate `BarcodeRecord` table, and the internal Fake-only test mode. Section 18 lists the changes; the implementation detail is in the [Phase 1.1D contract](SMART_TRACK_V2_PHASE_1_1D_CONTRACT.md).<br>
+> **Revision 1.3** (2026-10-13) records the owner decisions for increment 1.1E (first Fake scanning vertical slice): History defaults to ON and its changes are logged; a Reject request keeps the Barcode text in both History modes; the FakePLC dispatcher is in the client and the dispatch state in the backend; a request not dispatched promptly is never dispatched automatically later; the profile version is fixed at first processing. Section 19 lists the changes; the implementation detail is in the [Phase 1.1E contract](SMART_TRACK_V2_PHASE_1_1E_CONTRACT.md).<br>
+> **Revision 1.4** (2026-10-13) records the owner's clarification of the factory workflow and one changed rule: the PLC provides production event records to Windows and the Camera provides Barcode, Score and Count; events without Camera data are kept (ORANGE); the operator selects the active Product; the PLC Reject address is configurable (M420 is an example); and a RED result confirmed by the replay of its own lost answer is dispatched. Section 20 lists every statement this revision replaces. None of the real-device parts is implemented.<br>
 > No real device was contacted and no customer production data was accessed to write this document.
 
 ## 1. Purpose, precedence and labels
@@ -30,20 +32,23 @@ A label followed by *(rev 1.1)* was added or changed by revision 1.1 on the owne
 ```mermaid
 flowchart LR
     CAM[SICK Camera] -->|"TCP data stream: OCR/Barcode, Camera Score, Camera Count"| WIN
-    CAM -.->|"existing independent path: NO_READ physical reject"| PLC
+    PLC -->|"production / scan event records (interface PENDING P-33)"| WIN
     subgraph WIN[Smart Track V2 on the Windows PC]
         AD[Camera adapter] --> EV[Scan evaluation]
         EV --> DB[(Local PostgreSQL)]
         EV --> RR[Logical Reject request]
         RR --> PA[PLC adapter]
     end
-    PA -->|"RED only: Reject request, M420"| PLC[Mitsubishi PLC]
+    PA -->|"RED only: Reject signal, configurable address (example M420)"| PLC[Mitsubishi PLC]
     PLC --> MECH[Positioning, timing, Reject program, mechanics]
 ```
 
-- **CONFIRMED** — The camera sends scan data to the Windows application. The PLC does **not** provide a separate scan event to Windows, and no PLC-to-Windows Scan Event input is to be implemented.
-- **CONFIRMED** — NO_READ physical rejection is handled by an existing Camera/PLC path that does not involve Windows.
-- **CONFIRMED** — For RED results, Windows issues a Reject request to the PLC through M420.
+- **CONFIRMED** *(rev 1.4, replaces the version 1.0 statement that the PLC provides no scan event)* — The PLC provides production/scan event records to Windows. The Camera provides the Barcode, the Camera Score and the Camera Count to Windows at approximately the same time. Windows receives and associates the two, has the scan evaluated, stores the records and sends a Reject signal only for RED.
+- **CONFIRMED** *(rev 1.4)* — If the Camera disconnects, the PLC can still send event records without those three Camera fields. These events are retained; they are never silently discarded (section 4.1, ORANGE).
+- **CONFIRMED** *(rev 1.4)* — The operator selects the active Product in Windows before production starts (section 6.4).
+- **CONFIRMED** *(rev 1.4, replaces "through M420")* — For RED results, Windows issues a Reject signal to the PLC at a configurable PLC address. M420 is an example of that address, not a permanently hardcoded requirement. Wherever this document says "M420", read "the configured PLC Reject address".
+- **CONFIRMED** *(rev 1.4)* — Windows does not control or verify the PLC's downstream mechanical action. Internal Camera-to-PLC communication is outside this system: it is neither designed nor investigated here. *(This replaces the version 1.0 statement about an existing Camera/PLC path for NO_READ physical rejection; nothing in this document depends on such a path. Windows issues no Reject signal for `NO_READ`.)*
+- **PENDING P-33, P-34** *(rev 1.4)* — The PLC's event record interface (transport, content, identity, how missing Camera data is represented) and the way a PLC event record and a Camera result are associated are not known. Neither is implemented or assumed; both need actual interface evidence and belong to the real-device integration work.
 - **PROPOSED** — "The Windows application" in the onsite requirements means the Smart Track V2 system running on the Windows PC as a whole. The M0 layering is kept: device adapters (Camera, PLC) live on the C# client side; evaluation of a scan (Score, Count, Duplicate) and all persistence stay in the Python backend, reached over the local API; the backend talks to local PostgreSQL. Business rules are not duplicated in C#. This keeps the M0 foundation intact and is the reason the reject path includes one local API round trip (see **P-27**).
 
 In the MVP (Phase 1) both devices are fakes. Real Camera and real PLC integration are Phase 2 and need separate approval and controlled testing.
@@ -67,6 +72,7 @@ Rules for the input boundary:
 - **CONFIRMED** — A valid empty OCR result is a scan (NO_READ). It must not be confused with a TCP disconnection, a missing frame or a parsing failure. Those three are device or input faults: they are not scan results, do not create a scan record, do not occupy a Barcode key and do not belong to any of the four categories in section 4.
 - **CONFIRMED** *(rev 1.1, onsite clarification)* — In the intended normal workflow the camera provides the Barcode/OCR, the Camera Score and the Camera Count together, as one complete scan result. A **valid scan event** is such a complete result, received and parsed successfully. A valid result with a non-empty Barcode is evaluated under sections 4–6. A valid result with empty OCR is `NO_READ`; it is not a disconnection.
 - **CONFIRMED** *(rev 1.1, onsite clarification)* — A camera disconnection, an incomplete frame or an unparseable scan message is a **communication/input fault**, not a valid scan event. It generates no Duplicate key, no PASS and no `NO_READ`, even when part of a Barcode can be read from it.
+- **CONFIRMED** *(rev 1.4)* — The rule above is about what arrives from the Camera. A production event record that the PLC sends while the Camera data is missing is a different thing: it is a valid production event, it is retained, and it is ORANGE (section 4.1). The fault does not create that event; the PLC record does. How such a record looks, and how Windows knows that its Camera data is missing rather than late, is fixed by the real PLC event contract (**P-33**, **P-34**). Until then no malformed or incomplete input is assumed to be a valid ORANGE event.
 - **CONFIRMED** *(rev 1.1, onsite clarification)* — The Product context is available during normal factory operation, and it can remain available when camera communication is disconnected. Where the Product context comes from has not been conclusively established and is **PENDING P-28** (section 6.4).
 - **CONFIRMED** *(rev 1.1)* — The OCR text, the Camera Score and the Camera Count are measurements received from the camera. Configuration supplies the limits they are compared against (section 6.2). It never changes, rounds, defaults or replaces a measurement, and the measurements are stored as received.
 - **CONFIRMED** *(rev 1.1, onsite clarification)* — The Camera Count is the measurement received from the camera. It is never replaced by a locally calculated length of the Barcode string. Its exact protocol semantics still require confirmation by the camera engineer (**P-04**).
@@ -83,7 +89,12 @@ Rules for the input boundary:
 | `DUPLICATE` | The non-empty Barcode already occupies a key in the global Duplicate key store of the customer's database: it was scanned before, in any Product, Batch or Factory (section 5) | RED | Yes | CONFIRMED *(rev 1.1)* |
 | `LOW_SCORE` | Camera Score is strictly below the minimum Camera Score threshold of the scan's Product (section 6.2) | RED | Yes | CONFIRMED *(rev 1.1)* |
 | `COUNT_TOO_SHORT` | Camera Count is below the Expected Count of the scan's Product (section 6.2) | RED | Yes | CONFIRMED *(rev 1.1)* |
-| `NO_READ` | Barcode is empty | ORANGE | **No** | CONFIRMED |
+| `NO_READ` | Barcode is empty. *(rev 1.4)* More generally: a valid production event whose Camera scan data is missing. Windows records the event | ORANGE | **No** | CONFIRMED |
+| PASS *(not an exception; listed for completeness, rev 1.4)* | None of the above | GREEN / WHITE | **No** | CONFIRMED |
+
+- **CONFIRMED** *(rev 1.4)* — Windows issues one Reject signal, through the authorised PLC dispatch flow, for each RED scan event. PASS and ORANGE events are recorded and cause no Reject signal.
+- **CONFIRMED** *(rev 1.4)* — Input faults, protocol errors and unconfirmed database outcomes are never presented as PASS and are never silently converted into normal `NO_READ` events.
+- **CONFIRMED** *(rev 1.4)* — All scan evaluation remains in the Python backend.
 
 Boundaries (**CONFIRMED**), stated explicitly so they are tested:
 
@@ -233,7 +244,8 @@ Consequences of permanence that the owner should be aware of. They follow from t
 
 - **CONFIRMED** *(rev 1.1)* — Each scan must identify its Product and profile version.
 - **CONFIRMED** *(rev 1.1, onsite clarification)* — The Product context is available during normal factory operation. It can remain available when camera communication is disconnected: a disconnection is a communication fault (section 3), not in itself a loss of Product context.
-- **PENDING P-28** — The actual source of the Product context has not been conclusively established, and neither has the mechanism by which a Product is selected. This document does not assume manual selection by an operator, automatic identification from the Barcode, mapping from SAP or any other system, or any particular relation between the Product context and the camera message.
+- **CONFIRMED** *(rev 1.4, narrows P-28)* — The operator selects the active Product in Windows before production starts. That selection is the source of the Product context.
+- **PENDING P-28** *(rev 1.4, narrowed)* — Still not stated: how and when the active Product may be changed once production has started, which Product applies to events around a change, who is allowed to select, and what happens to events that arrive while no Product is selected (see **P-29**). No automatic identification from the Barcode and no mapping from SAP or any other system is assumed.
 - **CONFIRMED** *(rev 1.1)* — Fail closed. If a complete camera result arrives without a usable Product context (no Product context, no usable profile version for the Product, or a required limit missing), it must never silently produce PASS, no built-in default takes the place of a missing limit, and it is never assigned to an arbitrary, default or previously used Product. This condition is distinct from a camera disconnection and from a malformed camera message: here the camera result itself is complete and valid.
 - The global uniqueness of section 5 is confirmed for normal, valid scanning with a usable Product context. It is **not** confirmed for this exceptional condition, and this document does not decide it.
 - **PENDING P-29** — For a complete camera result without a usable Product context, all of the following are undecided: whether a non-empty Barcode occupies the global Duplicate key, the final status of the result, any Reject behaviour, and how the condition is recovered from. No Reject request or M420 action is defined for it here.
@@ -262,15 +274,16 @@ Consequences of permanence that the owner should be aware of. They follow from t
 | Sending the request through an approved PLC adapter | Mechanical operation |
 | Recording request and dispatch states | |
 
-All four Windows responsibilities and all three PLC-engineer responsibilities are **CONFIRMED**.
+All four Windows responsibilities and all three PLC-engineer responsibilities are **CONFIRMED**. *(rev 1.4)* Also confirmed: the PLC provides the production/scan event records (section 2); Windows receives them, associates them with the Camera result, stores them and sends the Reject signal only for RED; Windows does not control or verify the PLC's downstream mechanical action.
 
 ### 7.2 Known configuration and limits
 
 | Item | Statement | Label |
 |---|---|---|
 | PLC access | Mitsubishi MX Component, Logical Station 1 | CONFIRMED |
-| Reject trigger | M420 | CONFIRMED |
-| What Windows writes to M420 (ON only, pulse, value), who resets it, pulse width, handshake or busy bit | Not stated. **Must not be invented.** | PENDING **P-15** |
+| Reject trigger | A PLC address that is configurable. M420 is an example, not a permanently hardcoded requirement *(rev 1.4)* | CONFIRMED |
+| Where the Reject address is configured, who may change it and how a change is validated | Not stated. | PENDING **P-15** |
+| What Windows writes to the Reject address (ON only, pulse, value), who resets it, pulse width, handshake or busy bit | Not stated. **Must not be invented.** | PENDING **P-15** |
 | How the PLC associates a request with a physical product, and the time budget from scan to M420 | Owned by PLC engineers; the budget Windows must meet is not stated. | PENDING **P-07** |
 | MX Component version, bitness and its compatibility with the .NET 10 client process | Not verified. | PENDING **P-16** |
 | Any feedback from PLC to Windows that a product was actually rejected | None known. | PENDING **P-17** |
@@ -281,9 +294,17 @@ All four Windows responsibilities and all three PLC-engineer responsibilities ar
 - **CONFIRMED** — No Reject request for `NO_READ` and none for PASS.
 - **CONFIRMED** — A successful driver call does not prove mechanical rejection. No state, label, log line or export column may say or imply that the product was rejected.
 - **CONFIRMED** — An uncertain PLC request is never resent automatically. A stale Reject request is never sent automatically.
-- **CONFIRMED** — No PLC-to-Windows Scan Event input.
+- **CONFIRMED** *(rev 1.4, replaces "No PLC-to-Windows Scan Event input")* — The PLC provides production/scan event records to Windows (section 2). The interface is **PENDING P-33** and is not implemented.
 - **CONFIRMED** — A Reject request must be durably committed to the local database before FakePLC or the real PLC adapter may be invoked (section 7.4).
 - **PROPOSED** — A Reject request is identified by the scan event that caused it, so a transmission retry of that event can never create a second request.
+- **CONFIRMED** *(rev 1.3, internal Fake MVP)* — The FakePLC dispatcher is in the C# ClientCore; the backend owns the scan decision, the persistent Reject request and its dispatch state. A Reject request that was not dispatched promptly is never dispatched automatically later (after a crash, a restart or exhausted retries); it stays visible as an operational warning. No stale timeout or PLC timing budget is invented for this (**P-07** stays pending), so the `EXPIRED` state below is not implemented in increment 1.1E. A committed Reject request is not proof that a PLC call or a physical rejection succeeded.
+- **CONFIRMED** *(rev 1.4, replaces the earlier reading that a replayed RED result is never dispatched)* — Dispatch of a RED result:
+  - A newly confirmed RED scan follows the normal Reject dispatch flow.
+  - If the first backend answer was lost and a retry of the **same, currently active** scan event returns RED as a replay, Windows still dispatches, provided its Reject request is `PENDING` and no dispatch attempt has been made. The backend's dispatch-start authorisation and the client's once-only guard are used as for any dispatch; the same active event produces at most one driver call.
+  - Nothing is dispatched again for a request that is `DISPATCHING`, `DISPATCHED`, `DISPATCH_FAILED` or `UNCERTAIN`.
+  - An unknown database commit result triggers no PLC call until the result is confirmed.
+  - Historical `PENDING` requests are never dispatched automatically after Windows restarts. Refreshing warnings and viewing History never trigger a dispatch.
+  - A new physical scan of the same Barcode has a new event ID, is evaluated as `DUPLICATE` and follows the normal RED dispatch flow.
 - **PROPOSED** — Reject request states. Names are provisional; the meanings are the point:
 
 | State | Meaning |
@@ -341,7 +362,8 @@ Consequences:
 | Batch | Batch identity and lifecycle state | Always |
 | **Global Duplicate key store** *(rev 1.1)* | One entry per key occupied under the section 5.1 contract, for the whole database: the key, the event that occupied it and when. Never deleted in the MVP | **Always — History ON and OFF** |
 | **Minimal event receipt store** *(rev 1.2)* | One entry per recorded source event: its ID, a fingerprint of its content, the Product, profile version and Batch it referred to, and whether it was a first occurrence, a duplicate or carried no Barcode. No Barcode text, Score or Count; not searchable history. Never expires and is never deleted automatically in the MVP | **Always — History ON and OFF** |
-| **Reject request records** | One per RED scan: causing event, Batch, Product and profile version, reasons, state, state timestamps | **Always — History ON and OFF** |
+| **Scan decision records** *(rev 1.3)* | One per recorded scan event: result and reasons, and whether History recorded it. With the event receipt this is what a replay returns. No Barcode text, Score or Count; not searchable history | **Always — History ON and OFF** |
+| **Reject request records** | One per RED scan: causing event, Batch, Product and profile version, reasons, state, state timestamps. *(rev 1.3)* Also the original Barcode text, in both History modes. Not searchable by Barcode | **Always — History ON and OFF** |
 | Operational safety and audit records | History switch changes, Batch lifecycle changes, profile changes, device and dispatch faults | **Always — History ON and OFF** |
 | **Scan History** | Full, user-queryable record of every scan: PASS and all four categories, raw OCR, Camera Score, Camera Count, Product, profile version and the limits it applied, reasons, link to the Reject request. Repeated observations of the same Barcode are all kept | **History ON only** |
 
@@ -349,7 +371,7 @@ The global Duplicate key store is logically separate from Scan History. Duplicat
 
 ### 8.2 The History switch
 
-A configurable History switch is a **DECISION** for the MVP.
+A configurable History switch is a **DECISION** for the MVP. *(rev 1.3)* **CONFIRMED** — History is ON when no setting has ever been recorded, and every change of the setting is kept in an append-only log.
 
 | | History ON | History OFF |
 |---|---|---|
@@ -359,6 +381,7 @@ A configurable History switch is a **DECISION** for the MVP.
 | Global Duplicate key store written | Yes | Yes |
 | Minimal event receipt written *(rev 1.2)* | Yes | Yes |
 | Reject request created, dispatched and its state recorded | Yes | Yes |
+| Scan decision recorded *(rev 1.3)* | Yes | Yes |
 | Operational safety and audit records | Yes | Yes |
 | Empty-Barcode (`NO_READ`) scan record | Saved | Not saved (no History entry; it occupies no key and creates no Reject request). *(rev 1.2)* Its minimal event receipt remains, as for every recorded event; it holds no scan content |
 
@@ -375,7 +398,9 @@ Rules (all **CONFIRMED** unless marked):
 
 The product must state this plainly wherever the switch is offered (**CONFIRMED** requirement; wording **PROPOSED**):
 
-> **History OFF does not mean "nothing is stored".** While History is OFF the system still stores: each Barcode that occupied a duplicate-detection key (with the time, Factory, Product and Batch of its first scan), a minimal receipt for every processed scan event (its identifier and a fingerprint, without the Barcode text), every Reject request with its reasons and dispatch state, and operational records such as this switch change. Duplicate-detection keys are kept permanently and are not removed when a Batch ends. It does not store the full scan record, so scans made while History is OFF cannot be searched, filtered or exported to Excel later, and PASS and NO_READ scans from that period leave no queryable record.
+> **History OFF does not mean "nothing is stored".** History OFF stops new complete Scan History records from being written. While History is OFF the system still stores: each Barcode that occupied a global duplicate-detection key (with the time, Factory, Product and Batch of its first scan); a minimal Event Receipt for every processed scan event (its identifier and a fingerprint, without the Barcode text); the Scan Decision of every processed scan event (its result and reasons); every Reject request of a RED scan, **with the original Barcode text of that scan**, its reasons and its dispatch state; and operational records such as this switch change. Duplicate-detection keys are kept permanently and are not removed when a Batch ends. History that was recorded earlier is not deleted by switching History OFF. What is not stored is the full scan record, so scans made while History is OFF cannot be searched, filtered or exported to Excel later, and PASS and NO_READ scans from that period leave no queryable record.
+
+*(rev 1.3, Gate B)* The Fake client shows the current setting and, next to it, a short form of this notice (`HistoryNotice` in ClientCore): "History OFF does not mean "nothing is stored". New complete Scan History records are not written. Still stored: Global Barcode keys, Event Receipts, Scan Decisions and Reject Requests. A Reject Request of a RED scan keeps the original Barcode text and its reasons. History recorded earlier is not deleted." The wording stays **PROPOSED**. The Fake client only displays the setting; it offers no switch.
 
 ### 8.4 Audit and retention boundaries
 
@@ -401,7 +426,7 @@ The main document's statement "SQL history is permanent" now reads: **history th
 |---|---|
 | RED: `DUPLICATE`, `LOW_SCORE`, `COUNT_TOO_SHORT` (the Windows M420 Reject cases) | Red |
 | `NO_READ` | Orange |
-| PASS | Normal styling |
+| PASS | Green or white *(rev 1.4; "normal styling" in earlier revisions)* |
 
 - **CONFIRMED** — Colour is never the only distinction. A textual status and the textual reasons are always shown next to it.
 - **PROPOSED** — The paging, stable ordering and time-range rules of the main document (chapter 23) apply to the History view.
@@ -643,7 +668,7 @@ Closed items keep their ID so earlier references stay valid.
 | P-12 | Batch identity, open/close/reopen rules, number of open Batches per Factory. *(rev 1.1)* Also whether a Batch declares in advance which Products it may contain | Owner / factory | Batch lifecycle increment |
 | P-13 | Handling of a scan when no Batch is open | Owner | Batch lifecycle increment |
 | P-14 | Mapping of Factory to the Customer / Line / Machine model. *(rev 1.1)* Also what "one customer's database" corresponds to in that model | Owner | Phase 2 authentication and licensing work |
-| P-15 | M420 write semantics: value, pulse, reset owner, handshake | PLC engineers | Real PLC integration |
+| P-15 | Reject signal write semantics: value, pulse, reset owner, handshake. *(rev 1.4)* The address is configurable and M420 is an example (confirmed); open: where it is configured, who may change it and how a change is validated | PLC engineers; owner | Real PLC integration |
 | P-16 | MX Component version, bitness, compatibility with the .NET 10 client | PLC engineers / developer, on a test bench | Real PLC integration |
 | P-17 | Whether any physical-reject feedback exists | PLC engineers | Real PLC integration; wording of statuses |
 | P-18 | Site procedure when a Reject request fails, is uncertain or expires | Owner / site safety | Real PLC integration |
@@ -656,11 +681,13 @@ Closed items keep their ID so earlier references stay valid.
 | P-25 | *(rev 1.2)* **Decided 2026-10-13 for the internal mode:** a strictly Development/Test-only, loopback-protected, Fake-only internal mode is approved and Production must reject it; increment 1.1D implements it as an explicit setting that is off by default ([Phase 1.1D contract](SMART_TRACK_V2_PHASE_1_1D_CONTRACT.md), section 9). `SMARTTRACK_SCAN_AUTH_MODE` is unchanged. Original text: M0 reserves `SMARTTRACK_SCAN_AUTH_MODE=operator_session` as the only supported value, but the internal MVP has no operator session. How the MVP expresses "no authentication, internal only" in configuration is undecided and is a separate implementation task; no configuration is changed by this document. The future design must provide an explicit safe internal testing mode: Development/Test only; loopback-only backend access; FakeCamera and FakePLC only; no real device control; rejected by Production configuration; existing M0 fail-closed behaviour intact | Developer, reviewed | Required decision before the first end-to-end scan submission |
 | ~~P-26~~ | **Closed 2026-10-13.** No additional `BarcodeRecord` table: the global Duplicate key store and the minimal event receipt store are the only two stores of increment 1.1D | — | — |
 | P-27 | Whether evaluation staying in the backend (section 2) meets the reject timing once **P-07** is known | Developer + PLC engineers | Real PLC integration |
-| P-28 | *(rev 1.1)* The actual source of the Product context and the mechanism by which a Product is selected. Confirmed: the Product context is available during normal factory operation and can remain available when camera communication is disconnected. Not established and not assumed: manual selection, automatic identification from the Barcode, SAP mapping, or whether the camera message plays any part | Owner / factory / site engineers | First end-to-end scan flow with more than a test-supplied Product |
+| P-28 | *(rev 1.1)* The actual source of the Product context and the mechanism by which a Product is selected. Confirmed: the Product context is available during normal factory operation and can remain available when camera communication is disconnected. *(rev 1.4, narrowed)* Confirmed: the operator selects the active Product in Windows before production starts. Open: changing the active Product after production has started and which Product applies to events around the change; who may select; events arriving while no Product is selected. Not assumed: automatic identification from the Barcode, SAP mapping | Owner / factory / site engineers | Production Product selection |
 | P-29 | *(rev 1.1)* Behaviour when a complete camera result arrives without a usable Product context (distinct from a camera disconnection and from a malformed message). Confirmed: it never silently produces PASS, never uses built-in defaults and is never assigned an arbitrary Product. Undecided: whether a non-empty Barcode occupies the global Duplicate key, the final status, any Reject behaviour (none is defined), and recovery handling | Owner + PLC engineers | Phase 1 validation increment |
 | P-30 | *(rev 1.1)* The boundary of "one customer's authoritative database": which database is authoritative when a customer has several PCs, lines or sites with separate local databases; how global uniqueness is kept between them; and how it is kept, without making real-time Duplicate detection depend on a cloud service, if a cloud database is later chosen | Owner | Any deployment with more than one database for a customer; any cloud storage work |
 | P-31 | *(rev 1.1)* Whether a controlled manual procedure to release or correct a Duplicate key will ever exist (a Barcode scanned by mistake, in commissioning, or legitimately reworked). None in the MVP | Owner | Before customer production |
 | P-32 | *(rev 1.1)* Product identity and lifecycle: who creates Products and profile versions, how a Product is identified, whether a Product can be shared between Factories, and when a new profile version takes effect relative to scans in progress | Owner / factory | Product and profile increment |
+| P-33 | *(rev 1.4)* The PLC's production/scan event record interface: transport and direction, record content and identity, ordering and repetition, how an event without Camera data is represented, and what Windows must do when the PLC itself is unreachable | PLC engineers; actual interface evidence | Real PLC record ingestion |
+| P-34 | *(rev 1.4)* Association of a PLC event record with a Camera result: the key or time relation used, tolerance for "approximately the same time", order of arrival, and the treatment of a Camera result without a PLC record, of two candidates for one record, and of Camera data that arrives after its event was recorded as ORANGE | PLC and camera engineers; owner | Event pairing; real-device integration |
 
 Still open from the earlier documents and unaffected by this amendment: T01–T04, T12–T13 (V1 site baseline and Print), the non-Duplicate items of the main document's chapter 34, and the addendum's L01–L05, I01–I04 and D01–D04, with deadlines read per section 13.
 
@@ -759,3 +786,74 @@ Proposed engineering choices of this revision, open to review: counting the 256 
 Changed by this revision in one respect that the owner should note: with History OFF, an empty-Barcode (`NO_READ`) event was described in revision 1.1 as leaving nothing durable. Because every recorded event now leaves a minimal receipt in both History modes, it leaves that receipt (no Barcode text, no Score, no Count).
 
 Not changed and still pending: **P-28** (source of the Product context), **P-29** (a complete result without a usable Product context), the whitespace-only part of **P-09**, real Camera behaviour (P-01 to P-05), PLC timing and M420 semantics (P-07, P-15 to P-18), Batch lifecycle (P-12, P-13), and every other open item of section 15. Earlier commits are not rewritten.
+
+## 19. Revision 1.3 (2026-10-13)
+
+Owner decisions for increment 1.1E, confirmed for the internal Fake MVP. The implementation detail (evaluation, tables, transaction, dispatch state machine, API and acceptance cases) is in the [Phase 1.1E contract](SMART_TRACK_V2_PHASE_1_1E_CONTRACT.md) and is not repeated here.
+
+| Decision (CONFIRMED) | Where |
+|---|---|
+| History defaults to ON when no setting was ever recorded; changes are kept in an append-only log | Section 8.2 |
+| History OFF keeps keys, event receipts, scan decisions and Reject requests, creates no new Scan History record and deletes no existing one | Sections 8.1, 8.2 |
+| A Reject request keeps the original Barcode text, reasons and dispatch information in both History modes; operational records are not a searchable Scan History | Section 8.1 |
+| FakePLC dispatcher in the client; decision, Reject request and dispatch state in the backend | Section 7.3 |
+| A request not dispatched promptly is never dispatched automatically later; no timing budget is invented; an uncertain action is never resent | Section 7.3 |
+| The profile version is fixed at the first backend processing of a scan event and never re-evaluated. For the Fake MVP only: **P-32** stays pending for production | Section 6.3; contract |
+
+To be noted with the section 8.3 notice: with History OFF, the Barcode text of a RED scan is now stored on its Reject request (revision 1.2 stored it only as a duplicate-detection key). The notice was revised with the client half of increment 1.1E (Gate B) and now says so, together with the Scan Decisions that are kept; its wording remains PROPOSED.
+
+Not changed and still pending: **P-06**, **P-09** (whitespace only), **P-11**, **P-12**, **P-13**, **P-28**, **P-29**, **P-32** (production), the Camera protocol (P-01 to P-05) and the PLC items (P-07, P-15 to P-18). A refusal by the internal Fake API establishes no production policy for any of them. Earlier commits are not rewritten.
+
+## 20. Revision 1.4 (2026-10-13)
+
+The owner clarified the real factory workflow and changed one dispatch rule. Everything below is **CONFIRMED** by the owner unless marked otherwise.
+
+### 20.1 Final scan classification
+
+| Class | Members | What Windows does |
+|---|---|---|
+| RED | `DUPLICATE`, `LOW_SCORE`, `COUNT_TOO_SHORT` | Records the event and issues one Reject signal through the authorised PLC dispatch flow for each RED scan event |
+| ORANGE | `NO_READ`: a valid production event with missing Camera scan data | Records the event. No Reject signal |
+| GREEN / WHITE | PASS | Records the result. No Reject signal |
+
+Input faults, protocol errors and unconfirmed database outcomes are not one of these classes: they are never presented as PASS and never silently converted into normal `NO_READ` events. All scan evaluation remains in the Python backend.
+
+### 20.2 Factory responsibility boundary
+
+- The PLC provides production/scan event records to Windows.
+- The Camera provides Barcode, Score and Count to Windows at approximately the same time.
+- Windows receives and associates the information, evaluates the scan, stores the records and sends a Reject signal only for RED.
+- If the Camera disconnects, the PLC can still send event records without those three Camera fields. These events are retained rather than silently discarded.
+- The operator selects the active Product in Windows before production starts.
+- The PLC Reject address is configurable. M420 is an example, not a permanently hardcoded requirement.
+- Windows does not control or verify the PLC's downstream mechanical action.
+- Internal Camera-to-PLC communication is not designed or investigated.
+
+### 20.3 Statements of earlier revisions that are replaced
+
+| Where | Earlier statement | Now |
+|---|---|---|
+| Section 2; section 7.3 | The PLC does not provide a scan event to Windows; no PLC-to-Windows Scan Event input | The PLC provides production/scan event records to Windows (interface **P-33**) |
+| Section 2 | NO_READ physical rejection is handled by an existing Camera/PLC path | Not asserted and not relied on. Internal Camera-to-PLC communication is outside this system |
+| Sections 2, 7.2 and every mention of "M420" | The Reject request goes through M420 | A configurable PLC Reject address; M420 is an example |
+| Sections 3, 4.1 | `NO_READ` is only a valid Camera result with empty OCR; a Camera disconnection produces no `NO_READ` | Still true for what the Camera sends. In addition, a PLC event record without Camera data is a valid production event, retained and ORANGE (representation **P-33**, **P-34**) |
+| Section 6.4; P-28 | The source of the Product context is not established; manual selection not assumed | The operator selects the active Product in Windows before production starts. P-28 is narrowed to what is still open |
+| Section 9 | PASS: normal styling | PASS: green or white |
+| Section 7.3 (rev 1.3); Phase 1.1E contract | A RED result confirmed only by a replay is not dispatched | The replay of the active event's own lost answer is dispatched while its Reject request is `PENDING` and no attempt was made (section 7.3) |
+
+The acceptance cases of section 14 keep their meaning for Camera input. INPUT-FAULT and RULE-MISSING describe faults of the Camera message; they do not describe a PLC event record without Camera data, for which no acceptance case can be written before **P-33** and **P-34** are answered.
+
+### 20.4 What is implemented, and what is not
+
+| Item | State |
+|---|---|
+| Classification RED / ORANGE / PASS, evaluated in the backend, with one Reject request per RED event | Implemented in increment 1.1E for the Fake flow (FakeCamera, FakePLC, synthetic data) |
+| The dispatch rule of section 7.3, including the replay of a lost answer | Implemented in the 1.1E client and tested against the real backend and PostgreSQL with a FakePLC; awaiting independent review |
+| PLC event record ingestion | **Not implemented.** PENDING **P-33** |
+| Camera TCP integration | **Not implemented.** PENDING **P-01** to **P-05** |
+| Association of PLC event records with Camera results; events without Camera data | **Not implemented.** PENDING **P-34**. In the Fake flow, `NO_READ` is a synthetic event with an empty Barcode and nothing else is treated as ORANGE |
+| Operator selection of the active Product for production | **Not implemented as a production function.** The Fake window's Test Context is test scaffolding. Remaining questions: **P-28** |
+| Configurable PLC Reject address; any write to a PLC | **Not implemented.** No address setting exists and no PLC is contacted. PENDING **P-15**, **P-16** |
+| Signal timing, pulse, reset, feedback, site procedure | **Not decided.** PENDING **P-07**, **P-15**, **P-17**, **P-18**. No timing threshold or automatic expiry is invented |
+
+Not changed and still pending: **P-06**, **P-09** (whitespace only), **P-11**, **P-12**, **P-13**, **P-28** (narrowed), **P-29**, **P-32** (production), the Camera protocol (P-01 to P-05), the PLC items (P-07, P-15 to P-18) and the new **P-33** and **P-34**. Earlier commits are not rewritten.

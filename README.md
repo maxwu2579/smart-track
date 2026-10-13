@@ -2,7 +2,7 @@
 
 Barcode tracking system: **C# / .NET 10 / WinForms client → HTTPS JSON API → Python / FastAPI backend → PostgreSQL**.
 
-This repository is at the **M0 baseline — Project Foundation, completed** (Phase 0), including the M0.1 hardening and the M0.2 logging foundation: a buildable, testable skeleton with configuration, logging, an API skeleton and tests. It contains no business functionality. Of the Phase 1 internal MVP, four increments are in place: the PostgreSQL infrastructure (1.1A: connection, sessions, transactions, migration tooling), the configuration records (1.1B: Factory, Product and versioned Product Barcode Profile, with their tables and endpoints), Batch records with their Product associations (1.1C), and the global Barcode store with minimal event receipts (1.1D: database-wide Barcode uniqueness and event idempotency, without any scan evaluation). The rest is planned and not implemented.
+This repository is at the **M0 baseline — Project Foundation, completed** (Phase 0), including the M0.1 hardening and the M0.2 logging foundation: a buildable, testable skeleton with configuration, logging, an API skeleton and tests. It contains no business functionality. Of the Phase 1 internal MVP, four increments are in place: the PostgreSQL infrastructure (1.1A: connection, sessions, transactions, migration tooling), the configuration records (1.1B: Factory, Product and versioned Product Barcode Profile, with their tables and endpoints), Batch records with their Product associations (1.1C), and the global Barcode store with minimal event receipts (1.1D: database-wide Barcode uniqueness and event idempotency). Increment 1.1E, the first Fake scanning slice, is in progress: its backend half (Gate A: scan evaluation, decisions, Reject Requests, History setting) is implemented and approved; its client half (Gate B: FakeCamera, FakePLC with a once-only dispatcher, live view) is implemented and awaiting review. Neither half is committed yet. The rest is planned and not implemented.
 
 The design is defined by the documents in [`docs/architecture/`](docs/architecture/): the architecture, its addendum, and the [MVP requirements and revised roadmap](docs/architecture/SMART_TRACK_V2_MVP_REQUIREMENTS.md), which takes precedence where they differ. The first two were unmodified copies of the reviewed originals at the M0 baseline and have since been amended with pointers to the third. Read them before changing structure. The independent M0 review is [`M0_REVIEW.md`](M0_REVIEW.md); the responses to it and to the follow-up review are [`M0_1_FIX_REPORT.md`](M0_1_FIX_REPORT.md) and [`M0_2_FIX_REPORT.md`](M0_2_FIX_REPORT.md).
 
@@ -20,7 +20,7 @@ SmartTrackV2/
   .env.example                    # backend example configuration
   client/
     SmartTrack.Client/            # WinForms UI + composition root (DI, config)
-    SmartTrack.ClientCore/        # UI-independent: configuration, backend HTTP access, file logging
+    SmartTrack.ClientCore/        # UI-independent: configuration, backend HTTP access, file logging, Fake station (FakeCamera, FakePLC, dispatcher)
   backend/
     app/
       main.py                     # composition root, startup/shutdown
@@ -111,6 +111,7 @@ Revisions so far:
 | `0002` | `factories`, `products` and `barcode_profile_versions` (Phase 1.1B). Downgrading it drops the three tables with their rows. |
 | `0003` | `batches` and `batch_products` (Phase 1.1C), plus a unique constraint on `products (id, factory_id)` that the association refers to. Downgrading it drops the two tables with their rows and removes that constraint. |
 | `0004` | `event_receipts` and `global_barcodes` (Phase 1.1D). Requires a UTF-8 database. Downgrading it drops the two tables with their rows, which discards the uniqueness keys: never downgrade a database whose keys matter. |
+| `0005` | `scan_decisions`, `reject_requests`, `scan_history` and `history_setting_changes` (Phase 1.1E, Gate A). Alters no existing table. Downgrading it drops the four tables with their rows; keys and event receipts remain. |
 
 ### Product configuration (Phase 1.1B)
 
@@ -188,7 +189,7 @@ The contract for this increment is [`docs/architecture/SMART_TRACK_V2_PHASE_1_1D
 - An empty Barcode (empty read) leaves a receipt and occupies no key. Whitespace-only text is refused, because whether it is an empty read is undecided (MVP requirements, P-09).
 - Rows of both tables are never updated or deleted: there is no expiry, no clean-up job and no release of a key. Both are kept whether History is on or off (the History switch itself is not built yet).
 - A receipt holds no Barcode text, Score or Count, only a SHA-256 fingerprint of them. It is not scan history and cannot be searched by Barcode.
-- The Product context is supplied explicitly by the caller, as test scaffolding. Where it really comes from (P-28) and what happens to a result without a usable one (P-29) are undecided. A Product that does not exist or has no profile version is refused and nothing is written; that refusal is not a scan outcome.
+- The Product context is supplied explicitly by the caller, as test scaffolding. In production the operator selects the active Product (MVP Requirements, section 20); the details still open (P-28) and what happens to a result without a usable Product context (P-29) are undecided. A Product that does not exist or has no profile version is refused and nothing is written; that refusal is not a scan outcome.
 
 Internal Fake-only endpoints, under `/api/v1/internal/fake`:
 
@@ -205,7 +206,39 @@ These endpoints have no authentication and are more restricted than the configur
 - The same limitation applies: do not expose them through a local proxy, tunnel or port forward.
 - **Use only with a development or test database.** Every Barcode recorded occupies a key permanently; there is no way to release it.
 
-Proposals in this increment that await owner approval: counting the 256-character limit in Unicode code points; refusing whitespace-only text until P-09 is decided; a UUID as the event ID; the Batch being optional on an observation.
+### Fake scanning slice, backend (Phase 1.1E, Gate A)
+
+The contract for this increment is [`docs/architecture/SMART_TRACK_V2_PHASE_1_1E_CONTRACT.md`](docs/architecture/SMART_TRACK_V2_PHASE_1_1E_CONTRACT.md). Only the backend half exists. Nothing calls a camera or a PLC: the backend never calls a device, and the FakePLC of this slice will live in the client.
+
+| Table | Holds | Rules enforced by the database |
+|---|---|---|
+| `scan_decisions` | result (`PASS`, `RED`, `NO_READ`), three reason flags, whether History recorded the scan | one per event receipt; `RED` exactly when at least one reason applies |
+| `reject_requests` | original Barcode text, dispatch state, attempt ID, dispatch timestamps | at most one per decision; state and timestamps consistent; no index on the Barcode |
+| `scan_history` | Barcode, Camera Score, Camera Count and capture time as received | one per decision; the Barcode is not unique here |
+| `history_setting_changes` | each change of the History setting | append-only; the newest row is in force |
+
+- **Evaluation**, in the backend only. `LOW_SCORE`: Camera Score strictly below the minimum of the scan's Product. `COUNT_TOO_SHORT`: Camera Count strictly below its Expected Count. `DUPLICATE`: the Barcode already occupied the global key. Equality with a limit is not a reason, and a Count above the Expected Count is not a reason. An empty Barcode is `NO_READ` and nothing else. All applicable reasons are kept. No limit is built in (30 is never used), the Count is never replaced by the Barcode's length, and format rules are not evaluated (P-11).
+- **One transaction** writes the event receipt, the Barcode claim, the decision, one Reject Request for a `RED` decision and, while History is on, one History row. A failed transaction leaves none of them.
+- **Profile version.** The version in force when an event is first processed is recorded and never re-evaluated: a replay returns the original decision and limits even if a newer version exists.
+- **Replay and conflict** work as in 1.1D. A scan event and a 1.1D observation use different fingerprint versions, so an event ID used by one kind is a conflict for the other.
+- **History** is on until a change is recorded. Off stops new History rows and nothing else: keys, receipts, decisions and Reject Requests are written as before, a `RED` scan's Barcode is kept on its Reject Request, and no existing History is deleted. Replay never reads History.
+- **Reject Request states**: `PENDING` → `DISPATCHING` → `DISPATCHED`, `DISPATCH_FAILED` or `UNCERTAIN`. A request accepts one client-generated attempt ID, ever; starting records it durably before the client may call the driver. `DISPATCHED` means the adapter reported success, not that anything was physically rejected. The backend never dispatches, resends or expires a request, and no timeout exists (P-07). Requests not in `DISPATCHED` are listed as warnings, newest first and one bounded page at a time; every page states the total number of warnings and whether more remain. A paging cursor must name a stored Reject Request with its stored creation time; anything else is `422`.
+- **Unknown commit outcome**: reconciled once by `source_event_id`; otherwise `500` (`commit_outcome_unknown`). It is never a result: nothing may be shown as PASS and nothing dispatched until the same event is confirmed.
+
+Internal Fake-only endpoints, under `/api/v1/internal/fake`, with the same restrictions as the 1.1D endpoints (opt-in setting, rejected by production, loopback only):
+
+| Method and path | Purpose |
+|---|---|
+| `POST /scan-events`, `GET /scan-events/{source_event_id}` | Process one synthetic scan event (`201` new, `200` replay); read its committed outcome |
+| `GET /history-setting`, `PUT /history-setting` | Read and change the History setting |
+| `POST /reject-requests/{source_event_id}/dispatch-start` | Authorise one dispatch attempt; answers `authorised: true` or `false` |
+| `POST /reject-requests/{source_event_id}/dispatch-result` | Record `DISPATCHED`, `DISPATCH_FAILED` or `UNCERTAIN` for that attempt |
+| `GET /reject-requests/{source_event_id}` | One Reject Request |
+| `GET /reject-requests/warnings?limit=&cursor=` | One page (1 to 200 rows, default 50) of the Reject Requests not in `DISPATCHED`, newest first, with `total_count`, `has_more` and `next_cursor` |
+
+Held positions on undecided items, none of which is a production rule: the Product and optional Batch are supplied by the test caller (P-28); an unusable Product context is refused and nothing is written (P-29); a Batch has no lifecycle and its Product association is not checked (P-12, P-13); any finite Score and non-negative Count is evaluated as received (P-06).
+
+Proposals in increment 1.1D that await owner approval: counting the 256-character limit in Unicode code points; refusing whitespace-only text until P-09 is decided; a UUID as the event ID; the Batch being optional on an observation.
 
 Code that needs the database uses `Database.transaction()` (`app/infrastructure/database.py`). What the caller knows afterwards:
 
@@ -227,6 +260,23 @@ dotnet run --project client\SmartTrack.Client
 
 `dotnet run` uses the Development environment (see `Properties/launchSettings.json`). A window titled "Smart Track V2" opens and shows the configured backend URL, the result of a health check, and the health of the local log file. If the backend is not running, the window still opens and reports that the backend is not reachable.
 
+### Fake scanning station (Phase 1.1E, Gate B)
+
+With `SmartTrack:FakeScanEnabled` true (the Development settings file sets it) and a backend started with `SMARTTRACK_INTERNAL_FAKE_SCAN_ENABLED=true`, the window is a Fake scanning station. It is marked "FAKE MODE" throughout: the camera and the PLC are synthetic objects in memory, and no device is contacted.
+
+| Area | What it does |
+|---|---|
+| Test Context (Fake only) | Choose a Factory, a Product and optionally a Batch from the backend's lists. Chosen by hand for testing. In production the operator selects the active Product before production starts (confirmed, MVP Requirements section 20); this test panel is not that function, whose remaining details are open (P-28) |
+| FakeCamera | Enter Barcode/OCR text, Camera Score and Camera Count and press **Emit Scan**; each press is a new scan with a new event ID. The two **Emit Input Fault** buttons show a disconnect or a malformed message as a fault; nothing is submitted for them |
+| FakePLC | Choose the outcome of the next synthetic call (Success, Failure, Timeout) and an optional delay |
+| Live Scan Results | Capture time, Barcode, Score, Count, the status as text (`PASS`, `RED`, `NO_READ`, `FAULT`, `UNCONFIRMED`), every RED reason, the Reject Request's dispatch state, and whether the answer was a replay. Green, red and orange repeat `PASS`, `RED` and `NO_READ` (provisional, P-20) |
+| Status | Backend reachability, the History setting with the notice of what is still stored when it is OFF, the last communication or input fault |
+| Reject Warnings | Total count, number loaded, a visible "more warnings exist" when not all are loaded, **Refresh** and **Load More**. Read-only: listing never dispatches |
+
+The client decides nothing about a scan: the result and the reasons are the backend's. A scan whose outcome is unknown (no answer, timeout, `commit_outcome_unknown`) is shown as `UNCONFIRMED`, never as `PASS`. So is a success answer that contradicts itself or the request (for example `PASS` together with a Reject Request, or an answer for another Product): it is shown as `UNCONFIRMED` with "PROTOCOL FAULT", and nothing is dispatched for it.
+
+Reject dispatch: for a RED result that the scan has just had committed, the client asks the backend to authorise one attempt, takes a one-time in-memory permission for that event, calls FakePLC once and reports the outcome. An unclear step never leads to a call or to a second call, a failed or uncertain request is never resent, and nothing is dispatched at start-up or from the warning list. `DISPATCHED` means the FakePLC adapter acknowledged one call; it is not a confirmed physical rejection. Details and limits: [Phase 1.1E contract](docs/architecture/SMART_TRACK_V2_PHASE_1_1E_CONTRACT.md), sections 9.2 and 9.3.
+
 To run the built `SmartTrack.Client.exe` directly, set `DOTNET_ENVIRONMENT=Development` first; without it the client runs as Production, which has no API URL configured and refuses to start with a configuration message. With the project-local SDK, also set `DOTNET_ROOT` to the `.dotnet` folder.
 
 ## Tests
@@ -239,7 +289,9 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-All tests use synthetic data. HTTP tests use in-memory transports; the file-logger tests write to a throw-away folder under the user's temp directory. No test touches equipment or contacts a real service. The only network activity is on the local machine: the database failure tests try to connect to a loopback port nothing listens on.
+All tests use synthetic data. HTTP tests use in-memory transports, except the client's integration tests described below; the file-logger tests write to a throw-away folder under the user's temp directory. No test touches equipment or contacts a real service. The only network activity is on the local machine: the failure tests try to connect to a loopback port nothing listens on, and the client's integration tests talk to a backend on a loopback port.
+
+The client's integration tests (`tests/SmartTrack.ClientCore.Tests/BackendIntegrationTests.cs`) run ClientCore against the real backend in a separate process and real PostgreSQL: FakeCamera, HTTP, FastAPI, PostgreSQL, FakePLC. The test run starts `backend/tests/fake_backend_server.py` with the backend's virtual environment; that script applies the same guard as the PostgreSQL integration tests below, migrates the guarded test database, serves on `127.0.0.1` on a free port, and drops everything it created when the run ends. These tests are reported as skipped unless `STV2_TEST_DATABASE_URL` and `SMARTTRACK_ENVIRONMENT=test` are set in the terminal that runs `dotnet test`. Do not run them at the same time as the backend's PostgreSQL tests: both need the test database to be clean.
 
 The PostgreSQL integration tests (`backend/tests/test_database_integration.py`) create and drop schema objects, so they are skipped unless `STV2_TEST_DATABASE_URL` is set, and they refuse to run unless all of these hold:
 
@@ -299,7 +351,10 @@ Read from `client/SmartTrack.Client/appsettings.json`, then `appsettings.{Enviro
 
 | Setting | Notes |
 |---|---|
-| `SmartTrack:ApiBaseUrl` | absolute http/https URL without credentials or query string; https required in Production. Development file uses `http://localhost:8000`. No production value is shipped. |
+| `SmartTrack:ApiBaseUrl` | absolute http/https URL without credentials or query string; https required in Production. Development file uses `http://127.0.0.1:8000`, the address the backend binds. No production value is shipped. |
+| `SmartTrack:FakeScanEnabled` | turns on the Fake scanning station and the use of the backend's internal Fake endpoints. Default false; the Development file sets true. Refused in Production, and unless `ApiBaseUrl` is a loopback address |
+| `SmartTrack:HttpRetryCount` | how often a request with an unknown outcome is sent again with the same content; 0–5, default 2. Refusals are never retried |
+| `SmartTrack:HttpRetryDelayMilliseconds` | pause between those attempts; 0–5000, default 300. A communication setting, not a PLC timing rule |
 | `SmartTrack:HttpTimeoutSeconds` | 1–300, default 10 |
 | `Logging:LogLevel:Default` | standard .NET logging levels |
 | `Logging:File:MaxFileSizeBytes` | largest size of one log file, and of one entry if below 8 KiB; 1024–104857600, default 5 MiB |
@@ -374,16 +429,22 @@ A local Git repository exists in this directory with no remote. `.gitignore` exc
 - Product configuration (Phase 1.1B): Factory, Product and versioned Product Barcode Profile tables (revision `0002`), value rules, create/read use cases and endpoints, not mounted in production
 - Batches (Phase 1.1C): Batch and Batch/Product association tables (revision `0003`), create/read use cases, an idempotent association endpoint, the same access restrictions
 - Global Barcode store and minimal event receipts (Phase 1.1D): two tables (revision `0004`), database-wide exact-string Barcode uniqueness, event idempotency with replay and conflict detection, reconciliation after an unknown commit outcome, and an opt-in internal Fake-only endpoint that production rejects
-- pytest and xUnit suites
+- Fake scanning slice, backend half (Phase 1.1E, Gate A, awaiting review): four tables (revision `0005`), Score / Count / Duplicate / NO_READ evaluation against the Product's profile version, one atomic transaction per scan event, one Reject Request per RED scan with a persistent dispatch state machine, the History setting with an append-only log
+- Fake scanning slice, client half (Phase 1.1E, Gate B, awaiting review): FakeCamera, HTTP transport with bounded same-content retries, FakePLC, a dispatcher with a once-only driver-call guard, the Reject warning list with paging, and the WinForms Fake scanning station
+- pytest and xUnit suites, including client tests against the real backend and PostgreSQL
 
 ## What it does not include
 
-Any table beyond Factory, Product, Barcode Profile versions, Batch, the Batch/Product association, the global Barcode store and the event receipts; updating or deleting any of those records; evaluation of a scan (Score, Count, format, PASS or RED); scan decisions; Batch lifecycle (open, close, reopen, current Batch); Barcode format options; selecting the Product or Batch of a scan; authentication, users and roles, permissions, customer licenses and entitlements, device authentication, the scanner abstraction and fake scanner, real scanner integration, barcode validation, a `BarcodeRecord` table, camera or PLC communication (real or fake), reject requests, history, Excel or CSV export, print, reports, AI, Tailscale or any production deployment.
+Any table beyond Factory, Product, Barcode Profile versions, Batch, the Batch/Product association, the global Barcode store and the event receipts; the scan decisions, Reject Requests, Scan History and the History setting log; updating or deleting any of those records; evaluation of Barcode format rules; changing the History setting from the client; any History query; Batch lifecycle (open, close, reopen, current Batch); Barcode format options; selecting the Product or Batch of a scan; authentication, users and roles, permissions, customer licenses and entitlements, device authentication, the scanner abstraction and fake scanner, real scanner integration, barcode validation, a `BarcodeRecord` table, camera or PLC communication (real or fake), Excel or CSV export, print, reports, AI, Tailscale or any production deployment.
 
 ## Known limitations
 
 - With the internal Fake-only scan mode enabled, anyone on the same machine can occupy Barcode keys permanently. The mode is off by default and must only be used with a development or test database.
-- The History switch does not exist yet. That keys and receipts are kept with History off follows from no code path reading such a setting; it has to be re-verified when the switch is built.
+- Reject Requests are never dispatched by the backend. The Fake client dispatches a `PENDING` request only while it is submitting that request's scan event: when the answer says the event was newly recorded, or when the answer to that submission was lost and the repetition of the same event returns the replay. One event gets one FakePLC call at most. A request that already has a dispatch attempt, a request found after a restart or in the warning list, and a replay of an event submitted earlier are never dispatched.
+- The backend cannot tell a prompt dispatch from a late one, because no timing rule has been decided. Not starting a dispatch for a request found later is an obligation the client keeps by design, not something the backend enforces.
+- The client's once-only guard for FakePLC calls is in memory: it covers one running client process. It does not survive a restart and does not coordinate two clients; there the protection is that no client dispatches a request it did not just create. A client that stops between the backend's authorisation and its report leaves the request `DISPATCHING`, shown as `OUTCOME_UNCERTAIN`, and it is not resent.
+- `DISPATCHED` means the FakePLC adapter acknowledged a call. Nothing in this repository confirms a physical rejection or promises exactly-once physical execution.
+- Scan History has no search index and no query endpoint yet; both come with the History query increment.
 - The configuration endpoints are protected by a loopback-only rule, not by authentication: anyone on the same machine can use them, and a local proxy or tunnel that relays outside traffic defeats the rule. Authentication is Phase 2.
 - The backend serves plain HTTP on localhost. TLS is a deployment concern for a later milestone.
 - A crash before logging is configured (for example an import error at startup) is printed by Python as an ordinary traceback, outside the structured log.
@@ -402,7 +463,7 @@ The proposed revised roadmap is MVP-first. It is defined in [`docs/architecture/
 | Phase | Content | State |
 |---|---|---|
 | 0 | M0 foundation and baseline | Completed |
-| 1 — Internal MVP Core | Factory, Product and versioned per-Product Barcode Profile, Batch lifecycle, local PostgreSQL, FakeCamera and parsing, Score / Count validation against the Product's profile, global Duplicate detection (unique Barcodes across Products, Batches and Factories in the customer database, as defined in section 5.1 of the MVP requirements), NO_READ handling, FakePLC and logical Reject request flow, History ON/OFF, History query with colour status, Excel export | Increments 1.1A (PostgreSQL infrastructure), 1.1B (Factory, Product, Barcode Profile versions) 1.1C (Batch records and Product associations, without lifecycle) and 1.1D (global Barcode store and minimal event receipts, without scan evaluation) done; nothing else started |
+| 1 — Internal MVP Core | Factory, Product and versioned per-Product Barcode Profile, Batch lifecycle, local PostgreSQL, FakeCamera and parsing, Score / Count validation against the Product's profile, global Duplicate detection (unique Barcodes across Products, Batches and Factories in the customer database, as defined in section 5.1 of the MVP requirements), NO_READ handling, FakePLC and logical Reject request flow, History ON/OFF, History query with colour status, Excel export | Increments 1.1A (PostgreSQL infrastructure), 1.1B (Factory, Product, Barcode Profile versions) 1.1C (Batch records and Product associations, without lifecycle) and 1.1D (global Barcode store and minimal event receipts) done; 1.1E (first Fake scanning slice) in progress: backend Gate A approved, client Gate B implemented and awaiting review; not committed |
 | 2 — Production Readiness | Authentication, roles and permissions, customer licence and entitlements, production device identity, real Camera / PLC integration and safety verification, optional customer-configured cloud storage or cloud SQL, connection and sync | Not started |
 | 3 — AI and Mobile | Local AI Server, summary and anomaly reports, read-only mobile monitoring | Not started |
 

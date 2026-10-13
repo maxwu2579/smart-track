@@ -47,6 +47,31 @@ public sealed class ClientOptionsValidator : IValidateOptions<ClientOptions>
             failures.Add("HttpTimeoutSeconds must be between 1 and 300.");
         }
 
+        if (options.HttpRetryCount is < 0 or > 5)
+        {
+            failures.Add("HttpRetryCount must be between 0 and 5.");
+        }
+
+        if (options.HttpRetryDelayMilliseconds is < 0 or > 5000)
+        {
+            failures.Add("HttpRetryDelayMilliseconds must be between 0 and 5000.");
+        }
+
+        if (options.FakeScanEnabled)
+        {
+            // The Fake endpoints have no authentication: never in Production, and
+            // never against a backend on another machine.
+            if (string.Equals(options.Environment, "Production", StringComparison.OrdinalIgnoreCase))
+            {
+                failures.Add("FakeScanEnabled cannot be true in Production.");
+            }
+
+            if (Uri.TryCreate(options.ApiBaseUrl, UriKind.Absolute, out var fakeUri) && !fakeUri.IsLoopback)
+            {
+                failures.Add("FakeScanEnabled requires ApiBaseUrl to be a loopback address.");
+            }
+        }
+
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 }

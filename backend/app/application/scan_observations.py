@@ -120,19 +120,30 @@ def get_receipt(database: Database, source_event_id: uuid.UUID) -> RecordedObser
     return _recorded(receipt, replayed=True)
 
 
-def claim_in_transaction(session: Session, observation: ScanObservation) -> RecordedObservation:
+def claim_in_transaction(
+    session: Session,
+    observation: ScanObservation,
+    *,
+    fingerprint_version: int = FINGERPRINT_VERSION,
+    fingerprint: str | None = None,
+) -> RecordedObservation:
     """Writes the receipt and the Barcode claim inside the caller's transaction.
 
     Nothing is committed here. If the caller's transaction rolls back, neither
     the receipt nor the key remains.
+
+    A caller whose event carries more than an observation (Phase 1.1E) passes
+    its own fingerprint and version. An event ID recorded under another version
+    is then a conflict, never a replay.
     """
-    fingerprint = observation.fingerprint()
+    if fingerprint is None:
+        fingerprint = observation.fingerprint()
 
     # The usual retry: nothing to write, and the Product context is not looked
     # at again. The INSERT below is what protects against two first submissions.
     existing = session.get(EventReceipt, observation.source_event_id)
     if existing is not None:
-        return _replay(existing, fingerprint)
+        return _replay(existing, fingerprint_version, fingerprint)
 
     product_id, profile_version_id, batch_id = _resolve_context(session, observation)
 
@@ -140,7 +151,7 @@ def claim_in_transaction(session: Session, observation: ScanObservation) -> Reco
         insert(EventReceipt)
         .values(
             source_event_id=observation.source_event_id,
-            fingerprint_version=FINGERPRINT_VERSION,
+            fingerprint_version=fingerprint_version,
             fingerprint=fingerprint,
             product_id=product_id,
             profile_version_id=profile_version_id,
@@ -157,7 +168,7 @@ def claim_in_transaction(session: Session, observation: ScanObservation) -> Reco
     ).one()
     if inserted is None:
         # Another transaction committed this event ID after the read above.
-        return _replay(receipt, fingerprint)
+        return _replay(receipt, fingerprint_version, fingerprint)
 
     if observation.has_barcode:
         # One statement decides "first or duplicate". A concurrent transaction
@@ -202,8 +213,10 @@ def _resolve_context(
     return product.id, profile_version_id, observation.batch_id
 
 
-def _replay(receipt: EventReceipt, fingerprint: str) -> RecordedObservation:
-    if (receipt.fingerprint_version, receipt.fingerprint) != (FINGERPRINT_VERSION, fingerprint):
+def _replay(
+    receipt: EventReceipt, fingerprint_version: int, fingerprint: str
+) -> RecordedObservation:
+    if (receipt.fingerprint_version, receipt.fingerprint) != (fingerprint_version, fingerprint):
         raise IdempotencyConflictError()
     # What was stored, as stored: nothing is evaluated again.
     return _recorded(receipt, replayed=True)

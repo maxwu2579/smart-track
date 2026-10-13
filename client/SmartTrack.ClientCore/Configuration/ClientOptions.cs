@@ -14,4 +14,19 @@ public sealed class ClientOptions
     public string ApiBaseUrl { get; set; } = "";
 
     public int HttpTimeoutSeconds { get; set; } = 10;
+
+    /// <summary>
+    /// Turns on the Fake scanning station (FakeCamera, FakePLC and the internal Fake
+    /// backend endpoints). Off unless asked for; refused in Production, and only
+    /// with a backend on this machine.
+    /// </summary>
+    public bool FakeScanEnabled { get; set; }
+
+    /// <summary>
+    /// How many times a request whose outcome is unknown is sent again, with the
+    /// same identity and content. A communication setting, not a PLC timing rule.
+    /// </summary>
+    public int HttpRetryCount { get; set; } = 2;
+
+    public int HttpRetryDelayMilliseconds { get; set; } = 300;
 }
