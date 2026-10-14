@@ -32,6 +32,10 @@ public sealed record ApiResult<T>(
 /// <summary>
 /// The last thing learned about the link to the backend, for display. "Reachable"
 /// means an HTTP answer arrived, whatever it said.
+///
+/// The one source of the connection status: every request of the client reports
+/// here, the health check included, so two places of the window cannot disagree.
+/// What it holds is a past observation with its time, never a promise about now.
 /// </summary>
 public sealed class BackendLink(TimeProvider timeProvider)
 {
@@ -39,8 +43,15 @@ public sealed class BackendLink(TimeProvider timeProvider)
     private bool? _reachable;
     private string? _lastFault;
     private DateTimeOffset? _lastFaultAt;
+    private DateTimeOffset? _observedAt;
 
     public event EventHandler? Changed;
+
+    /// <summary>When the last answer, or the last failure to get one, was observed.</summary>
+    public DateTimeOffset? ObservedAt
+    {
+        get { lock (_gate) { return _observedAt; } }
+    }
 
     public bool? IsReachable
     {
@@ -57,6 +68,7 @@ public sealed class BackendLink(TimeProvider timeProvider)
         lock (_gate)
         {
             _reachable = reachable;
+            _observedAt = timeProvider.GetUtcNow();
             if (fault is not null)
             {
                 _lastFault = fault;

@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="SmartTrack.ClientCore.Tests" />
+    <InternalsVisibleTo Include="SmartTrack.StateLockProbe" />
   </ItemGroup>
 
 </Project>

@@ -19,6 +19,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\client\SmartTrack.ClientCore\SmartTrack.ClientCore.csproj" />
+    <!-- Built first; started as a separate process by the multi-process tests. -->
+    <ProjectReference Include="..\SmartTrack.StateLockProbe\SmartTrack.StateLockProbe.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

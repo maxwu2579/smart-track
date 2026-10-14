@@ -16,6 +16,11 @@ namespace SmartTrack.ClientCore.Api;
 /// A request whose outcome is unknown is sent again a bounded number of times
 /// with exactly the same bytes, so the same event ID and content. A refusal is
 /// never retried. Nothing but an understood success answer is a success.
+///
+/// The exception is a request that creates a record under a new code (Factory,
+/// Product, profile version, Batch): it is sent once. Sending it again after an
+/// unknown outcome could answer "this code exists" for the caller's own record,
+/// or add a second profile version, so the caller is told the outcome is unknown.
 /// </summary>
 public sealed class FakeScanApiClient(
     HttpClient httpClient,
@@ -24,6 +29,9 @@ public sealed class FakeScanApiClient(
     ILogger<FakeScanApiClient> logger)
 {
     public const string FakePath = "api/v1/internal/fake";
+
+    /// <summary>The error code of "this Product has no profile version" (HTTP 404).</summary>
+    public const string ProfileNotConfigured = "barcode_profile_not_configured";
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -118,6 +126,63 @@ public sealed class FakeScanApiClient(
         Guid factoryId, CancellationToken cancellationToken) =>
         SendListAsync<BatchResponse>($"api/v1/factories/{factoryId}/batches", cancellationToken);
 
+    // --- configuration (existing backend endpoints; Phase 1.1F) ----------------
+
+    public Task<ApiResult<FactoryResponse>> CreateFactoryAsync(
+        string code, string name, CancellationToken cancellationToken) =>
+        CreateAsync<FactoryResponse>("api/v1/factories", new CodeAndNameBody(code, name), cancellationToken);
+
+    public Task<ApiResult<ProductResponse>> CreateProductAsync(
+        Guid factoryId, string code, string name, CancellationToken cancellationToken) =>
+        CreateAsync<ProductResponse>(
+            $"api/v1/factories/{factoryId}/products", new CodeAndNameBody(code, name), cancellationToken);
+
+    public Task<ApiResult<BatchResponse>> CreateBatchAsync(
+        Guid factoryId, string code, CancellationToken cancellationToken) =>
+        CreateAsync<BatchResponse>($"api/v1/factories/{factoryId}/batches", new CodeBody(code), cancellationToken);
+
+    /// <summary>
+    /// The profile version in force. A Product without one is a refusal with the
+    /// error code <see cref="ProfileNotConfigured"/>; no default is ever returned.
+    /// </summary>
+    public Task<ApiResult<BarcodeProfileVersionResponse>> GetCurrentProfileAsync(
+        Guid productId, CancellationToken cancellationToken) =>
+        SendAsync<BarcodeProfileVersionResponse>(
+            HttpMethod.Get, $"api/v1/products/{productId}/barcode-profile", null, cancellationToken);
+
+    public Task<ApiResult<ItemList<BarcodeProfileVersionResponse>>> GetProfileVersionsAsync(
+        Guid productId, CancellationToken cancellationToken) =>
+        SendListAsync<BarcodeProfileVersionResponse>(
+            $"api/v1/products/{productId}/barcode-profile-versions", cancellationToken);
+
+    /// <summary>
+    /// Adds the next profile version. The two limits are sent as typed; whether
+    /// they are acceptable is the backend's decision. No format rule exists yet,
+    /// so the format is the empty object the backend requires.
+    /// </summary>
+    public Task<ApiResult<BarcodeProfileVersionResponse>> CreateProfileVersionAsync(
+        Guid productId, decimal minCameraScore, int expectedCameraCount, CancellationToken cancellationToken) =>
+        CreateAsync<BarcodeProfileVersionResponse>(
+            $"api/v1/products/{productId}/barcode-profile-versions",
+            new ProfileVersionBody(minCameraScore, expectedCameraCount, []),
+            cancellationToken);
+
+    /// <summary>Creates the association or confirms that it exists. Safe to repeat.</summary>
+    public Task<ApiResult<BatchProductResponse>> AssociateProductWithBatchAsync(
+        Guid batchId, Guid productId, CancellationToken cancellationToken) =>
+        SendAsync<BatchProductResponse>(
+            HttpMethod.Put, $"api/v1/batches/{batchId}/products/{productId}", null, cancellationToken);
+
+    public Task<ApiResult<ItemList<ProductResponse>>> GetBatchProductsAsync(
+        Guid batchId, CancellationToken cancellationToken) =>
+        SendListAsync<ProductResponse>($"api/v1/batches/{batchId}/products", cancellationToken);
+
+    private Task<ApiResult<T>> CreateAsync<T>(string path, object body, CancellationToken cancellationToken)
+        where T : class =>
+        SendAsync<T>(
+            HttpMethod.Post, path, JsonSerializer.SerializeToUtf8Bytes(body, body.GetType(), Json),
+            cancellationToken, repeat: false);
+
     private async Task<ApiResult<ItemList<T>>> SendListAsync<T>(string path, CancellationToken cancellationToken)
     {
         var result = await SendAsync<List<T>>(HttpMethod.Get, path, null, cancellationToken);
@@ -131,7 +196,7 @@ public sealed class FakeScanApiClient(
     }
 
     private async Task<ApiResult<T>> SendAsync<T>(
-        HttpMethod method, string path, byte[]? body, CancellationToken cancellationToken)
+        HttpMethod method, string path, byte[]? body, CancellationToken cancellationToken, bool repeat = true)
         where T : class
     {
         if (!_options.FakeScanEnabled)
@@ -139,7 +204,7 @@ public sealed class FakeScanApiClient(
             return new(ApiOutcome.Refused, null, null, "fake_scan_disabled", "Fake scanning is not enabled.", 0);
         }
 
-        var attempts = 1 + Math.Max(0, _options.HttpRetryCount);
+        var attempts = repeat ? 1 + Math.Max(0, _options.HttpRetryCount) : 1;
         var result = await SendOnceAsync<T>(method, path, body, 1, cancellationToken);
         for (var attempt = 2; attempt <= attempts && result.Outcome == ApiOutcome.Unknown; attempt++)
         {
@@ -282,6 +347,13 @@ public sealed class FakeScanApiClient(
         DateTimeOffset CapturedAt);
 
     private sealed record DispatchStartBody(Guid AttemptId);
+
+    private sealed record CodeAndNameBody(string Code, string Name);
+
+    private sealed record CodeBody(string Code);
+
+    private sealed record ProfileVersionBody(
+        decimal MinCameraScore, int ExpectedCameraCount, Dictionary<string, string> BarcodeFormat);
 
     private sealed record DispatchResultBody(Guid AttemptId, DispatchReport Outcome);
 

@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using SmartTrack.ClientCore;
 using SmartTrack.ClientCore.Configuration;
 using SmartTrack.ClientCore.Logging;
+using SmartTrack.ClientCore.Production;
 
 namespace SmartTrack.Client;
 
@@ -36,7 +37,23 @@ internal static class Program
             return 2;
         }
 
-        // Disposing the host disposes the file logger, which flushes queued entries.
+        // One client per state folder, before anything reads it or any window opens.
+        // Held until the host is disposed at the end of this method, on this thread.
+        try
+        {
+            _ = host.Services.GetRequiredService<StateDirectoryLock>();
+        }
+        catch (StateDirectoryUnavailableException ex)
+        {
+            host.Dispose();
+            MessageBox.Show(
+                $"Smart Track V2 cannot start.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
+                Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 3;
+        }
+
+        // Disposing the host disposes the file logger, which flushes queued entries,
+        // and releases the ownership of the state folder.
         using (host)
         {
             var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("SmartTrack.Client");
@@ -87,7 +104,9 @@ internal static class Program
             new FileLoggerProvider(fileLogOptions, provider.GetRequiredService<FileLogStatus>()));
 
         builder.Services.AddSmartTrackClientCore(builder.Configuration);
-        builder.Services.AddTransient<FakeScanView>();
+        builder.Services.AddTransient<ProductionConsoleView>();
+        builder.Services.AddTransient<ProductProfilesView>();
+        builder.Services.AddTransient<BatchesView>();
         builder.Services.AddTransient<MainForm>();
         return builder.Build();
     }

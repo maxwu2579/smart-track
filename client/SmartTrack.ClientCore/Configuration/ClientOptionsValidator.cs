@@ -57,6 +57,11 @@ public sealed class ClientOptionsValidator : IValidateOptions<ClientOptions>
             failures.Add("HttpRetryDelayMilliseconds must be between 0 and 5000.");
         }
 
+        if (options.StateDirectory.Length > 0 && !Path.IsPathFullyQualified(options.StateDirectory))
+        {
+            failures.Add("StateDirectory must be empty or a fully qualified path.");
+        }
+
         if (options.FakeScanEnabled)
         {
             // The Fake endpoints have no authentication: never in Production, and

@@ -6,6 +6,7 @@ using SmartTrack.ClientCore.Api;
 using SmartTrack.ClientCore.Configuration;
 using SmartTrack.ClientCore.Dispatch;
 using SmartTrack.ClientCore.Presentation;
+using SmartTrack.ClientCore.Production;
 using SmartTrack.ClientCore.Scanning;
 
 namespace SmartTrack.ClientCore;
@@ -36,6 +37,20 @@ public static class ServiceCollectionExtensions
         services.AddTransient<RejectDispatcher>();
         services.AddTransient<ScanProcessor>();
         services.AddTransient<RejectWarningsList>();
+        // One production context for the whole window: its three areas share it.
+        // Ownership of the client state folder: taken when first resolved, held
+        // until the container is disposed, refused if another client holds it
+        // (StateDirectoryUnavailableException). Nothing reads the folder before.
+        services.TryAddSingleton(provider =>
+        {
+            var directory = provider.GetRequiredService<IOptions<ClientOptions>>().Value.StateDirectory;
+            return StateDirectoryLock.Acquire(directory.Length > 0 ? directory : ProfileSaveGuard.DefaultDirectory);
+        });
+        // The durable record of profile saves that are not settled. One per process.
+        services.TryAddSingleton(provider => new ProfileSaveGuard(
+            provider.GetRequiredService<StateDirectoryLock>(), provider.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<ProductionConsole>();
+        services.AddSingleton<ConfigurationEditor>();
 
         return services;
     }

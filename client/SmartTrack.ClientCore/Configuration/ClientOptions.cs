@@ -29,4 +29,11 @@ public sealed class ClientOptions
     public int HttpRetryCount { get; set; } = 2;
 
     public int HttpRetryDelayMilliseconds { get; set; } = 300;
+
+    /// <summary>
+    /// Where the client keeps its own small local state (the record of profile
+    /// saves that are not settled). Empty means the per-user local application
+    /// data folder. Never a place for credentials or production data.
+    /// </summary>
+    public string StateDirectory { get; set; } = "";
 }

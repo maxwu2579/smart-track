@@ -260,14 +260,34 @@ dotnet run --project client\SmartTrack.Client
 
 `dotnet run` uses the Development environment (see `Properties/launchSettings.json`). A window titled "Smart Track V2" opens and shows the configured backend URL, the result of a health check, and the health of the local log file. If the backend is not running, the window still opens and reports that the backend is not reachable.
 
+### Operator areas in Fake mode (Phase 1.1F)
+
+The window has one backend status line, a Factory selector and three tabs. Everything below is Fake mode: FakeCamera, FakePLC and synthetic data. Contract: [`docs/architecture/SMART_TRACK_V2_PHASE_1_1F_CONTRACT.md`](docs/architecture/SMART_TRACK_V2_PHASE_1_1F_CONTRACT.md).
+
+| Area | What it does |
+|---|---|
+| Header | **One** backend status: `REACHABLE - last answer <time>`, `NOT REACHABLE - checked <time>` or `UNKNOWN`. An answer older than 30 seconds is shown as `UNKNOWN (stale)` and the backend is asked again. **Check backend** asks at once |
+| Factory selector | Preselected when exactly one Factory exists; with several the operator chooses. Disabled while the Batch is locked |
+| Product Profiles | **Create Factory** (also the way out of an empty database: nothing is created automatically), create a Product, see the limits in force, **Save as new version**, read-only version history. Read-only while production is running in the window |
+| Batches | List and create Batches, see the Products associated with a Batch, add an association, hand a Batch to the Console. A Batch has no status and no lock in the database |
+| Production Console | Select the Product and the Batch, **Lock Batch** by hand, then **Start Production**. Start is unavailable until the Batch is locked and never locks it. While running the context is frozen and **Emit Scan** is available. **Stop Production** ends scanning in this window only (no equipment is stopped) and keeps the lock; the Product can then be changed and production started again under the same Batch. **Unlock Batch** is available only while stopped and asks for confirmation |
+
+Start Production is also unavailable while a save of limits sent from this client for the selected Product is not settled: under way, ended without a known outcome, or confirmed but not yet read back. A save is sent once. If its outcome is unknown it is not sent again, the Product stays blocked for Start on this client and no further save is sent for it, also after a restart; **Read backend profile** in Product Profiles shows what the backend holds as information only. There is no way to accept or override an unknown save in the application: the version history cannot show whether this client's save was stored, because another client can save the same limits. The unsettled saves are kept in `%LOCALAPPDATA%\SmartTrackV2\state\unresolved-profile-saves.json` (configuration values only); if that file cannot be written a save is not sent, and if it cannot be read every Product is blocked. The limits on display never go back to an older version, and **Refresh limits** on the Console reads them again.
+
+Only one client may run per state folder: a second `SmartTrack.Client.exe` using the same folder shows a message and exits. This is not protection across PCs, Windows users or differently configured folders. A safety record that cannot be read (denied access, locked, corrupt, folder unreadable) blocks Start and saves for every Product; deleting it by hand is not a supported recovery.
+
+"Lock Batch" freezes the Batch selection of this window. Nothing is sent to the backend, the Batch gets no state, and scans are accepted as usual. Nothing is remembered across a restart: the window opens not started and unlocked, and no earlier Reject Request is dispatched. A scan that was already emitted when Stop is pressed keeps its Product and Batch and finishes, including its one dispatch when it is RED.
+
+The Console's scan input, results and warnings are the Fake scanning station of Phase 1.1E:
+
 ### Fake scanning station (Phase 1.1E, Gate B)
 
 With `SmartTrack:FakeScanEnabled` true (the Development settings file sets it) and a backend started with `SMARTTRACK_INTERNAL_FAKE_SCAN_ENABLED=true`, the window is a Fake scanning station. It is marked "FAKE MODE" throughout: the camera and the PLC are synthetic objects in memory, and no device is contacted.
 
 | Area | What it does |
 |---|---|
-| Test Context (Fake only) | Choose a Factory, a Product and optionally a Batch from the backend's lists. Chosen by hand for testing. In production the operator selects the active Product before production starts (confirmed, MVP Requirements section 20); this test panel is not that function, whose remaining details are open (P-28) |
-| FakeCamera | Enter Barcode/OCR text, Camera Score and Camera Count and press **Emit Scan**; each press is a new scan with a new event ID. The two **Emit Input Fault** buttons show a disconnect or a malformed message as a fault; nothing is submitted for them |
+| Active context | Since Phase 1.1F the Product and the Batch come from the Console's active context (above), not from a free test panel. In production the operator selects the active Product before production starts (confirmed); what is still open for real devices is under P-28 |
+| FakeCamera | Enter Barcode/OCR text, Camera Score and Camera Count and press **Emit Scan**; each press is a new scan with a new event ID. The two **Input Fault** buttons show a disconnect or a malformed message as a fault; nothing is submitted for them |
 | FakePLC | Choose the outcome of the next synthetic call (Success, Failure, Timeout) and an optional delay |
 | Live Scan Results | Capture time, Barcode, Score, Count, the status as text (`PASS`, `RED`, `NO_READ`, `FAULT`, `UNCONFIRMED`), every RED reason, the Reject Request's dispatch state, and whether the answer was a replay. Green, red and orange repeat `PASS`, `RED` and `NO_READ` (provisional, P-20) |
 | Status | Backend reachability, the History setting with the notice of what is still stored when it is OFF, the last communication or input fault |
@@ -355,6 +375,7 @@ Read from `client/SmartTrack.Client/appsettings.json`, then `appsettings.{Enviro
 | `SmartTrack:FakeScanEnabled` | turns on the Fake scanning station and the use of the backend's internal Fake endpoints. Default false; the Development file sets true. Refused in Production, and unless `ApiBaseUrl` is a loopback address |
 | `SmartTrack:HttpRetryCount` | how often a request with an unknown outcome is sent again with the same content; 0–5, default 2. Refusals are never retried |
 | `SmartTrack:HttpRetryDelayMilliseconds` | pause between those attempts; 0–5000, default 300. A communication setting, not a PLC timing rule |
+| `SmartTrack:StateDirectory` | where the client keeps its small local state (the record of profile saves that are not settled). Empty, the default, means `%LOCALAPPDATA%\SmartTrackV2\state`. Must be empty or a fully qualified path |
 | `SmartTrack:HttpTimeoutSeconds` | 1–300, default 10 |
 | `Logging:LogLevel:Default` | standard .NET logging levels |
 | `Logging:File:MaxFileSizeBytes` | largest size of one log file, and of one entry if below 8 KiB; 1024–104857600, default 5 MiB |

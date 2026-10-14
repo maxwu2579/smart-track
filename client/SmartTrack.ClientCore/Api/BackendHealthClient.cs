@@ -9,7 +9,8 @@ namespace SmartTrack.ClientCore.Api;
 public sealed record BackendHealthResult(bool IsHealthy, string Message, string CorrelationId);
 
 /// <summary>Calls the backend health endpoint. Connectivity only; no business rules.</summary>
-public sealed class BackendHealthClient(HttpClient httpClient, ILogger<BackendHealthClient> logger)
+public sealed class BackendHealthClient(
+    HttpClient httpClient, ILogger<BackendHealthClient> logger, BackendLink? link = null)
 {
     public const string CorrelationIdHeader = "X-Correlation-ID";
     public const string HealthPath = "api/v1/health";
@@ -28,6 +29,7 @@ public sealed class BackendHealthClient(HttpClient httpClient, ILogger<BackendHe
                 logger.LogWarning(
                     "Backend health check returned HTTP {StatusCode}. CorrelationId={CorrelationId}",
                     (int)response.StatusCode, correlationId);
+                link?.Report(true, $"Backend returned HTTP {(int)response.StatusCode}.");
                 return new(false, $"Backend returned HTTP {(int)response.StatusCode}.", correlationId);
             }
 
@@ -37,9 +39,11 @@ public sealed class BackendHealthClient(HttpClient httpClient, ILogger<BackendHe
                 logger.LogWarning(
                     "Backend health check returned an unexpected body. CorrelationId={CorrelationId}",
                     correlationId);
+                link?.Report(true, "Backend returned an unexpected health response.");
                 return new(false, "Backend returned an unexpected health response.", correlationId);
             }
 
+            link?.Report(true, null);
             logger.LogInformation("Backend health check OK. CorrelationId={CorrelationId}", correlationId);
             return new(true, "Backend is reachable.", correlationId);
         }
@@ -59,6 +63,8 @@ public sealed class BackendHealthClient(HttpClient httpClient, ILogger<BackendHe
                 JsonException => "Backend returned an unexpected health response.",
                 _ => "Backend is not reachable.",
             };
+            // An answer that could not be read still arrived; anything else did not.
+            link?.Report(ex is JsonException, message);
             return new(false, message, correlationId);
         }
     }

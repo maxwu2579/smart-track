@@ -121,6 +121,29 @@ public sealed record BatchResponse
     public required Guid Id { get; init; }
     public required Guid FactoryId { get; init; }
     public required string Code { get; init; }
+    public DateTimeOffset? CreatedAt { get; init; }
+}
+
+/// <summary>
+/// One version of a Product's Barcode Profile. Versions are only ever added;
+/// the one with the highest number is in force. The limits are the backend's:
+/// the client displays them and never applies them to a scan.
+/// </summary>
+public sealed record BarcodeProfileVersionResponse
+{
+    public required Guid Id { get; init; }
+    public required Guid ProductId { get; init; }
+    public required int VersionNumber { get; init; }
+    public required decimal MinCameraScore { get; init; }
+    public required int ExpectedCameraCount { get; init; }
+    public required DateTimeOffset CreatedAt { get; init; }
+}
+
+/// <summary>A Product associated with a Batch. Not a whitelist: scans do not depend on it.</summary>
+public sealed record BatchProductResponse
+{
+    public required Guid BatchId { get; init; }
+    public required Guid ProductId { get; init; }
 }
 
 /// <summary>A list answer, wrapped so that every result is a reference type.</summary>

@@ -7,6 +7,7 @@ using SmartTrack.ClientCore.Api;
 using SmartTrack.ClientCore.Configuration;
 using SmartTrack.ClientCore.Dispatch;
 using SmartTrack.ClientCore.Presentation;
+using SmartTrack.ClientCore.Production;
 using SmartTrack.ClientCore.Scanning;
 
 namespace SmartTrack.ClientCore.Tests;
@@ -60,9 +61,38 @@ internal sealed class FakeStation
 {
     public const string BaseUrl = "http://127.0.0.1:1/";
 
+    private static readonly System.Collections.Concurrent.ConcurrentBag<string> Directories = [];
+
+    static FakeStation()
+    {
+        // Every station has its own state folder, so tests cannot affect each other
+        // and nothing touches the real application data. Removed when the run ends.
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            foreach (var directory in Directories)
+            {
+                try
+                {
+                    Directory.Delete(directory, recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+        };
+    }
+
+    /// <summary>A new, empty, private folder for one station's local state.</summary>
+    public static string NewStateDirectory()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "SmartTrackV2-tests", Guid.NewGuid().ToString("N"));
+        Directories.Add(directory);
+        return directory;
+    }
+
     private FakeStation(
         HttpMessageHandler handler, Uri baseAddress, int retries, IRejectDriver? driver, bool enabled,
-        FakePlc? plc, DispatchAttemptGuard? guard)
+        FakePlc? plc, DispatchAttemptGuard? guard, string? stateDirectory, IStateFileSystem? files)
     {
         Link = new BackendLink(TimeProvider.System);
         Api = new FakeScanApiClient(
@@ -86,6 +116,12 @@ internal sealed class FakeStation
         Processor = new ScanProcessor(Api, Dispatcher, NullLogger<ScanProcessor>.Instance);
         Camera = new FakeCamera(TimeProvider.System);
         Warnings = new RejectWarningsList(Api);
+        StateDirectory = stateDirectory ?? NewStateDirectory();
+        // Like the client: the folder is owned before its record is read.
+        StateLock = StateDirectoryLock.Acquire(StateDirectory);
+        SaveGuard = new ProfileSaveGuard(StateLock, TimeProvider.System, files);
+        Console = new ProductionConsole(Api, Camera, Processor, SaveGuard);
+        Editor = new ConfigurationEditor(Api, Console, SaveGuard);
     }
 
     public BackendLink Link { get; }
@@ -96,13 +132,26 @@ internal sealed class FakeStation
     public ScanProcessor Processor { get; }
     public FakeCamera Camera { get; }
     public RejectWarningsList Warnings { get; }
+    public ProductionConsole Console { get; }
+    public ConfigurationEditor Editor { get; }
+    public ProfileSaveGuard SaveGuard { get; }
+    public StateDirectoryLock StateLock { get; }
+
+    /// <summary>
+    /// The end of this client: the ownership of its state folder is released,
+    /// as when the process exits. A restart is a new station over the same folder.
+    /// </summary>
+    public void Exit() => StateLock.Dispose();
+    public string StateDirectory { get; }
 
     /// <param name="plc">A FakePLC shared with other stations: the same device behind several flows.</param>
     /// <param name="guard">A guard shared with other stations: they are then one client process.</param>
+    /// <param name="stateDirectory">The state folder of an earlier station: this one is then its restart.</param>
     public static FakeStation Over(
         HttpMessageHandler handler, int retries = 2, IRejectDriver? driver = null, bool enabled = true,
-        Uri? baseAddress = null, FakePlc? plc = null, DispatchAttemptGuard? guard = null) =>
-        new(handler, baseAddress ?? new Uri(BaseUrl), retries, driver, enabled, plc, guard);
+        Uri? baseAddress = null, FakePlc? plc = null, DispatchAttemptGuard? guard = null,
+        string? stateDirectory = null, IStateFileSystem? files = null) =>
+        new(handler, baseAddress ?? new Uri(BaseUrl), retries, driver, enabled, plc, guard, stateDirectory, files);
 }
 
 /// <summary>
