@@ -5,7 +5,8 @@ Scan History and the History setting log (Phase 1.1E), the extra Camera fields
 of a History row and the Batch field catalogue (Phase 1.1G-M1), operator fixed
 fields and their per-scan snapshot (Phase 1.1G-M2).
 
-The tables are created by Alembic revisions 0002 to 0007, never by the application.
+The tables are created by Alembic revisions 0002 to 0007, never by the application;
+revision 0008 adds the History query indexes.
 
 A barcode profile version is written once and never changed or deleted: later
 scan records will store the ID of the version that evaluated them, and that
@@ -181,6 +182,11 @@ class EventReceipt(Base):
             + ")",
             name="barcode_claim_known",
         ),
+        # Revision 0008 (Phase 1.1G-M3-1): the History query's order (recorded time, then
+        # event ID) on its own, within a Batch and within a Product.
+        Index("ix_event_receipts_created_at", "created_at", "source_event_id"),
+        Index("ix_event_receipts_batch_id_created_at", "batch_id", "created_at", "source_event_id"),
+        Index("ix_event_receipts_product_id_created_at", "product_id", "created_at", "source_event_id"),
     )
 
     # One independent scan observation. A retry reuses it; a new observation never does.
@@ -327,6 +333,8 @@ class ScanHistory(Base):
             "jsonb_typeof(camera_field_issues) = 'array'", name="camera_field_issues_is_array"
         ),
         CheckConstraint("jsonb_typeof(fixed_fields) = 'array'", name="fixed_fields_is_array"),
+        # Revision 0008 (Phase 1.1G-M3-1): exact Barcode lookup in History (COLLATE "C").
+        Index("ix_scan_history_barcode", "barcode"),
     )
 
     source_event_id: Mapped[uuid.UUID] = mapped_column(

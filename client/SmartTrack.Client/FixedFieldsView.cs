@@ -17,13 +17,12 @@ namespace SmartTrack.Client;
 /// </summary>
 public sealed class FixedFieldsView : OperatorView
 {
-    private static readonly string[] Scopes = ["FACTORY", "PRODUCT", "BATCH"];
-
     private readonly ProductionConsole _console;
     private readonly FixedFieldEditor _editor;
     private readonly bool _enabled;
     private bool _rendering;
     private bool _busy;
+    private bool _pickPending;
 
     private readonly Label _factoryLabel = NewText("", 900, bold: true);
     private readonly Label _stateLabel = NewText("", 900);
@@ -58,9 +57,27 @@ public sealed class FixedFieldsView : OperatorView
         UseDesignScale();
         ResumeLayout(false);
 
-        _scopeBox.Items.AddRange(Scopes);
+        _scopeBox.Items.AddRange([.. FixedFieldAddRules.Scopes]);
         _scopeBox.SelectedIndex = 0;
-        _scopeBox.SelectedIndexChanged += (_, _) => Render();
+        // A Scope change refills the targets (Render); choosing a target or typing only
+        // recomputes the Add state. Changes made by Render itself are ignored (no recursion),
+        // and none of these sends a request.
+        _scopeBox.SelectedIndexChanged += (_, _) =>
+        {
+            if (!_rendering)
+            {
+                Render();
+            }
+        };
+        _targetBox.SelectedIndexChanged += (_, _) =>
+        {
+            if (!_rendering)
+            {
+                UpdateAddAction();
+            }
+        };
+        _nameBox.TextChanged += (_, _) => UpdateAddAction();
+        _valueBox.TextChanged += (_, _) => UpdateAddAction();
         _fieldsList.SelectedIndexChanged += (_, _) => FieldPicked();
         _editNameBox.TextChanged += (_, _) => DraftEdited();
         _editValueBox.TextChanged += (_, _) => DraftEdited();
@@ -156,12 +173,14 @@ public sealed class FixedFieldsView : OperatorView
                 "PRODUCT" => _console.Products.Select(p => new Choice(p.Id, $"{p.Code} - {p.Name}")).ToList(),
                 _ => _console.Batches.Select(b => new Choice(b.Id, b.Code)).ToList(),
             };
-            Fill(_targetBox, choices, (_targetBox.SelectedItem as Choice)?.Id ?? choices.FirstOrDefault()?.Id);
+            // Never the previous Scope's target: it is kept only if this Scope's list offers it.
+            Fill(_targetBox, choices, FixedFieldAddRules.TargetAfterChange(
+                [.. choices.Select(choice => choice.Id)], (_targetBox.SelectedItem as Choice)?.Id));
 
             var editable = _enabled && _editor.CanEdit && !_busy;
             _scopeBox.Enabled = _targetBox.Enabled = _nameBox.Enabled = _valueBox.Enabled = editable;
             _fieldsList.Enabled = !_busy;
-            _addButton.Enabled = editable && _targetBox.SelectedItem is not null;
+            UpdateAddAction();
             var current = Picked;
             var draft = _editor.SelectedDraft;
             _editNameBox.Enabled = _editValueBox.Enabled = editable && current is not null && draft is not null;
@@ -179,19 +198,57 @@ public sealed class FixedFieldsView : OperatorView
         }
     }
 
+    /// <summary>The offered targets of the current Scope (the target box's items).</summary>
+    private List<Guid> OfferedTargets() => [.. _targetBox.Items.OfType<Choice>().Select(choice => choice.Id)];
+
+    private void UpdateAddAction() =>
+        _addButton.Enabled = FixedFieldAddRules.CanAdd(
+            _enabled && _editor.CanEdit && !_busy,
+            _scopeBox.SelectedItem as string,
+            (_targetBox.SelectedItem as Choice)?.Id,
+            OfferedTargets(),
+            _nameBox.Text,
+            _valueBox.Text);
+
     private void FieldPicked()
     {
+        if (_rendering || _pickPending || IsDisposed || !IsHandleCreated)
+        {
+            return;
+        }
+
+        // The ListView raises SelectedIndexChanged while it is still changing the selection.
+        // Rebuilding its rows here (Render) re-entered that change, and the ListView then
+        // reported a selected item at index -1 (unhandled ArgumentOutOfRangeException, M3-0).
+        // The new selection is applied once the ListView has finished, once per burst of events.
+        _pickPending = true;
+        OnUi(ApplyPickedField);
+    }
+
+    private void ApplyPickedField()
+    {
+        _pickPending = false;
         if (_rendering)
         {
             return;
         }
 
-        var selectedId = _fieldsList.SelectedItems.Count == 1
-            ? (Guid?)_fieldsList.SelectedItems[0].Tag
-            : null;
-        _editor.SelectField(selectedId);
+        _editor.SelectField(SelectedFieldInList());
         SyncDraftToControls();
         Render();
+    }
+
+    /// <summary>The field of the one selected row, read by index with a bounds check; null otherwise.</summary>
+    private Guid? SelectedFieldInList()
+    {
+        var indices = _fieldsList.SelectedIndices;
+        if (indices.Count != 1)
+        {
+            return null;
+        }
+
+        var index = indices[0];
+        return index >= 0 && index < _fieldsList.Items.Count && _fieldsList.Items[index].Tag is Guid id ? id : null;
     }
 
     private void DraftEdited()
@@ -267,7 +324,9 @@ public sealed class FixedFieldsView : OperatorView
 
     private async Task AddAsync()
     {
-        if (_targetBox.SelectedItem is not Choice target || _scopeBox.SelectedItem is not string scope)
+        if (_targetBox.SelectedItem is not Choice target || _scopeBox.SelectedItem is not string scope
+            || !FixedFieldAddRules.CanAdd(
+                _enabled && _editor.CanEdit && !_busy, scope, target.Id, OfferedTargets(), _nameBox.Text, _valueBox.Text))
         {
             return;
         }

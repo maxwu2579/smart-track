@@ -40,7 +40,7 @@ def test_alembic_ini_holds_no_connection_url() -> None:
 def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     scripts = ScriptDirectory.from_config(alembic_config())
 
-    assert scripts.get_heads() == ["0007"]
+    assert scripts.get_heads() == ["0008"]
     assert scripts.get_bases() == ["0001"]
     assert scripts.get_revision("0001").down_revision is None
     assert scripts.get_revision("0002").down_revision == "0001"
@@ -49,6 +49,7 @@ def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     assert scripts.get_revision("0005").down_revision == "0004"
     assert scripts.get_revision("0006").down_revision == "0005"
     assert scripts.get_revision("0007").down_revision == "0006"
+    assert scripts.get_revision("0008").down_revision == "0007"
 
 
 def test_only_the_reviewed_tables_are_defined() -> None:
@@ -413,6 +414,42 @@ def test_offline_downgrade_of_the_fixed_field_revision_touches_nothing_else() ->
     for kept in ("batch_field_catalog", "global_barcodes", "event_receipts", "scan_decisions", "reject_requests"):
         assert f"DROP TABLE {kept}" not in sql
     assert "camera_fields" not in sql
+
+
+HISTORY_INDEXES = {
+    "ix_event_receipts_created_at": ("event_receipts", "(created_at, source_event_id)"),
+    "ix_event_receipts_batch_id_created_at": ("event_receipts", "(batch_id, created_at, source_event_id)"),
+    "ix_event_receipts_product_id_created_at": ("event_receipts", "(product_id, created_at, source_event_id)"),
+    "ix_scan_history_barcode": ("scan_history", "(barcode)"),
+}
+
+
+def test_history_index_revision_creates_four_indexes_and_changes_nothing_else() -> None:
+    config = alembic_config()
+
+    command.upgrade(config, "0007:0008", sql=True)
+
+    sql = config.output_buffer.getvalue()
+    assert sql.count("CREATE INDEX") == 4
+    for name, (table, columns) in HISTORY_INDEXES.items():
+        assert f"CREATE INDEX {name} ON {table} {columns};" in sql
+    # No data is touched: the only UPDATE is Alembic's own version bookkeeping.
+    data = sql.replace("UPDATE alembic_version SET version_num='0008' WHERE alembic_version.version_num = '0007';", "")
+    for forbidden in ("CREATE TABLE", "ALTER TABLE", "DROP ", "UPDATE ", "INSERT ", "DELETE ", "UNIQUE"):
+        assert forbidden not in data
+
+
+def test_offline_downgrade_of_the_history_index_revision_drops_only_those_indexes() -> None:
+    config = alembic_config()
+
+    command.downgrade(config, "0008:0007", sql=True)
+
+    sql = config.output_buffer.getvalue()
+    assert sql.count("DROP INDEX") == 4
+    for name in HISTORY_INDEXES:
+        assert f"DROP INDEX {name};" in sql
+    assert "DROP TABLE" not in sql
+    assert "ALTER TABLE" not in sql
 
 
 def test_online_upgrade_refuses_to_run_without_a_database_url() -> None:

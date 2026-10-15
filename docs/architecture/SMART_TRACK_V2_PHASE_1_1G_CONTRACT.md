@@ -1,4 +1,4 @@
-# Smart Track V2 — Phase 1.1G Implementation Contract: Dynamic Traceability (M1: Camera fields, M2: fixed fields)
+# Smart Track V2 — Phase 1.1G Implementation Contract: Dynamic Traceability (M1: Camera fields, M2: fixed fields, M3: History)
 
 > 2026-10-15 (Asia/Shanghai) · Implementation contract linked from the [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) (revision 1.6, section 22). Builds on the [Phase 1.1F contract](SMART_TRACK_V2_PHASE_1_1F_CONTRACT.md) and the 1.1D/1.1E contracts, which stay in force unchanged.<br>
 > The MVP Requirements stay authoritative for business rules. Where the two disagree, the MVP Requirements win.<br>
@@ -8,7 +8,7 @@
 
 ## 1. Scope
 
-Phase 1.1G adds dynamic traceability in four milestones: **M1** Camera fields parsing and persistence (ACCEPTED WITH NOTES, commit `0e3a387`), **M2** operator fixed-value fields and their per-scan snapshots (section 10, implemented, awaiting independent review), **M3** Batch-specific History and Excel export, **M4** complete Fake end-to-end and regression acceptance. M3 and M4 are not implemented.
+Phase 1.1G adds dynamic traceability in four milestones: **M1** Camera fields parsing and persistence (ACCEPTED WITH NOTES, commit `0e3a387`), **M2** operator fixed-value fields and their per-scan snapshots (section 10, ACCEPTED WITH NOTES, commit `68df96e`), **M3** Batch-specific History and Excel export (section 11; M3-0 and M3-1 in progress, M3-2 to M3-4 not started), **M4** complete Fake end-to-end and regression acceptance (not started).
 
 M1 delivers: a synthetic Camera `Key=Value` line format parsed in the Windows client; mapping of `OCR`, `Score`, `Count` to the existing core scan; accepted extra fields and parser issues transmitted, fingerprinted, stored with History ON and catalogued per Batch; and the live incomplete-traceability feedback on the Fake Console.
 
@@ -96,7 +96,7 @@ Byte encoding (UTF-8 assumed), CR handling, the wire form of an empty OCR (`OCR=
 
 Backend: `tests/test_camera_fields.py` (shared vectors, request contract, 422 without echo, fingerprint v2/v3, L-07 static check), `tests/test_camera_fields_integration.py` (persistence, History OFF, RED with malformed extras, replay and conflicts, reconciliation, case identity, scope and order, route, L-01 to L-05, deterministic concurrency C-04, C-05, C-07), migration tests for `0006`. Client: `CameraLineParserTests` (shared vectors, format, faults, issues, limits, 4096-byte framing, Turkish culture), `CameraTraceabilityTests` (Console, transport, History OFF warning, consistency gate, lost answer, once-only dispatch), `CameraTraceabilityIntegrationTests` (real backend and PostgreSQL). Shared vectors: `tests/shared/camera_field_vectors.json`. L-08 belongs to M2; L-09 (a second database with a Turkish default) was not run.
 
-## 10. M2: Operator fixed-value fields (implemented, awaiting review)
+## 10. M2: Operator fixed-value fields (ACCEPTED WITH NOTES, commit `68df96e`)
 
 ### 10.1 Owner decisions (CONFIRMED)
 
@@ -130,3 +130,65 @@ A **Fixed Fields** tab: the fields of the selected Factory, its Products and its
 ### 10.6 Tests
 
 Backend: `tests/test_custom_fields.py` (validation, reserved names, 422 without echo), `tests/test_custom_fields_integration.py` (precedence incl. the owner's example, multi-Product Batch, isolation, no-Batch scan, preview; Camera/Fixed separation and catalogues; edit/rename/disable immutability with versions; History ON PASS/RED/NO_READ and OFF; decisions unchanged; replay after a change; NO_READ replay; scan during an open two-field change; concurrent scans; concurrent edits (one stale); concurrent create of SAP/sap; rollback; scope/target and cross-Factory refusals; conflicts; L-08 Turkish collation; schema CHECKs; persistence across connections; HTTP round trip), migration tests for `0007`. Client: `FixedFieldsTests` (RUNNING restriction, Stop, unknown create, snapshot gate, row labels), `FixedFieldsIntegrationTests` (real backend: three scopes and Camera/Fixed separation, immutability after a rename, stale edit from another window, lost create answer, History OFF and NO_READ, persistence).
+
+### 10.7 Acceptance notes
+
+M2 was accepted with notes by the owner and committed locally (`68df96e983564600c2a4af8d682cf4a5b44c6b4e`). Verified: backend pytest 1363 passed, xUnit 559/559, real WinForms M2 19/20 checks at 300 %, 1.1F UI 105/105, M1 UI 14/14, 100 % layout 6/6. Deferred, not passed:
+
+1. P2: after changing Scope and choosing a target, Add Fixed Field could stay disabled until another refresh. Corrected in M3-0 (section 11.2).
+2. 150 % DPI: NOT VERIFIED.
+
+## 11. M3: History and Excel export (M3-0 and M3-1 in progress)
+
+### 11.1 Owner decisions (CONFIRMED)
+
+| # | Decision |
+|---|---|
+| D1 | The Production Console keeps its labelled `CAMERA: … \| FIXED: …` text column while a Batch runs. No per-field columns appear or change in the live production grid; per-field columns belong to History and Excel |
+| D11 | The Batch filter of History is optional. With a Batch: its CAMERA and FIXED columns, pinned for the whole page sequence. Without a Batch: the core columns and one source-labelled aggregate Fields column (CAMERA and FIXED kept apart), including recorded scans without a Batch; never a union of the columns of every Batch |
+| D12 | Excel export: hard limit 100 000 rows; above it an `export_too_large` answer and no file, never a partial one. History and export show the Product from the scan's own record. A Score Threshold is shown only from a genuine scan-time value, never from the Product's current configuration |
+| P-22 | UTC throughout. Presentation `yyyy-MM-dd HH:mm:ss.fff` with the time zone in the header, e.g. `Recorded (UTC)`. Ordering and cursors keep the full stored precision |
+| P-23 | User text never executes as an Excel formula: text cells only, quote-prefix for formula-like text, exact text kept (leading zeros, decimal scale). An M3-3 requirement |
+| P-24 | Excel writer: `openpyxl` in write-only mode, added only when the export milestone needs it; memory and time measured before M3-3 acceptance. No custom ZIP/XML writer |
+| R-1.1 | History offers an optional Product filter. It never leaks other records or shows a Product other than the scan's own |
+
+M3-0: documentation and the M2 P2 correction. M3-1: backend History query (section 11.3). M3-2 (Windows History tab), M3-3 (Excel export) and M3-4 (final acceptance) are not started.
+
+### 11.2 M3-0: Add Fixed Field refresh (M2 P2)
+
+Cause: on a Scope change the target box kept the previous Scope's target id, which the new list does not hold, so it showed no target; and choosing a target did not refresh the Add action. Correction (`FixedFieldAddRules`, `FixedFieldsView`): after a Scope or list change the previous target is kept only if the new list offers it, otherwise the only offered target is selected, otherwise none (never the previous Scope's target); choosing a target, or typing a name or value, recomputes the Add state without re-rendering the tab and without any request; Add is enabled only for an editable window (not running, Factory selected, not busy), a known Scope, a target the current list offers, and a non-blank name and value. The backend still decides validity. The draft/version handling of the Reload/Save fix is unchanged.
+
+A second Fixed Fields defect, found during the M3-0 real-window runs and present in the committed M2 view: selecting a list row could raise an unhandled `ArgumentOutOfRangeException` ("index ('-1') must be a non-negative value", from `ListView.ListViewItemCollection.get_Item` in `FixedFieldsView.FieldPicked`) and show the client's "unexpected error" dialog. Cause: the list's `SelectedIndexChanged` handler rebuilt every row (`Render`) while the ListView was still inside the selection change that raised the event; the ListView then reported a selected item at index -1. Correction: the picked row is applied after the ListView has finished (posted, once per burst of selection events), and the selection is read by index with a bounds check. Reproduced with the committed M2 view and with M3-0 before the correction; not reproduced in three consecutive real-window runs after it (each with ten rapid row selections).
+
+### 11.3 M3-1: History query (implemented, awaiting review)
+
+`GET /api/v1/history/scans` (`app.api.history`, `app.application.history`). Not mounted in production; loopback connections only, checked first (the configuration-route restrictions). Read only: each page is one `REPEATABLE READ`, `READ ONLY` transaction.
+
+**Filters** (all optional, combined with AND): `batch_id`, `product_id` (R-1.1), `recorded_from` (inclusive) and `recorded_to` (exclusive), both with an explicit time zone; `barcode` (exact, case-sensitive, byte for byte, never normalised; 1–256 characters, no NUL); `result` (`PASS`, `RED`, `NO_READ`: the stored `ScanResult` values); `reason` (`DUPLICATE`, `LOW_SCORE`, `COUNT_TOO_SHORT`: the stored `RedReason` flags; a scan matches when it has that reason); `limit` (1–500, default 100); `cursor`. An unknown or repeated parameter, an invalid value, a time without a zone, an empty or reversed range, or a malformed cursor is a 422 that never quotes the value. Unknown Batch or Product: 404.
+
+**What is listed.** Exactly the scans with a `scan_history` row: History OFF scans never appear (their receipt, Barcode key, decision and Reject Request stay); FAULT and UNCONFIRMED are never fabricated. PASS, RED and recorded NO_READ appear as recorded (NO_READ: empty Barcode, no reasons, no Reject Request).
+
+**Each row** comes only from the scan's own records, written once and never changed: `recorded_at` (`event_receipts.created_at`, UTC, full microseconds), `captured_at` (UTC), Factory (via the Product), Product (`event_receipts.product_id`) with its code and name, Batch (`event_receipts.batch_id`, may be null), Barcode, `camera_score` as text with its stored scale (`85.50` stays `85.50`), `camera_count`, `result`, `reasons` (fixed order), `reject_request_state` (null when there is none), the immutable `camera_fields`, `camera_field_issues` and `fixed_fields` snapshots (empty when none was recorded), `column_values`, `other_fields`. Presentation (`yyyy-MM-dd HH:mm:ss.fff`, "(UTC)" in headers, P-22) is the History view's and the export's.
+
+**Score Threshold provenance (D12).** `score_threshold`, `expected_camera_count` and `profile_version_number` come from the `barcode_profile_versions` row named by `event_receipts.profile_version_id`. That field is written in the scan's claim transaction (the Product's newest version at that moment) and the decision is evaluated with exactly that row (`scan_events._profile_of`, then `evaluate(min_camera_score=..., expected_camera_count=...)`), so it is the scan-time value. Profile versions are never updated or deleted by any code path, and the receipt's foreign key is `RESTRICT`; there is no database trigger forbidding an UPDATE by hand (an audit item). A row whose profile version belongs to another Product is refused, never shown. Nothing is read from a Product's current configuration. Product and Batch codes are shown as stored; no route renames them.
+
+**Order and cursor.** Newest first: `(event_receipts.created_at DESC, source_event_id DESC)`, a total order. Keyset paging: the opaque cursor (`h1`, base64) holds the last row's recorded time in integer microseconds and its event ID, a digest of the filters and the order (never the values), and the pin (below). It must be canonical (re-encoding gives the same text), must be used with the same filters, and must name a recorded scan with exactly that recorded time; otherwise 422. It is not signed: it is a position, not a credential.
+
+**Pinned columns (D11).** With a Batch filter (`view: "BATCH"`): `columns` are the Batch's catalogue entries with `ordinal` up to `column_set_version` (the Batch's highest ordinal when the first page was read), CAMERA by ordinal then FIXED by ordinal; the cursor carries the pin and the column count, and every later page returns exactly those columns (a count that no longer matches is a 409 `history_columns_changed`: read the first page again). `column_values` is aligned with `columns`: `{present: true, value}` (an empty recorded value is present) or `{present: false, value: null}` (this scan recorded no such value; never guessed). A value is matched to a column by its source and its ASCII-folded name key; CAMERA and FIXED never share a column. Values whose names are not pinned (catalogued later, or beyond the 64-entry limit) are in `other_fields` with their source. Without a Batch filter (`view: "ALL"`): no per-field columns and no union of Batch catalogues; every value of every scan, including scans without a Batch, is in `other_fields`, CAMERA first (position order) then FIXED (name-key order), each labelled. Camera field issues are returned as recorded (`position`, `name`, `code`, never a value).
+
+**Guarantees across pages.** Following the cursors never returns a scan twice and never changes the order or the columns. A scan recorded after the first page is newer than every cursor and is seen by reading the first page again. Pages are separate transactions: a scan whose transaction started before a page was read and committed after it carries an earlier recorded time; if that time is older than the cursor it appears on a later page (tested), if it is newer it is seen only from a new first page. Within a page the column set and the rows come from one snapshot. A stored row of an unexpected shape is an error, never a guess. Missing optional values: a NULL snapshot column means nothing was recorded (for rows written before 0006/0007 this cannot be told apart from "none applied"; History shows both as absent).
+
+**Migration 0008: indexes only.** Measured with `EXPLAIN (ANALYZE)` on 200 000 synthetic receipts (about 90 % with History), first without, then with each index:
+
+| Index | Query shape | Without | With |
+|---|---|---|---|
+| `ix_event_receipts_created_at (created_at, source_event_id)` | no filter, time range, result | parallel seq scan, 127–352 ms | backward index scan, 2–6 ms |
+| `ix_event_receipts_batch_id_created_at (batch_id, created_at, source_event_id)` | a Batch whose scans are old; Batch + Product with few matches | 110–123 ms | 2–9 ms |
+| `ix_event_receipts_product_id_created_at (product_id, created_at, source_event_id)` | a rare or old Product | 55 ms | 2.6 ms |
+| `ix_scan_history_barcode (barcode)` | exact Barcode | seq scan of all History, 22–61 ms (grows with History) | 0.3 ms |
+
+No table, column, constraint or data changes; 0006 and 0007 untouched; downgrade drops the four indexes only. `CREATE INDEX` runs in the migration transaction (fine for test and Fake volumes; a large production table would need `CONCURRENTLY`, outside a transaction: an audit item for any future production rollout). Every History row now also maintains one more index entry (the Barcode index): a small write cost on the scan transaction.
+
+### 11.4 Tests
+
+Backend: `tests/test_history.py` (filters, digest, cursor canonical form and refusals, decimal text, row building, namespaces, pinned and missing values, stored-shape refusals, HTTP 422 without echo, loopback only, not in production), `tests/test_history_integration.py` (multi-page order, equal recorded times, microsecond cursor, UTC range bounds, concurrent scans during paging, late-committing older scan, Batch/Product isolation, mixed-Product Batch with scan-time thresholds after a profile change, case-sensitive Barcode with leading zeros, RED and NO_READ, History OFF absent with audit kept, CAMERA/FIXED columns and the aggregate view, column pin across a new discovery, pin violation 409, snapshots after edit/rename/disable, cursor misuse, read-only and rollback cleanliness, REPEATABLE READ READ ONLY, the 0008 indexes chosen on 30 000 rows, HTTP round trip), migration tests for 0008. Client: `FixedFieldAddRulesTests` (M3-0). Real window (scratchpad driver): the P2 checks, ten rapid row selections, and an unexpected-error dialog watcher that fails and stops a run.

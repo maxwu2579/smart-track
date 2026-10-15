@@ -307,13 +307,34 @@ def test_migrations_apply_and_revert(database: Database) -> None:
 
     try:
         command.upgrade(alembic_config(settings), "head")
-        assert applied_revisions() == ["0007"]
+        assert applied_revisions() == ["0008"]
         assert default_schema_tables() - before == {"alembic_version"} | ALL_TABLES
 
         # The models and the migration describe the same schema.
         with database.engine.connect() as connection:
             differences = compare_metadata(MigrationContext.configure(connection), Base.metadata)
         assert differences == []
+
+        def history_indexes() -> set[str]:
+            with database.engine.connect() as connection:
+                return set(
+                    connection.execute(
+                        text(
+                            "SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()"
+                            " AND indexname IN ('ix_event_receipts_created_at',"
+                            " 'ix_event_receipts_batch_id_created_at', 'ix_event_receipts_product_id_created_at',"
+                            " 'ix_scan_history_barcode')"
+                        )
+                    ).scalars()
+                )
+
+        assert len(history_indexes()) == 4
+
+        # One step back: only the History query indexes are gone (1.1G-M3-1); every table stays.
+        command.downgrade(alembic_config(settings), "0007")
+        assert applied_revisions() == ["0007"]
+        assert history_indexes() == set()
+        assert default_schema_tables() - before == {"alembic_version"} | ALL_TABLES
 
         # One step back: the fixed-field tables and the snapshot column are gone (1.1G-M2).
         command.downgrade(alembic_config(settings), "0006")

@@ -235,12 +235,16 @@ def test_new_tables_have_exactly_the_reviewed_constraints_and_no_index(
         ("scan_history", "ck_scan_history_fixed_fields_is_array", "c"),
         ("history_setting_changes", "pk_history_setting_changes", "p"),
     }
-    # Only the primary keys: nothing indexes a Barcode in these tables, so
-    # operational records cannot serve as a searchable history.
+    # H6: the operational records keep only their primary keys: nothing indexes a
+    # Barcode in scan_decisions or reject_requests, so they cannot serve as a
+    # searchable history. H3: Scan History itself is the searchable record; revision
+    # 0008 (1.1G-M3-1) adds exactly one index there, for the History Barcode filter.
+    # A scan recorded while History is OFF has no scan_history row, so it stays unfindable.
     assert indexes == {
         "pk_scan_decisions",
         "pk_reject_requests",
         "pk_scan_history",
+        "ix_scan_history_barcode",
         "pk_history_setting_changes",
     }
     assert collations == {"reject_requests": "C", "scan_history": "C"}
