@@ -200,7 +200,8 @@ public static class ScanResponseConsistency
         {
             return response.CameraFields is { Count: > 0 } || response.CameraFieldIssues is { Count: > 0 }
                    || response.UncataloguedFieldNames.Count > 0
-                ? "camera fields are echoed although they were not recorded"
+                   || response.FixedFields is { Count: > 0 } || response.UncataloguedFixedFieldNames.Count > 0
+                ? "camera or fixed fields are echoed although they were not recorded"
                 : null;
         }
 
@@ -219,6 +220,18 @@ public static class ScanResponseConsistency
         if (response.UncataloguedFieldNames.Any(name => name is null))
         {
             return "uncatalogued_field_names holds a null element";
+        }
+
+        // Phase 1.1G-M2: the fixed-field snapshot is the backend's (it cannot be compared
+        // with the request), but it must be readable: no null element.
+        if (response.FixedFields?.Any(field => field is null) == true)
+        {
+            return "fixed_fields holds a null element";
+        }
+
+        if (response.UncataloguedFixedFieldNames.Any(name => name is null))
+        {
+            return "uncatalogued_fixed_field_names holds a null element";
         }
 
         var fields = response.CameraFields ?? [];

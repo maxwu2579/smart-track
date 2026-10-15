@@ -185,6 +185,36 @@ public sealed class FakeScanApiClient(
         Guid batchId, CancellationToken cancellationToken) =>
         SendListAsync<ProductResponse>($"api/v1/batches/{batchId}/products", cancellationToken);
 
+    // --- operator fixed fields (Phase 1.1G-M2) ------------------------------------
+
+    public Task<ApiResult<ItemList<CustomFieldResponse>>> GetCustomFieldsAsync(
+        Guid factoryId, CancellationToken cancellationToken) =>
+        SendListAsync<CustomFieldResponse>($"api/v1/factories/{factoryId}/custom-fields", cancellationToken);
+
+    /// <summary>Creates a fixed field. Sent once: after an unknown outcome the caller reloads the list.</summary>
+    public Task<ApiResult<CustomFieldResponse>> CreateCustomFieldAsync(
+        Guid factoryId, string scope, Guid targetId, string name, string value, CancellationToken cancellationToken) =>
+        CreateAsync<CustomFieldResponse>(
+            $"api/v1/factories/{factoryId}/custom-fields", new CustomFieldBody(scope, targetId, name, value), cancellationToken);
+
+    /// <summary>
+    /// Writes the next version of a fixed field, made from <paramref name="expectedVersion"/>.
+    /// Sent once; a repeat would be refused as stale (409) by the backend anyway.
+    /// </summary>
+    public Task<ApiResult<CustomFieldResponse>> ChangeCustomFieldAsync(
+        Guid fieldId, int expectedVersion, string name, string value, bool enabled, CancellationToken cancellationToken) =>
+        CreateAsync<CustomFieldResponse>(
+            $"api/v1/custom-fields/{fieldId}/versions",
+            new CustomFieldChangeBody(expectedVersion, name, value, enabled), cancellationToken);
+
+    public Task<ApiResult<ItemList<EffectiveFieldResponse>>> GetEffectiveFieldsAsync(
+        Guid productId, Guid? batchId, CancellationToken cancellationToken) =>
+        SendListAsync<EffectiveFieldResponse>(
+            batchId is { } batch
+                ? $"api/v1/products/{productId}/effective-fields?batch_id={batch}"
+                : $"api/v1/products/{productId}/effective-fields",
+            cancellationToken);
+
     private Task<ApiResult<T>> CreateAsync<T>(string path, object body, CancellationToken cancellationToken)
         where T : class =>
         SendAsync<T>(
@@ -364,6 +394,10 @@ public sealed class FakeScanApiClient(
     private sealed record CameraFieldIssueBody(int Position, string? Name, string Code);
 
     private sealed record DispatchStartBody(Guid AttemptId);
+
+    private sealed record CustomFieldBody(string Scope, Guid TargetId, string Name, string Value);
+
+    private sealed record CustomFieldChangeBody(int ExpectedVersion, string Name, string Value, bool Enabled);
 
     private sealed record CodeAndNameBody(string Code, string Name);
 

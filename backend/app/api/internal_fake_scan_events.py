@@ -151,6 +151,19 @@ class ScanEventResponse(_Response):
     camera_field_issues: list["CameraFieldIssueView"] | None
     # Accepted names that are not columns of the Batch: its catalogue is full.
     uncatalogued_field_names: list[str]
+    # Phase 1.1G-M2. The stored snapshot of the operator fixed fields, a
+    # separate namespace from camera_fields (D8). Null with History OFF (D16) or
+    # when none applied; a replay returns the stored snapshot, never a new one.
+    fixed_fields: list["FixedFieldView"] | None
+    uncatalogued_fixed_field_names: list[str]
+
+
+class FixedFieldView(BaseModel):
+    name: str
+    value: str
+    scope: str
+    custom_field_id: uuid.UUID
+    version: int
 
 
 class CameraFieldView(BaseModel):

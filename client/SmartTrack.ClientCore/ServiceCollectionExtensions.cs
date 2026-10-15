@@ -51,6 +51,8 @@ public static class ServiceCollectionExtensions
             provider.GetRequiredService<StateDirectoryLock>(), provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton<ProductionConsole>();
         services.AddSingleton<ConfigurationEditor>();
+        // Phase 1.1G-M2 operator fixed fields of the selected Factory.
+        services.AddSingleton<FixedFieldEditor>();
 
         return services;
     }

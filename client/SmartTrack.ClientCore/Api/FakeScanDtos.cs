@@ -93,6 +93,13 @@ public sealed record ScanEventResponse
 
     /// <summary>Accepted names that are not columns of the Batch: its catalogue is full.</summary>
     public IReadOnlyList<string> UncataloguedFieldNames { get; init; } = [];
+
+    // Phase 1.1G-M2. The stored snapshot of the operator fixed fields, resolved by
+    // the backend (Batch > Product > Factory) and never by this client. A separate
+    // namespace from CameraFields (D8). Null with History OFF (D16) or when none applied.
+    public IReadOnlyList<FixedFieldView>? FixedFields { get; init; }
+
+    public IReadOnlyList<string> UncataloguedFixedFieldNames { get; init; } = [];
 }
 
 public sealed record CameraFieldView
@@ -107,6 +114,42 @@ public sealed record CameraFieldIssueView
     public required int Position { get; init; }
     public string? Name { get; init; }
     public required string Code { get; init; }
+}
+
+/// <summary>One operator fixed field as recorded with a scan (Phase 1.1G-M2).</summary>
+public sealed record FixedFieldView
+{
+    public required string Name { get; init; }
+    public required string Value { get; init; }
+    public required string Scope { get; init; }
+    public required Guid CustomFieldId { get; init; }
+    public required int Version { get; init; }
+}
+
+/// <summary>An operator fixed field and its current state (Phase 1.1G-M2).</summary>
+public sealed record CustomFieldResponse
+{
+    public required Guid Id { get; init; }
+    public required Guid FactoryId { get; init; }
+    public required string Scope { get; init; }
+    public required Guid TargetId { get; init; }
+    public Guid? ProductId { get; init; }
+    public Guid? BatchId { get; init; }
+    public required string Name { get; init; }
+    public required string Value { get; init; }
+    public required bool Enabled { get; init; }
+    public required int VersionNumber { get; init; }
+    public required DateTimeOffset CreatedAt { get; init; }
+}
+
+/// <summary>A fixed field as it would apply to a scan now (the backend's resolution).</summary>
+public sealed record EffectiveFieldResponse
+{
+    public required string Name { get; init; }
+    public required string Value { get; init; }
+    public required string Scope { get; init; }
+    public required Guid CustomFieldId { get; init; }
+    public required int Version { get; init; }
 }
 
 public sealed record HistorySettingResponse

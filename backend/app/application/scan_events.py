@@ -7,8 +7,9 @@ One transaction decides and records everything about an event, or nothing:
 2. the scan decision, evaluated with the profile version that the receipt fixed;
 3. for a RED decision, one Reject Request in state PENDING;
 4. while History is on, one Scan History row, with the event's extra Camera
-   fields and parser issues (Phase 1.1G-M1), and the Batch field catalogue
-   entries for names that Batch has not recorded before.
+   fields and parser issues (Phase 1.1G-M1) and the snapshot of the operator
+   fixed fields in force (Phase 1.1G-M2), and the Batch field catalogue entries
+   for names that Batch has not recorded before (CAMERA and FIXED separately).
 
 The same event sent again returns what was committed: the original decision, the
 original profile version and its limits. Nothing is evaluated again and nothing
@@ -33,6 +34,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.application.custom_fields import resolve_in_session
 from app.application.history_setting import current_setting
 from app.application.reject_dispatch import RejectRequestView, reasons_of, view_of
 from app.application.scan_observations import (
@@ -42,7 +44,6 @@ from app.application.scan_observations import (
 )
 from app.domain.camera_fields import (
     MAX_CATALOGUE_ENTRIES,
-    CameraField,
     name_key,
     stored_fields,
     stored_issues,
@@ -65,6 +66,7 @@ from app.infrastructure.models import (
     Batch,
     BatchFieldCatalog,
     EventReceipt,
+    Product,
     RejectRequest,
     ScanDecision,
     ScanHistory,
@@ -105,6 +107,10 @@ class ProcessedScan:
     # Accepted names that are not columns of the scan's Batch because its
     # catalogue was full (D14). Derived from stored data, so a replay agrees.
     uncatalogued_field_names: tuple[str, ...] = ()
+    # Phase 1.1G-M2. The stored snapshot of the operator fixed fields (D10):
+    # None when History was off (D16) or when none applied. Never re-resolved.
+    fixed_fields: list[dict[str, object]] | None = None
+    uncatalogued_fixed_field_names: tuple[str, ...] = ()
 
     @property
     def traceability_recorded(self) -> bool:
@@ -191,7 +197,20 @@ def process_in_transaction(session: Session, event: ScanEvent) -> ProcessedScan:
                 state=RejectState.PENDING.value,
             )
         )
+    fixed: list[dict[str, object]] = []
     if history_enabled:
+        # D7/D10/D16: the fixed fields in force, resolved here, in this
+        # transaction, by one statement (one consistent configuration state), and
+        # stored as an immutable snapshot. Never computed by a client; never
+        # stored while History is off; never part of the decision above.
+        product = session.get(Product, recorded.product_id)
+        assert product is not None  # the receipt's foreign key
+        fixed = [
+            field.stored()
+            for field in resolve_in_session(
+                session, factory_id=product.factory_id, product_id=product.id, batch_id=recorded.batch_id
+            )
+        ]
         # D6: the extra fields and issues are kept with the History row and
         # only with it. While History is off nothing of them is stored; the
         # receipt's fingerprint still binds them to the event ID.
@@ -206,12 +225,22 @@ def process_in_transaction(session: Session, event: ScanEvent) -> ProcessedScan:
                 camera_field_issues=(
                     stored_issues(event.camera_field_issues) if event.camera_field_issues else None
                 ),
+                fixed_fields=fixed or None,
             )
         )
     session.flush()
-    if history_enabled and recorded.batch_id is not None and event.camera_fields:
-        # Last, after every other write of this event (fixed lock order).
-        _discover_fields(session, recorded.batch_id, recorded.source_event_id, event.camera_fields)
+    if history_enabled and recorded.batch_id is not None:
+        # Last, after every other write of this event (fixed lock order). The
+        # two sources are separate catalogues (D8): CAMERA first, then FIXED.
+        if event.camera_fields:
+            _discover_fields(
+                session, recorded.batch_id, recorded.source_event_id,
+                [field.name for field in event.camera_fields], "CAMERA",
+            )
+        if fixed:
+            _discover_fields(
+                session, recorded.batch_id, recorded.source_event_id, [str(f["name"]) for f in fixed], "FIXED"
+            )
 
     processed = _load(session, recorded.source_event_id, replayed=False)
     assert processed is not None
@@ -228,9 +257,10 @@ def _profile_of(session: Session, recorded: RecordedObservation) -> BarcodeProfi
 
 
 def _discover_fields(
-    session: Session, batch_id: uuid.UUID, source_event_id: uuid.UUID, fields: tuple[CameraField, ...]
+    session: Session, batch_id: uuid.UUID, source_event_id: uuid.UUID, names: list[str], source: str
 ) -> None:
-    """Adds the names this Batch has not recorded before to its catalogue (Phase 1.1G-M1).
+    """Adds the names this Batch has not recorded before to its catalogue of
+    `source` (CAMERA since Phase 1.1G-M1, FIXED since M2; separate namespaces).
 
     The usual case - every name already known - reads one index range and
     takes no lock. Otherwise the Batch row is locked (FOR NO KEY UPDATE: it does
@@ -238,16 +268,16 @@ def _discover_fields(
     discoveries in one Batch run one at a time and the limit is counted
     exactly. New names are inserted in key order. Never updates or deletes.
     """
-    spelled = {name_key(field.name): field.name for field in fields}
-    known = _catalogued(session, batch_id, spelled)
+    spelled = {name_key(name): name for name in names}
+    known = _catalogued(session, batch_id, spelled, source)
     if known == set(spelled):
         return
     session.execute(select(Batch.id).where(Batch.id == batch_id).with_for_update(key_share=True))
-    known = _catalogued(session, batch_id, spelled)
+    known = _catalogued(session, batch_id, spelled, source)
     count = session.scalar(
         select(func.count())
         .select_from(BatchFieldCatalog)
-        .where(BatchFieldCatalog.batch_id == batch_id, BatchFieldCatalog.source == "CAMERA")
+        .where(BatchFieldCatalog.batch_id == batch_id, BatchFieldCatalog.source == source)
     )
     assert count is not None
     for key in sorted(set(spelled) - known):
@@ -258,7 +288,7 @@ def _discover_fields(
             insert(BatchFieldCatalog)
             .values(
                 batch_id=batch_id,
-                source="CAMERA",
+                source=source,
                 name_key=key,
                 display_name=spelled[key],
                 first_source_event_id=source_event_id,
@@ -270,12 +300,12 @@ def _discover_fields(
             count += 1
 
 
-def _catalogued(session: Session, batch_id: uuid.UUID, spelled: dict[str, str]) -> set[str]:
+def _catalogued(session: Session, batch_id: uuid.UUID, spelled: dict[str, str], source: str) -> set[str]:
     return set(
         session.scalars(
             select(BatchFieldCatalog.name_key).where(
                 BatchFieldCatalog.batch_id == batch_id,
-                BatchFieldCatalog.source == "CAMERA",
+                BatchFieldCatalog.source == source,
                 BatchFieldCatalog.name_key.in_(sorted(spelled)),
             )
         )
@@ -295,16 +325,15 @@ def _load(session: Session, source_event_id: uuid.UUID, *, replayed: bool) -> Pr
     fields: list[dict[str, object]] | None = None
     issues: list[dict[str, object]] | None = None
     uncatalogued: tuple[str, ...] = ()
+    fixed: list[dict[str, object]] | None = None
+    uncatalogued_fixed: tuple[str, ...] = ()
     if decision.history_recorded:
         history = session.get(ScanHistory, source_event_id)
         assert history is not None  # a History row exists exactly when history_recorded
-        fields, issues = history.camera_fields, history.camera_field_issues
-        if fields and receipt.batch_id is not None:
-            spelled = {name_key(str(field["name"])): str(field["name"]) for field in fields}
-            known = _catalogued(session, receipt.batch_id, spelled)
-            uncatalogued = tuple(
-                str(field["name"]) for field in fields if name_key(str(field["name"])) not in known
-            )
+        fields, issues, fixed = history.camera_fields, history.camera_field_issues, history.fixed_fields
+        if receipt.batch_id is not None:
+            uncatalogued = _uncatalogued(session, receipt.batch_id, fields, "CAMERA")
+            uncatalogued_fixed = _uncatalogued(session, receipt.batch_id, fixed, "FIXED")
     return ProcessedScan(
         source_event_id=receipt.source_event_id,
         result=ScanResult(decision.result),
@@ -322,7 +351,20 @@ def _load(session: Session, source_event_id: uuid.UUID, *, replayed: bool) -> Pr
         camera_fields=fields,
         camera_field_issues=issues,
         uncatalogued_field_names=uncatalogued,
+        fixed_fields=fixed,
+        uncatalogued_fixed_field_names=uncatalogued_fixed,
     )
+
+
+def _uncatalogued(
+    session: Session, batch_id: uuid.UUID, entries: list[dict[str, object]] | None, source: str
+) -> tuple[str, ...]:
+    """Stored names that are not columns of the Batch (its catalogue was full). Stable on replay."""
+    if not entries:
+        return ()
+    spelled = {name_key(str(entry["name"])): str(entry["name"]) for entry in entries}
+    known = _catalogued(session, batch_id, spelled, source)
+    return tuple(str(entry["name"]) for entry in entries if name_key(str(entry["name"])) not in known)
 
 
 def _reconcile(database: Database, event: ScanEvent) -> ProcessedScan | None:

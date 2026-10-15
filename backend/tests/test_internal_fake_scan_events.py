@@ -532,6 +532,9 @@ def test_new_event_is_201_and_a_replay_is_200(
         "camera_fields": None,
         "camera_field_issues": None,
         "uncatalogued_field_names": [],
+        # Phase 1.1G-M2 members: no fixed field applied.
+        "fixed_fields": None,
+        "uncatalogued_fixed_field_names": [],
     }
     assert again.json() == {**first.json(), "replayed": True}
     # The event reached the use case exactly as sent.

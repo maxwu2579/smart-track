@@ -21,6 +21,7 @@ internal sealed class ConsoleBackend : HttpMessageHandler
     private readonly List<Row> _batches = [];
     private readonly Dictionary<Guid, List<Version>> _profiles = [];
     private readonly HashSet<(Guid Batch, Guid Product)> _associations = [];
+    private readonly List<CustomFieldRow> _customFields = [];
 
     public StatefulBackend Scans { get; } = new();
 
@@ -87,6 +88,45 @@ internal sealed class ConsoleBackend : HttpMessageHandler
             var row = new Row(Guid.NewGuid(), factoryId, code, "");
             _batches.Add(row);
             return row.Id;
+        }
+    }
+
+    public Guid AddCustomField(Guid factoryId, string scope, Guid targetId, string name, string value, bool enabled = true)
+    {
+        lock (_gate)
+        {
+            var row = new CustomFieldRow(Guid.NewGuid(), factoryId, scope, targetId, name, value, enabled, 1);
+            _customFields.Add(row);
+            return row.Id;
+        }
+    }
+
+    public void ChangeCustomFieldExternally(Guid fieldId, string name, string value, bool? enabled = null)
+    {
+        lock (_gate)
+        {
+            var index = _customFields.FindIndex(field => field.Id == fieldId);
+            if (index < 0)
+            {
+                throw new ArgumentException("Unknown synthetic custom field.", nameof(fieldId));
+            }
+
+            var current = _customFields[index];
+            _customFields[index] = current with
+            {
+                Name = name,
+                Value = value,
+                Enabled = enabled ?? current.Enabled,
+                VersionNumber = current.VersionNumber + 1,
+            };
+        }
+    }
+
+    public void RemoveCustomField(Guid fieldId)
+    {
+        lock (_gate)
+        {
+            _customFields.RemoveAll(field => field.Id == fieldId);
         }
     }
 
@@ -199,6 +239,14 @@ internal sealed class ConsoleBackend : HttpMessageHandler
                 return get
                     ? Ok(_batches.Where(b => b.Parent == factoryId).OrderBy(b => b.Code, StringComparer.Ordinal).Select(Batch))
                     : post ? Create(request, _batches, factoryId, withName: false, Batch) : NotFound();
+            case ["factories", var id, "custom-fields"] when get && Guid.TryParse(id, out var customFieldFactoryId):
+                return _factories.All(factory => factory.Id != customFieldFactoryId)
+                    ? NotFound()
+                    : Ok(_customFields.Where(field => field.FactoryId == customFieldFactoryId)
+                        .OrderBy(field => field.Name, StringComparer.Ordinal).Select(CustomField));
+            case ["custom-fields", var fieldId, "versions"]
+                when post && Guid.TryParse(fieldId, out var customFieldId):
+                return ChangeCustomField(request, customFieldId);
             case ["products", var id, "barcode-profile"] when get && Guid.TryParse(id, out var productId):
                 if (_products.All(p => p.Id != productId))
                 {
@@ -314,6 +362,41 @@ internal sealed class ConsoleBackend : HttpMessageHandler
         return Json(201, Profile(productId, version));
     }
 
+    private HttpResponseMessage ChangeCustomField(SentRequest request, Guid fieldId)
+    {
+        var index = _customFields.FindIndex(field => field.Id == fieldId);
+        if (index < 0)
+        {
+            return NotFound();
+        }
+
+        var current = _customFields[index];
+        var body = request.Json;
+        var expected = body.GetProperty("expected_version").GetInt32();
+        if (expected != current.VersionNumber)
+        {
+            return BackendJson.Error(409, "stale_version", "The field changed after the version in this request.");
+        }
+
+        var name = body.GetProperty("name").GetString() ?? "";
+        var value = body.GetProperty("value").GetString() ?? "";
+        var enabled = body.GetProperty("enabled").GetBoolean();
+        if (name == current.Name && value == current.Value && enabled == current.Enabled)
+        {
+            return Json(200, CustomField(current));
+        }
+
+        var changed = current with
+        {
+            Name = name,
+            Value = value,
+            Enabled = enabled,
+            VersionNumber = current.VersionNumber + 1,
+        };
+        _customFields[index] = changed;
+        return Json(201, CustomField(changed));
+    }
+
     private static string Now => DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
 
     private static object Factory(Row row) => new { id = row.Id, code = row.Code, name = row.Name, created_at = Now };
@@ -322,6 +405,21 @@ internal sealed class ConsoleBackend : HttpMessageHandler
         new { id = row.Id, factory_id = row.Parent, code = row.Code, name = row.Name, created_at = Now };
 
     private static object Batch(Row row) => new { id = row.Id, factory_id = row.Parent, code = row.Code, created_at = Now };
+
+    private static object CustomField(CustomFieldRow field) => new
+    {
+        id = field.Id,
+        factory_id = field.FactoryId,
+        scope = field.Scope,
+        target_id = field.TargetId,
+        product_id = field.Scope == "PRODUCT" ? field.TargetId : (Guid?)null,
+        batch_id = field.Scope == "BATCH" ? field.TargetId : (Guid?)null,
+        name = field.Name,
+        value = field.Value,
+        enabled = field.Enabled,
+        version_number = field.VersionNumber,
+        created_at = Now,
+    };
 
     private static object Profile(Guid productId, Version version) => new
     {
@@ -352,6 +450,9 @@ internal sealed class ConsoleBackend : HttpMessageHandler
         }));
 
     private sealed record Row(Guid Id, Guid? Parent, string Code, string Name);
+
+    private sealed record CustomFieldRow(
+        Guid Id, Guid FactoryId, string Scope, Guid TargetId, string Name, string Value, bool Enabled, int VersionNumber);
 
     private sealed record Version(Guid Id, int Number, string MinimumScore, int ExpectedCount);
 }

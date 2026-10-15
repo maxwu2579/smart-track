@@ -15,6 +15,7 @@ from app import __version__
 from app.api.errors import ErrorResponse, register_error_handlers
 from app.api import (
     batches,
+    custom_fields,
     internal_fake_scan,
     internal_fake_scan_events,
     product_configuration,
@@ -73,6 +74,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_error_handlers(app)
     product_configuration.register_product_configuration_error_handlers(app)
     batches.register_batch_error_handlers(app)
+    custom_fields.register_custom_field_error_handlers(app)
     internal_fake_scan.register_internal_fake_scan_error_handlers(app)
     internal_fake_scan_events.register_internal_fake_scan_event_error_handlers(app)
     app.include_router(api_v1_router)
@@ -82,6 +84,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # loopback connections only (app.api.dependencies).
         app.include_router(product_configuration.router, prefix=API_V1_PREFIX)
         app.include_router(batches.router, prefix=API_V1_PREFIX)
+        # Phase 1.1G-M2 operator fixed fields: same restrictions as the configuration routes.
+        app.include_router(custom_fields.router, prefix=API_V1_PREFIX)
         if settings.internal_fake_scan_enabled:
             # Fake-only and opt-in. Settings refuse the flag in production, and
             # this branch is not reached there either.

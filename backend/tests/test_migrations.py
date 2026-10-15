@@ -40,7 +40,7 @@ def test_alembic_ini_holds_no_connection_url() -> None:
 def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     scripts = ScriptDirectory.from_config(alembic_config())
 
-    assert scripts.get_heads() == ["0006"]
+    assert scripts.get_heads() == ["0007"]
     assert scripts.get_bases() == ["0001"]
     assert scripts.get_revision("0001").down_revision is None
     assert scripts.get_revision("0002").down_revision == "0001"
@@ -48,14 +48,15 @@ def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     assert scripts.get_revision("0004").down_revision == "0003"
     assert scripts.get_revision("0005").down_revision == "0004"
     assert scripts.get_revision("0006").down_revision == "0005"
+    assert scripts.get_revision("0007").down_revision == "0006"
 
 
 def test_only_the_reviewed_tables_are_defined() -> None:
     # Factory, Product and profile versions (1.1B); Batch and its Product
     # association (1.1C); the global Barcode store and the event receipts
     # (1.1D); scan decisions, Reject Requests, Scan History and the History
-    # setting log (1.1E); the Batch field catalogue (1.1G-M1). No BarcodeRecord,
-    # device, fixed-field or export table.
+    # setting log (1.1E); the Batch field catalogue (1.1G-M1); operator fixed
+    # fields and their versions (1.1G-M2). No BarcodeRecord, device or export table.
     assert set(Base.metadata.tables) == {
         "factories",
         "products",
@@ -69,6 +70,8 @@ def test_only_the_reviewed_tables_are_defined() -> None:
         "scan_history",
         "history_setting_changes",
         "batch_field_catalog",
+        "custom_fields",
+        "custom_field_versions",
     }
 
 
@@ -110,10 +113,12 @@ def test_offline_upgrade_generates_sql_without_any_database() -> None:
         "scan_history",
         "history_setting_changes",
         "batch_field_catalog",
+        "custom_fields",
+        "custom_field_versions",
     ):
         assert f"CREATE TABLE {table} (" in sql
-    # Alembic's bookkeeping table and the twelve application tables; nothing else.
-    assert sql.count("CREATE TABLE") == 13
+    # Alembic's bookkeeping table and the fourteen application tables; nothing else.
+    assert sql.count("CREATE TABLE") == 15
     assert "DROP " not in sql
 
 
@@ -127,8 +132,8 @@ def test_profile_limits_are_required_and_have_no_default_in_the_schema() -> None
     assert "expected_camera_count INTEGER NOT NULL" in sql
     # The only column defaults are the creation and change timestamps. No
     # result, reason, state or History value is ever defaulted by the schema.
-    assert sql.count(" DEFAULT ") == 12
-    assert sql.count("created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 10
+    assert sql.count(" DEFAULT ") == 14
+    assert sql.count("created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 12
     assert sql.count("changed_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 1
     assert sql.count("first_seen_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 1
 
@@ -253,6 +258,7 @@ def test_scan_slice_revision_adds_four_tables_and_alters_nothing() -> None:
         "created_at",
         "camera_fields",
         "camera_field_issues",
+        "fixed_fields",
     }
     assert set(Base.metadata.tables["history_setting_changes"].columns.keys()) == {
         "id",
@@ -346,6 +352,67 @@ def test_offline_downgrade_of_the_camera_field_revision_touches_nothing_else() -
     for kept in ("global_barcodes", "event_receipts", "scan_decisions", "reject_requests", "batches"):
         assert f"DROP TABLE {kept}" not in sql
         assert f"ALTER TABLE {kept}" not in sql
+
+
+def test_fixed_field_revision_adds_two_tables_one_column_and_alters_nothing_else() -> None:
+    config = alembic_config()
+
+    command.upgrade(config, "0006:0007", sql=True)
+
+    sql = config.output_buffer.getvalue()
+    assert sql.count("CREATE TABLE") == 2
+    assert "CREATE TABLE custom_fields (" in sql
+    assert "CREATE TABLE custom_field_versions (" in sql
+    assert "ALTER TABLE scan_history ADD COLUMN fixed_fields JSONB;" in sql
+    assert "jsonb_typeof(fixed_fields) = 'array'" in sql
+    assert "UPDATE scan_history" not in sql
+    assert "DROP " not in sql
+    # Only scan_history is altered; revision 0006's catalogue is untouched.
+    assert sql.count("ALTER TABLE") == 2
+    assert "batch_field_catalog" not in sql
+
+
+def test_fixed_field_names_use_the_m1_c_collation_identity_and_one_enabled_name_per_target() -> None:
+    config = alembic_config()
+
+    command.upgrade(config, "0006:0007", sql=True)
+
+    sql = config.output_buffer.getvalue()
+    for table in ("custom_fields", "custom_field_versions"):
+        assert f'CONSTRAINT ck_{table}_name_key_folded CHECK (name_key = lower(name COLLATE "C"))' in sql
+        assert (
+            f"CONSTRAINT ck_{table}_name_syntax CHECK ((name COLLATE \"C\") ~ '^[A-Za-z][A-Za-z0-9_.-]{{0,63}}$')"
+            in sql
+        )
+        assert f"CONSTRAINT ck_{table}_name_not_reserved CHECK (name_key NOT IN (" in sql
+        assert f"CONSTRAINT ck_{table}_value_text CHECK (char_length(value) BETWEEN 1 AND 256" in sql
+    assert sql.count('name VARCHAR(64) COLLATE "C" NOT NULL') == 2
+    assert sql.count('name_key VARCHAR(64) COLLATE "C" NOT NULL') == 2
+    assert 'scope VARCHAR(8) COLLATE "C" NOT NULL' in sql
+    assert (
+        "CREATE UNIQUE INDEX uq_custom_fields_enabled_name ON custom_fields (scope, target_id, name_key)"
+        " WHERE enabled;" in sql
+    )
+    assert "FOREIGN KEY(product_id, factory_id) REFERENCES products (id, factory_id)" in sql
+    assert "FOREIGN KEY(batch_id, factory_id) REFERENCES batches (id, factory_id)" in sql
+    assert "CONSTRAINT ck_custom_fields_target_id_matches CHECK (target_id = COALESCE(batch_id, product_id, factory_id))" in sql
+    assert sql.count("lower(") == sql.count('lower(name COLLATE "C")') == 2
+    assert "citext" not in sql.lower()
+
+
+def test_offline_downgrade_of_the_fixed_field_revision_touches_nothing_else() -> None:
+    config = alembic_config()
+
+    command.downgrade(config, "0007:0006", sql=True)
+
+    sql = config.output_buffer.getvalue()
+    assert sql.count("DROP TABLE") == 2
+    assert "DROP TABLE custom_field_versions;" in sql
+    assert "DROP TABLE custom_fields;" in sql
+    assert "ALTER TABLE scan_history DROP COLUMN fixed_fields;" in sql
+    for kept in ("batch_field_catalog", "global_barcodes", "event_receipts", "scan_decisions", "reject_requests"):
+        assert f"DROP TABLE {kept}" not in sql
+    assert "camera_fields" not in sql
 
 
 def test_online_upgrade_refuses_to_run_without_a_database_url() -> None:

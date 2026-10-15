@@ -2,9 +2,10 @@
 Batch and its association with Products (Phase 1.1C), the global Barcode store
 and the minimal event receipts (Phase 1.1D), scan decisions, Reject Requests,
 Scan History and the History setting log (Phase 1.1E), the extra Camera fields
-of a History row and the Batch field catalogue (Phase 1.1G-M1).
+of a History row and the Batch field catalogue (Phase 1.1G-M1), operator fixed
+fields and their per-scan snapshot (Phase 1.1G-M2).
 
-The tables are created by Alembic revisions 0002 to 0006, never by the application.
+The tables are created by Alembic revisions 0002 to 0007, never by the application.
 
 A barcode profile version is written once and never changed or deleted: later
 scan records will store the ID of the version that evaluated them, and that
@@ -19,6 +20,7 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
+    text,
     BigInteger,
     Boolean,
     CheckConstraint,
@@ -324,6 +326,7 @@ class ScanHistory(Base):
         CheckConstraint(
             "jsonb_typeof(camera_field_issues) = 'array'", name="camera_field_issues_is_array"
         ),
+        CheckConstraint("jsonb_typeof(fixed_fields) = 'array'", name="fixed_fields_is_array"),
     )
 
     source_event_id: Mapped[uuid.UUID] = mapped_column(
@@ -342,6 +345,12 @@ class ScanHistory(Base):
     # none_as_null: Python None is SQL NULL here, never the JSON value null (the CHECKs refuse that).
     camera_fields: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
     camera_field_issues: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
+    # Phase 1.1G-M2, revision 0007. The operator fixed fields in force for this
+    # scan, resolved by the backend in the scan transaction (Batch > Product >
+    # Factory, D7) and never rewritten (D10): [{"name", "value", "scope",
+    # "custom_field_id", "version"}] in name-key order. NULL when none applied,
+    # for rows written before 0007, and never written while History is OFF (D16).
+    fixed_fields: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class BatchFieldCatalog(Base):
@@ -395,3 +404,101 @@ class HistorySettingChange(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean)
     changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# --- Operator fixed fields (Phase 1.1G-M2) -------------------------------------------
+
+_NAME_CHECKS = (
+    ("(name COLLATE \"C\") ~ '^[A-Za-z][A-Za-z0-9_.-]{0,63}$'", "name_syntax"),
+    ('name_key = lower(name COLLATE "C")', "name_key_folded"),
+    (
+        "name_key NOT IN ('timestamp', 'captured', 'factory', 'product', 'batch', 'barcode',"
+        " 'ocr', 'score', 'count', 'result', 'reasons')",
+        "name_not_reserved",
+    ),
+    # 1 to 256 characters (code points in a UTF-8 database), no C0/C1 control character.
+    ("char_length(value) BETWEEN 1 AND 256 AND (value COLLATE \"C\") !~ '[\\u0001-\\u001f\\u007f-\\u009f]'", "value_text"),
+    ("version_number >= 1", "version_number_positive"),
+)
+
+
+class CustomField(Base):
+    """An operator fixed field and its current state (Phase 1.1G-M2).
+
+    Scoped to a Factory, one of its Products or one of its Batches; the
+    composite foreign keys make a target of another Factory impossible.
+    `target_id` is the Factory, Product or Batch the field belongs to. Identity
+    of the name is the M1 rule: `name_key = lower(name COLLATE "C")`, every name
+    column COLLATE "C". Among enabled fields one name per target (unique index).
+
+    Every change is a new `custom_field_versions` row and moves `version_number`
+    forward; a change names the version it was made from, so a stale edit is
+    refused. Never deleted: a field is disabled instead.
+    """
+
+    __tablename__ = "custom_fields"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["product_id", "factory_id"],
+            ["products.id", "products.factory_id"],
+            name="fk_custom_fields_product_id_products",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["batch_id", "factory_id"],
+            ["batches.id", "batches.factory_id"],
+            name="fk_custom_fields_batch_id_batches",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint("scope IN ('FACTORY', 'PRODUCT', 'BATCH')", name="scope_known"),
+        CheckConstraint(
+            "(scope = 'FACTORY' AND product_id IS NULL AND batch_id IS NULL)"
+            " OR (scope = 'PRODUCT' AND product_id IS NOT NULL AND batch_id IS NULL)"
+            " OR (scope = 'BATCH' AND batch_id IS NOT NULL AND product_id IS NULL)",
+            name="scope_target",
+        ),
+        CheckConstraint("target_id = COALESCE(batch_id, product_id, factory_id)", name="target_id_matches"),
+        *(CheckConstraint(sql, name=name) for sql, name in _NAME_CHECKS),
+        Index(
+            "uq_custom_fields_enabled_name",
+            "scope",
+            "target_id",
+            "name_key",
+            unique=True,
+            postgresql_where=text("enabled"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    factory_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("factories.id", ondelete="RESTRICT"))
+    scope: Mapped[str] = mapped_column(String(8, collation="C"))
+    product_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    target_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    name: Mapped[str] = mapped_column(String(64, collation="C"))
+    name_key: Mapped[str] = mapped_column(String(64, collation="C"))
+    value: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(Boolean)
+    version_number: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CustomFieldVersion(Base):
+    """One state of a fixed field, written once and never changed (Phase 1.1G-M2).
+
+    Version 1 is the creation. A snapshot names the field and version it took
+    its value from; this row keeps what that version was.
+    """
+
+    __tablename__ = "custom_field_versions"
+    __table_args__ = tuple(CheckConstraint(sql, name=name) for sql, name in _NAME_CHECKS)
+
+    custom_field_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("custom_fields.id", ondelete="RESTRICT"), primary_key=True
+    )
+    version_number: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64, collation="C"))
+    name_key: Mapped[str] = mapped_column(String(64, collation="C"))
+    value: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(Boolean)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

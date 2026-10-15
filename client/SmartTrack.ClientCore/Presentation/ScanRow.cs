@@ -31,7 +31,8 @@ public sealed record ScanRow(
     string Dispatch,
     string Detail,
     string Fields = "",
-    string Traceability = "")
+    string Traceability = "",
+    string FixedFields = "")
 {
     /// <summary>The live warning while History is OFF (owner decision D6). Wording PROPOSED.</summary>
     public const string NotRecordedWhileHistoryOff =
@@ -103,7 +104,42 @@ public sealed record ScanRow(
             outcome.Observation, status, text,
             string.Join(", ", response.Reasons.Select(ReasonText)),
             DispatchText(outcome.Dispatch),
-            string.Join(" ", details)) with { Traceability = TraceabilityText(outcome.Observation, response) };
+            string.Join(" ", details)) with
+        {
+            Traceability = TraceabilityText(outcome.Observation, response),
+            FixedFields = FixedText(response),
+        };
+    }
+
+    /// <summary>
+    /// The operator fixed fields the backend recorded with this scan (Phase 1.1G-M2),
+    /// as text: <c>Brand=Special; Line=A</c>. Empty when none were recorded.
+    /// </summary>
+    public static string FixedText(ScanEventResponse response)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+        return string.Join("; ", (response.FixedFields ?? []).Select(field => $"{field.Name}={field.Value}"));
+    }
+
+    /// <summary>
+    /// The traceability column of a row, every value labelled by its source (owner
+    /// decision D8): <c>CAMERA: SAP=1; Brand=X | FIXED: Brand=Y</c>, then any warning.
+    /// </summary>
+    public string TraceabilityColumn()
+    {
+        var parts = new List<string>();
+        if (Fields.Length > 0)
+        {
+            parts.Add($"CAMERA: {Fields}");
+        }
+
+        if (FixedFields.Length > 0)
+        {
+            parts.Add($"FIXED: {FixedFields}");
+        }
+
+        var values = string.Join(" | ", parts);
+        return string.Join(" ", new[] { values, Traceability }.Where(text => text.Length > 0));
     }
 
     /// <summary>The accepted extra fields as text, in position order: <c>SAP=00114503; Model=100 Plus</c>.</summary>

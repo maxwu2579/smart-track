@@ -1,4 +1,4 @@
-# Smart Track V2 — Phase 1.1G Implementation Contract: Dynamic Traceability (M1: Camera fields)
+# Smart Track V2 — Phase 1.1G Implementation Contract: Dynamic Traceability (M1: Camera fields, M2: fixed fields)
 
 > 2026-10-15 (Asia/Shanghai) · Implementation contract linked from the [MVP Requirements](SMART_TRACK_V2_MVP_REQUIREMENTS.md) (revision 1.6, section 22). Builds on the [Phase 1.1F contract](SMART_TRACK_V2_PHASE_1_1F_CONTRACT.md) and the 1.1D/1.1E contracts, which stay in force unchanged.<br>
 > The MVP Requirements stay authoritative for business rules. Where the two disagree, the MVP Requirements win.<br>
@@ -8,7 +8,7 @@
 
 ## 1. Scope
 
-Phase 1.1G adds dynamic traceability in four milestones: **M1** Camera fields parsing and persistence (this contract, implemented), **M2** operator fixed-value fields and their per-scan snapshots, **M3** Batch-specific History and Excel export, **M4** complete Fake end-to-end and regression acceptance. M2 to M4 are not implemented; M2 stays in scope.
+Phase 1.1G adds dynamic traceability in four milestones: **M1** Camera fields parsing and persistence (ACCEPTED WITH NOTES, commit `0e3a387`), **M2** operator fixed-value fields and their per-scan snapshots (section 10, implemented, awaiting independent review), **M3** Batch-specific History and Excel export, **M4** complete Fake end-to-end and regression acceptance. M3 and M4 are not implemented.
 
 M1 delivers: a synthetic Camera `Key=Value` line format parsed in the Windows client; mapping of `OCR`, `Score`, `Count` to the existing core scan; accepted extra fields and parser issues transmitted, fingerprinted, stored with History ON and catalogued per Batch; and the live incomplete-traceability feedback on the Fake Console.
 
@@ -95,3 +95,38 @@ Byte encoding (UTF-8 assumed), CR handling, the wire form of an empty OCR (`OCR=
 ## 9. Tests
 
 Backend: `tests/test_camera_fields.py` (shared vectors, request contract, 422 without echo, fingerprint v2/v3, L-07 static check), `tests/test_camera_fields_integration.py` (persistence, History OFF, RED with malformed extras, replay and conflicts, reconciliation, case identity, scope and order, route, L-01 to L-05, deterministic concurrency C-04, C-05, C-07), migration tests for `0006`. Client: `CameraLineParserTests` (shared vectors, format, faults, issues, limits, 4096-byte framing, Turkish culture), `CameraTraceabilityTests` (Console, transport, History OFF warning, consistency gate, lost answer, once-only dispatch), `CameraTraceabilityIntegrationTests` (real backend and PostgreSQL). Shared vectors: `tests/shared/camera_field_vectors.json`. L-08 belongs to M2; L-09 (a second database with a Turkish default) was not run.
+
+## 10. M2: Operator fixed-value fields (implemented, awaiting review)
+
+### 10.1 Owner decisions (CONFIRMED)
+
+| # | Decision |
+|---|---|
+| D7 | The same logical name (ASCII-folded identity) at several scopes resolves **Batch > Product > Factory**; exactly one effective FIXED value per name. Camera fields are not affected |
+| D8 | Camera fields and fixed fields are separate namespaces: neither overwrites the other; both are kept with History ON; source identity is kept in storage (`camera_fields` / `fixed_fields`, catalogue `source`), APIs and the window (`CAMERA:` / `FIXED:`) |
+| D9 | The Windows Console refuses fixed-field edits while its production session runs. A rule of that window, not a backend lock: other authorised clients may change the configuration at any time; every scan records what applied to it |
+| D10 | A recorded snapshot (names and values) is never rewritten. Edit, rename, disable apply to later scans only |
+| D16 | With History ON, every recorded scan — PASS, RED and NO_READ — stores its snapshot. FAULT and UNCONFIRMED create none (a FAULT is never sent; an UNCONFIRMED scan is whatever the backend did or did not record). With History OFF no snapshot is stored; every mandatory record is kept |
+
+### 10.2 Configuration (migration `0007`)
+
+- `custom_fields`: id, factory, scope (`FACTORY`/`PRODUCT`/`BATCH`), product or batch (composite foreign keys to the same Factory), `target_id` (= the Factory, Product or Batch; CHECK), `name`, `name_key`, `value`, `enabled`, `version_number`. Name rule and identity exactly as M1 (`COLLATE "C"`, CHECK `name_key = lower(name COLLATE "C")`, syntax CHECK under `"C"`); reserved names `timestamp captured factory product batch barcode ocr score count result reasons` refused (CHECK on the key); value 1–256 characters, no control characters (CHECK under `"C"`). Partial unique index `(scope, target_id, name_key) WHERE enabled`: one enabled field per name per target, enforced by PostgreSQL.
+- `custom_field_versions`: every state, append-only (version 1 = creation). A snapshot names the field and version it took its value from.
+- Never deleted: a field is disabled (a new version). A disabled field frees its name; enabling it again while another enabled field holds the name is a 409.
+- A change names `expected_version`; the row is locked for the change; a different current version is `409 stale_version` and writes nothing, so a repeated change can never apply twice. A change equal to the current state is `200` and writes nothing.
+
+### 10.3 Resolution and snapshot (scan transaction)
+
+`app.application.custom_fields.resolve_in_session` is the only rule. With History ON, the scan transaction reads, in **one SELECT**, the enabled fields of the scan's Factory, of its Product and (if any) of its Batch, keeps the most specific per name key (D7) and stores them in `scan_history.fixed_fields` (`[{"name","value","scope","custom_field_id","version"}]`, name-key order), then adds new names to the Batch catalogue under source `FIXED` (separate from `CAMERA`, same 64-entry limit, same Batch lock and key order). One statement reads one committed state, so a scan never sees a mixture of an edit in progress: it sees all of the state before the edit's commit, or all of it after. A scan does not wait for an open configuration change. Nothing is resolved by the client; the snapshot is server-derived and not part of the fingerprint (v2/v3 unchanged); a replay returns the stored snapshot and never resolves again. A failed scan transaction leaves no snapshot and no catalogue entry. Fixed fields never reach `evaluate()` or the Reject logic.
+
+### 10.4 API (configuration routes: not in production, loopback only)
+
+`GET/POST /api/v1/factories/{factory_id}/custom-fields` (create: `{scope, target_id, name, value}` → 201; 404 unknown target; 409 `target_factory_mismatch`, 409 `duplicate_field_name`; 422 invalid, never echoing the value), `POST /api/v1/custom-fields/{id}/versions` (`{expected_version, name, value, enabled}` → 201 new version, 200 no change, 409 `stale_version`/`duplicate_field_name`, 404), `GET /api/v1/custom-fields/{id}/versions`, `GET /api/v1/products/{id}/effective-fields?batch_id=` (the same resolution a scan uses). Scan response: `fixed_fields` (stored snapshot or null) and `uncatalogued_fixed_field_names`. The client gate refuses a null element in either, and any fixed field echoed while `traceability_recorded` is false.
+
+### 10.5 Windows
+
+A **Fixed Fields** tab: the fields of the selected Factory, its Products and its Batches (scope, target, name, value, state, version); add (scope, target, name, value); change value or name; disable / enable; reload; the effective fields for the Console's Product and Batch (from the backend). Read-only while this window runs production (D9), with the reason shown. A create or change is sent once; after an unknown outcome the list is cleared and read again, so nothing is shown as saved when that is not known (`FixedFieldEditor`). An unknown fixed-field save does not block Start: fixed fields take no part in PASS/RED or in a Reject, and every scan records what applied. The live results column shows `CAMERA: … | FIXED: …`.
+
+### 10.6 Tests
+
+Backend: `tests/test_custom_fields.py` (validation, reserved names, 422 without echo), `tests/test_custom_fields_integration.py` (precedence incl. the owner's example, multi-Product Batch, isolation, no-Batch scan, preview; Camera/Fixed separation and catalogues; edit/rename/disable immutability with versions; History ON PASS/RED/NO_READ and OFF; decisions unchanged; replay after a change; NO_READ replay; scan during an open two-field change; concurrent scans; concurrent edits (one stale); concurrent create of SAP/sap; rollback; scope/target and cross-Factory refusals; conflicts; L-08 Turkish collation; schema CHECKs; persistence across connections; HTTP round trip), migration tests for `0007`. Client: `FixedFieldsTests` (RUNNING restriction, Stop, unknown create, snapshot gate, row labels), `FixedFieldsIntegrationTests` (real backend: three scopes and Camera/Fixed separation, immutability after a rename, stale edit from another window, lost create answer, History OFF and NO_READ, persistence).

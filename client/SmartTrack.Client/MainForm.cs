@@ -36,7 +36,8 @@ public partial class MainForm : Form
         ProductionConsole console,
         ProductionConsoleView consoleView,
         ProductProfilesView profilesView,
-        BatchesView batchesView)
+        BatchesView batchesView,
+        FixedFieldsView fixedFieldsView)
     {
         _healthClient = healthClient;
         _logStatus = logStatus;
@@ -49,6 +50,10 @@ public partial class MainForm : Form
         Host(consolePage, consoleView);
         Host(profilesPage, profilesView);
         Host(batchesPage, batchesView);
+        // Phase 1.1G-M2: operator fixed fields, a fourth tab.
+        var fixedFieldsPage = new TabPage { Name = "fixedFieldsPage", Text = "Fixed Fields", UseVisualStyleBackColor = true };
+        tabs.Controls.Add(fixedFieldsPage);
+        Host(fixedFieldsPage, fixedFieldsView);
         if (!_options.FakeScanEnabled)
         {
             bannerLabel.BackColor = SystemColors.Control;

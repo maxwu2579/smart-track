@@ -95,7 +95,7 @@ public sealed class ProductionConsoleView : OperatorView
         _resultsList = NewList(
             ("Captured (UTC)", 100), ("Barcode", 130), ("Score", 55), ("Count", 50), ("Status", 100),
             ("RED reasons", 150), ("Reject Request / dispatch", 330), ("Product / Batch", 170), ("Detail", 420),
-            ("Camera fields / traceability", 520));
+            ("Camera / fixed fields / traceability", 560));
         _warningsList = NewList(
             ("Created (UTC)", 150), ("Barcode", 130), ("RED reasons", 170), ("State", 115), ("Warning", 140),
             ("Source event ID", 260));
@@ -449,7 +449,7 @@ public sealed class ProductionConsoleView : OperatorView
         item.SubItems.Clear();
         item.Text = row.Time.UtcDateTime.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
         // The status is always written out; the colour only repeats it (P-20: colours provisional).
-        var traceability = string.Join(" ", new[] { row.Fields, row.Traceability }.Where(text => text.Length > 0));
+        var traceability = row.TraceabilityColumn();
         item.SubItems.AddRange(
             [row.Barcode, row.Score, row.Count, row.StatusText, row.Reasons, row.Dispatch, context, row.Detail, traceability]);
         item.BackColor = row.Status switch

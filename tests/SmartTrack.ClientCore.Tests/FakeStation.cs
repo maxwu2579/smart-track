@@ -122,6 +122,7 @@ internal sealed class FakeStation
         SaveGuard = new ProfileSaveGuard(StateLock, TimeProvider.System, files);
         Console = new ProductionConsole(Api, Camera, Processor, SaveGuard);
         Editor = new ConfigurationEditor(Api, Console, SaveGuard);
+        FixedFields = new FixedFieldEditor(Api, Console);
     }
 
     public BackendLink Link { get; }
@@ -134,6 +135,7 @@ internal sealed class FakeStation
     public RejectWarningsList Warnings { get; }
     public ProductionConsole Console { get; }
     public ConfigurationEditor Editor { get; }
+    public FixedFieldEditor FixedFields { get; }
     public ProfileSaveGuard SaveGuard { get; }
     public StateDirectoryLock StateLock { get; }
 
