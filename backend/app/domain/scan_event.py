@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
 
+from app.domain.camera_fields import CameraField, CameraFieldIssue, validate_camera_fields
 from app.domain.scan_observation import (
     BarcodeClaim,
     InvalidObservationValueError,
@@ -28,6 +29,10 @@ from app.domain.scan_observation import (
 # time, and its own version keeps the two kinds of event from ever being taken
 # for a replay of each other.
 SCAN_EVENT_FINGERPRINT_VERSION = 2
+# Phase 1.1G-M1: an event that carries extra Camera fields or parser issues. An
+# event without either keeps version 2 exactly, so earlier events and clients
+# are unaffected; the two versions never replay each other.
+SCAN_EVENT_WITH_CAMERA_FIELDS_FINGERPRINT_VERSION = 3
 
 
 class ScanResult(StrEnum):
@@ -74,19 +79,50 @@ class ScanEvent:
 
     observation: ScanObservation
     captured_at: datetime
+    # Traceability only: never evaluated. Position order; empty when nothing was sent.
+    camera_fields: tuple[CameraField, ...] = ()
+    camera_field_issues: tuple[CameraFieldIssue, ...] = ()
 
     @classmethod
-    def create(cls, *, captured_at: object, **observation: object) -> "ScanEvent":
+    def create(
+        cls,
+        *,
+        captured_at: object,
+        camera_fields: object = None,
+        camera_field_issues: object = None,
+        **observation: object,
+    ) -> "ScanEvent":
+        fields, issues = validate_camera_fields(camera_fields, camera_field_issues)
         return cls(
             observation=ScanObservation.create(**observation),  # type: ignore[arg-type]
             captured_at=validate_captured_at(captured_at),
+            camera_fields=fields,
+            camera_field_issues=issues,
         )
 
+    @property
+    def fingerprint_version(self) -> int:
+        if self.camera_fields or self.camera_field_issues:
+            return SCAN_EVENT_WITH_CAMERA_FIELDS_FINGERPRINT_VERSION
+        return SCAN_EVENT_FINGERPRINT_VERSION
+
     def fingerprint(self) -> str:
-        """SHA-256 of the meaningful content, as 64 lower-case hex digits (version 2)."""
-        content = self.observation.canonical_content()
+        """SHA-256 of the meaningful content, as 64 lower-case hex digits.
+
+        Version 2: the observation and the capture time. Version 3 adds the
+        accepted extra fields and the issues, each as a list in position order
+        (`[position, name, value]` and `[position, name or null, code]`); names
+        and values exactly as received. Object members are sorted; list order is
+        the position order, which the contract requires the sender to keep.
+        """
+        content: dict[str, object] = self.observation.canonical_content()
         # One instant has one form, whatever offset it was written with.
         content["captured_at"] = self.captured_at.astimezone(UTC).isoformat(timespec="microseconds")
+        if self.fingerprint_version == SCAN_EVENT_WITH_CAMERA_FIELDS_FINGERPRINT_VERSION:
+            content["camera_fields"] = [[f.position, f.name, f.value] for f in self.camera_fields]
+            content["camera_field_issues"] = [
+                [i.position, i.name, i.code.value] for i in self.camera_field_issues
+            ]
         canonical = json.dumps(content, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("ascii")).hexdigest()
 

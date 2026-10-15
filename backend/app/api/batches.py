@@ -127,6 +127,40 @@ def list_batch_products(batch_id: uuid.UUID, database: Database = Depends(get_da
     return use_cases.list_batch_products(database, batch_id)
 
 
+class BatchFieldResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    source: str
+    name_key: str
+    display_name: str
+    ordinal: int
+    first_seen_at: datetime
+
+
+class BatchFieldsResponse(BaseModel):
+    """The extra-field columns of a Batch (Phase 1.1G-M1), in display order.
+
+    `column_set_version` is the highest ordinal listed (null when there is none):
+    a later page or export can be pinned to exactly these columns.
+    """
+
+    items: list[BatchFieldResponse]
+    column_set_version: int | None
+
+
+@router.get(
+    "/batches/{batch_id}/fields",
+    response_model=BatchFieldsResponse,
+    responses={**_NOT_FOUND, **_UNAVAILABLE},
+)
+def list_batch_fields(batch_id: uuid.UUID, database: Database = Depends(get_database)) -> Any:
+    items = use_cases.list_batch_fields(database, batch_id)
+    return {
+        "items": [BatchFieldResponse.model_validate(item) for item in items],
+        "column_set_version": max((item.ordinal for item in items), default=None),
+    }
+
+
 @router.get(
     "/products/{product_id}/batches",
     response_model=list[BatchResponse],

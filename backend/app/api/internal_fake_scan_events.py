@@ -29,6 +29,7 @@ from pydantic import (
     AwareDatetime,
     BaseModel,
     ConfigDict,
+    Field,
     StrictBool,
     StrictInt,
     StrictStr,
@@ -70,6 +71,23 @@ class _Response(BaseModel):
 # --- scan events -----------------------------------------------------------
 
 
+class CameraFieldItem(_Request):
+    """An accepted extra Camera field (Phase 1.1G-M1): traceability text, never evaluated."""
+
+    position: StrictInt
+    name: StrictStr
+    value: StrictStr
+
+
+class CameraFieldIssueItem(_Request):
+    """A segment the client could not use as a field: never its value (Phase 1.1G-M1)."""
+
+    position: StrictInt
+    # Present (possibly null): null when the segment had no safe name.
+    name: StrictStr | None
+    code: StrictStr
+
+
 class ScanEventCreate(_Request):
     # Every field but the Batch is required. Nothing has a default: no Product
     # is assumed, no measurement is filled in and no result can be supplied.
@@ -82,6 +100,11 @@ class ScanEventCreate(_Request):
     camera_count: StrictInt
     # Must carry a UTC offset.
     captured_at: AwareDatetime
+    # Optional (Phase 1.1G-M1). Absent, null and [] all mean "none": such an
+    # event keeps the version-2 fingerprint of Phase 1.1F exactly. The full
+    # contract (positions, names, codes, limits) is app.domain.camera_fields.
+    camera_fields: list[CameraFieldItem] | None = Field(default=None, max_length=32)
+    camera_field_issues: list[CameraFieldIssueItem] | None = Field(default=None, max_length=32)
 
     @field_validator("camera_score", mode="before")
     @classmethod
@@ -120,6 +143,29 @@ class ScanEventResponse(_Response):
     reject_request: RejectRequestResponse | None
     recorded_at: datetime
     replayed: bool
+    # Phase 1.1G-M1. True exactly when history_recorded: the lists below are
+    # what was stored with the History row. Null with History OFF (D6) and
+    # when the event carried none; a replay returns the same.
+    traceability_recorded: bool
+    camera_fields: list["CameraFieldView"] | None
+    camera_field_issues: list["CameraFieldIssueView"] | None
+    # Accepted names that are not columns of the Batch: its catalogue is full.
+    uncatalogued_field_names: list[str]
+
+
+class CameraFieldView(BaseModel):
+    position: int
+    name: str
+    value: str
+
+
+class CameraFieldIssueView(BaseModel):
+    position: int
+    name: str | None
+    code: str
+
+
+ScanEventResponse.model_rebuild()
 
 
 @router.post(
@@ -165,6 +211,9 @@ def process_scan_event(
                     "result": processed.result.value,
                     "reasons": [reason.value for reason in processed.reasons],
                     "history_recorded": processed.history_recorded,
+                    # Counts only: no Camera field name, value or line is ever logged (D13).
+                    "camera_field_count": len(event.camera_fields),
+                    "camera_field_issue_count": len(event.camera_field_issues),
                 }
             },
         )

@@ -1,9 +1,10 @@
 """ORM models: Factory, Product, versioned Product Barcode Profile (Phase 1.1B),
 Batch and its association with Products (Phase 1.1C), the global Barcode store
 and the minimal event receipts (Phase 1.1D), scan decisions, Reject Requests,
-Scan History and the History setting log (Phase 1.1E).
+Scan History and the History setting log (Phase 1.1E), the extra Camera fields
+of a History row and the Batch field catalogue (Phase 1.1G-M1).
 
-The tables are created by Alembic revisions 0002 to 0005, never by the application.
+The tables are created by Alembic revisions 0002 to 0006, never by the application.
 
 A barcode profile version is written once and never changed or deleted: later
 scan records will store the ID of the version that evaluated them, and that
@@ -319,6 +320,10 @@ class ScanHistory(Base):
     __tablename__ = "scan_history"
     __table_args__ = (
         CheckConstraint(f"char_length(barcode) <= {BARCODE_MAX_LENGTH}", name="barcode_length"),
+        CheckConstraint("jsonb_typeof(camera_fields) = 'array'", name="camera_fields_is_array"),
+        CheckConstraint(
+            "jsonb_typeof(camera_field_issues) = 'array'", name="camera_field_issues_is_array"
+        ),
     )
 
     source_event_id: Mapped[uuid.UUID] = mapped_column(
@@ -330,6 +335,53 @@ class ScanHistory(Base):
     camera_count: Mapped[int] = mapped_column(Integer)
     captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Phase 1.1G-M1, revision 0006. The accepted extra Camera fields
+    # ([{"position", "name", "value"}], values as text) and the parser issues
+    # ([{"position", "name", "code"}], never a value), in position order. NULL
+    # when the event carried neither, and for every row written before 0006.
+    # none_as_null: Python None is SQL NULL here, never the JSON value null (the CHECKs refuse that).
+    camera_fields: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
+    camera_field_issues: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
+
+
+class BatchFieldCatalog(Base):
+    """The extra-field names recorded for a Batch: the columns of that Batch (Phase 1.1G-M1).
+
+    One row per name per Batch and source, added by the scan transaction that
+    first records the name with History ON, and never changed or deleted.
+
+    Identity is case-insensitive and does not depend on the database locale:
+    `name_key` is `lower(display_name COLLATE "C")` (ASCII A-Z to a-z only; a
+    Turkish locale cannot turn `I` into `ı` here), every name column is
+    COLLATE "C", and the primary key is the uniqueness rule. `display_name` is
+    the spelling of the first committed discovery; `ordinal` orders the columns.
+    At most 64 rows per Batch and source (D14), counted under a lock on the
+    Batch row. The `FIXED` source is reserved for operator fields (M2).
+    """
+
+    __tablename__ = "batch_field_catalog"
+    __table_args__ = (
+        CheckConstraint("source IN ('CAMERA', 'FIXED')", name="source_known"),
+        CheckConstraint(
+            "(display_name COLLATE \"C\") ~ '^[A-Za-z][A-Za-z0-9_.-]{0,63}$'",
+            name="display_name_syntax",
+        ),
+        CheckConstraint('name_key = lower(display_name COLLATE "C")', name="name_key_folded"),
+    )
+
+    batch_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("batches.id", ondelete="RESTRICT"), primary_key=True
+    )
+    source: Mapped[str] = mapped_column(String(8, collation="C"), primary_key=True)
+    name_key: Mapped[str] = mapped_column(String(64, collation="C"), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(64, collation="C"))
+    ordinal: Mapped[int] = mapped_column(BigInteger, Identity(always=True), unique=True)
+    first_source_event_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("event_receipts.source_event_id", ondelete="RESTRICT")
+    )
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
 
 class HistorySettingChange(Base):

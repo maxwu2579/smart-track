@@ -324,13 +324,21 @@ internal static class BackendJson
         claim ??= result == "NO_READ" ? "NOT_APPLICABLE"
             : reasons.Contains("DUPLICATE") ? "DUPLICATE" : "FIRST_OCCURRENCE";
         var reject = rejectState is null ? "null" : Reject(id, rejectState, attempt, barcode, reasons);
+        // Phase 1.1G-M1: the lists are echoed exactly when History keeps them, as the backend does.
+        string Echo(string name) =>
+            history && sent.TryGetProperty(name, out var list) && list.ValueKind == JsonValueKind.Array && list.GetArrayLength() > 0
+                ? list.GetRawText()
+                : "null";
         return $$"""
             {"source_event_id":"{{id}}","result":"{{result}}","reasons":[{{reasons}}],
              "barcode_claim":"{{claim}}","product_id":{{sent.GetProperty("product_id").GetRawText()}},
              "batch_id":{{sent.GetProperty("batch_id").GetRawText()}},
              "profile_version_id":"{{Profile}}","min_camera_score":"50.00","expected_camera_count":12,
              "history_recorded":{{(history ? "true" : "false")}},"reject_request":{{reject}},
-             "recorded_at":"2026-10-13T08:15:02.418000Z","replayed":{{(replayed ? "true" : "false")}}}
+             "recorded_at":"2026-10-13T08:15:02.418000Z","replayed":{{(replayed ? "true" : "false")}},
+             "traceability_recorded":{{(history ? "true" : "false")}},
+             "camera_fields":{{Echo("camera_fields")}},"camera_field_issues":{{Echo("camera_field_issues")}},
+             "uncatalogued_field_names":[]}
             """;
     }
 

@@ -6,7 +6,9 @@ One transaction decides and records everything about an event, or nothing:
    called inside this transaction; the claim is never committed on its own);
 2. the scan decision, evaluated with the profile version that the receipt fixed;
 3. for a RED decision, one Reject Request in state PENDING;
-4. while History is on, one Scan History row.
+4. while History is on, one Scan History row, with the event's extra Camera
+   fields and parser issues (Phase 1.1G-M1), and the Batch field catalogue
+   entries for names that Batch has not recorded before.
 
 The same event sent again returns what was committed: the original decision, the
 original profile version and its limits. Nothing is evaluated again and nothing
@@ -26,6 +28,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -36,8 +40,14 @@ from app.application.scan_observations import (
     RecordedObservation,
     claim_in_transaction,
 )
+from app.domain.camera_fields import (
+    MAX_CATALOGUE_ENTRIES,
+    CameraField,
+    name_key,
+    stored_fields,
+    stored_issues,
+)
 from app.domain.scan_event import (
-    SCAN_EVENT_FINGERPRINT_VERSION,
     RedReason,
     RejectState,
     ScanEvent,
@@ -52,6 +62,8 @@ from app.infrastructure.database import (
 )
 from app.infrastructure.models import (
     BarcodeProfileVersion,
+    Batch,
+    BatchFieldCatalog,
     EventReceipt,
     RejectRequest,
     ScanDecision,
@@ -86,6 +98,18 @@ class ProcessedScan:
     reject_request: RejectRequestView | None
     recorded_at: datetime
     replayed: bool
+    # Phase 1.1G-M1. Exactly the stored lists: None when History was off for
+    # this scan or when the event carried none. Never evaluated.
+    camera_fields: list[dict[str, object]] | None = None
+    camera_field_issues: list[dict[str, object]] | None = None
+    # Accepted names that are not columns of the scan's Batch because its
+    # catalogue was full (D14). Derived from stored data, so a replay agrees.
+    uncatalogued_field_names: tuple[str, ...] = ()
+
+    @property
+    def traceability_recorded(self) -> bool:
+        # The lists are kept exactly when the History row is.
+        return self.history_recorded
 
 
 def process_scan_event(database: Database, event: ScanEvent) -> ProcessedScan:
@@ -126,7 +150,7 @@ def process_in_transaction(session: Session, event: ScanEvent) -> ProcessedScan:
     recorded = claim_in_transaction(
         session,
         observation,
-        fingerprint_version=SCAN_EVENT_FINGERPRINT_VERSION,
+        fingerprint_version=event.fingerprint_version,
         fingerprint=event.fingerprint(),
     )
     if recorded.replayed:
@@ -168,6 +192,9 @@ def process_in_transaction(session: Session, event: ScanEvent) -> ProcessedScan:
             )
         )
     if history_enabled:
+        # D6: the extra fields and issues are kept with the History row and
+        # only with it. While History is off nothing of them is stored; the
+        # receipt's fingerprint still binds them to the event ID.
         session.add(
             ScanHistory(
                 source_event_id=recorded.source_event_id,
@@ -175,9 +202,16 @@ def process_in_transaction(session: Session, event: ScanEvent) -> ProcessedScan:
                 camera_score=observation.camera_score,
                 camera_count=observation.camera_count,
                 captured_at=event.captured_at,
+                camera_fields=stored_fields(event.camera_fields) if event.camera_fields else None,
+                camera_field_issues=(
+                    stored_issues(event.camera_field_issues) if event.camera_field_issues else None
+                ),
             )
         )
     session.flush()
+    if history_enabled and recorded.batch_id is not None and event.camera_fields:
+        # Last, after every other write of this event (fixed lock order).
+        _discover_fields(session, recorded.batch_id, recorded.source_event_id, event.camera_fields)
 
     processed = _load(session, recorded.source_event_id, replayed=False)
     assert processed is not None
@@ -193,8 +227,63 @@ def _profile_of(session: Session, recorded: RecordedObservation) -> BarcodeProfi
     return profile
 
 
+def _discover_fields(
+    session: Session, batch_id: uuid.UUID, source_event_id: uuid.UUID, fields: tuple[CameraField, ...]
+) -> None:
+    """Adds the names this Batch has not recorded before to its catalogue (Phase 1.1G-M1).
+
+    The usual case - every name already known - reads one index range and
+    takes no lock. Otherwise the Batch row is locked (FOR NO KEY UPDATE: it does
+    not conflict with the FOR KEY SHARE the receipt's foreign key holds), so
+    discoveries in one Batch run one at a time and the limit is counted
+    exactly. New names are inserted in key order. Never updates or deletes.
+    """
+    spelled = {name_key(field.name): field.name for field in fields}
+    known = _catalogued(session, batch_id, spelled)
+    if known == set(spelled):
+        return
+    session.execute(select(Batch.id).where(Batch.id == batch_id).with_for_update(key_share=True))
+    known = _catalogued(session, batch_id, spelled)
+    count = session.scalar(
+        select(func.count())
+        .select_from(BatchFieldCatalog)
+        .where(BatchFieldCatalog.batch_id == batch_id, BatchFieldCatalog.source == "CAMERA")
+    )
+    assert count is not None
+    for key in sorted(set(spelled) - known):
+        if count >= MAX_CATALOGUE_ENTRIES:
+            # Still stored with the scan; reported, never a column.
+            break
+        inserted = session.execute(
+            insert(BatchFieldCatalog)
+            .values(
+                batch_id=batch_id,
+                source="CAMERA",
+                name_key=key,
+                display_name=spelled[key],
+                first_source_event_id=source_event_id,
+            )
+            .on_conflict_do_nothing(index_elements=["batch_id", "source", "name_key"])
+            .returning(BatchFieldCatalog.ordinal)
+        ).scalar_one_or_none()
+        if inserted is not None:
+            count += 1
+
+
+def _catalogued(session: Session, batch_id: uuid.UUID, spelled: dict[str, str]) -> set[str]:
+    return set(
+        session.scalars(
+            select(BatchFieldCatalog.name_key).where(
+                BatchFieldCatalog.batch_id == batch_id,
+                BatchFieldCatalog.source == "CAMERA",
+                BatchFieldCatalog.name_key.in_(sorted(spelled)),
+            )
+        )
+    )
+
+
 def _load(session: Session, source_event_id: uuid.UUID, *, replayed: bool) -> ProcessedScan | None:
-    """What is stored for a scan event. Reads the receipt and the decision, never History."""
+    """What is stored for a scan event: receipt, decision and, when kept, the extra fields."""
     receipt = session.get(EventReceipt, source_event_id)
     decision = session.get(ScanDecision, source_event_id)
     if receipt is None or decision is None:
@@ -203,6 +292,19 @@ def _load(session: Session, source_event_id: uuid.UUID, *, replayed: bool) -> Pr
     profile = session.get(BarcodeProfileVersion, receipt.profile_version_id)
     assert profile is not None  # guaranteed by the foreign key
     request = session.get(RejectRequest, source_event_id)
+    fields: list[dict[str, object]] | None = None
+    issues: list[dict[str, object]] | None = None
+    uncatalogued: tuple[str, ...] = ()
+    if decision.history_recorded:
+        history = session.get(ScanHistory, source_event_id)
+        assert history is not None  # a History row exists exactly when history_recorded
+        fields, issues = history.camera_fields, history.camera_field_issues
+        if fields and receipt.batch_id is not None:
+            spelled = {name_key(str(field["name"])): str(field["name"]) for field in fields}
+            known = _catalogued(session, receipt.batch_id, spelled)
+            uncatalogued = tuple(
+                str(field["name"]) for field in fields if name_key(str(field["name"])) not in known
+            )
     return ProcessedScan(
         source_event_id=receipt.source_event_id,
         result=ScanResult(decision.result),
@@ -217,6 +319,9 @@ def _load(session: Session, source_event_id: uuid.UUID, *, replayed: bool) -> Pr
         reject_request=None if request is None else view_of(request, decision),
         recorded_at=receipt.created_at,
         replayed=replayed,
+        camera_fields=fields,
+        camera_field_issues=issues,
+        uncatalogued_field_names=uncatalogued,
     )
 
 
@@ -230,7 +335,7 @@ def _reconcile(database: Database, event: ScanEvent) -> ProcessedScan | None:
                 # Not proof that the commit did not happen. The outcome stays unknown.
                 return None
             if (receipt.fingerprint_version, receipt.fingerprint) != (
-                SCAN_EVENT_FINGERPRINT_VERSION,
+                event.fingerprint_version,
                 event.fingerprint(),
             ):
                 raise IdempotencyConflictError()

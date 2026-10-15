@@ -19,7 +19,20 @@ public sealed record ScanObservation(
     string Barcode,
     decimal CameraScore,
     int CameraCount,
-    DateTimeOffset CapturedAt);
+    DateTimeOffset CapturedAt)
+{
+    /// <summary>
+    /// Extra Camera fields (Phase 1.1G-M1): traceability text, never evaluated by
+    /// anyone. In position order. Empty for a scan without a Camera line.
+    /// </summary>
+    public IReadOnlyList<CameraField> CameraFields { get; init; } = [];
+
+    /// <summary>Segments of the Camera line that were not used as fields. Never their values.</summary>
+    public IReadOnlyList<CameraFieldIssue> CameraFieldIssues { get; init; } = [];
+}
+
+/// <summary>A Camera line turned into a scan, or into an input fault (never both).</summary>
+public sealed record CameraEmission(ScanObservation? Observation, InputFault? Fault);
 
 public enum InputFaultKind
 {
@@ -48,6 +61,36 @@ public sealed class FakeCamera(TimeProvider timeProvider)
         ArgumentNullException.ThrowIfNull(barcode);
         return new ScanObservation(
             Guid.NewGuid(), context.ProductId, context.BatchId, barcode, cameraScore, cameraCount, Now());
+    }
+
+    /// <summary>
+    /// A synthetic Camera line (<c>OCR=…;Score=…;Count=…;Name=Value…</c>) parsed
+    /// as a real one would be. A line whose core cannot be read is an input fault
+    /// and is never submitted; problems in extra fields only become issues. The
+    /// line itself is not kept (owner decision D13).
+    /// </summary>
+    public CameraEmission EmitFrame(FakeTestContext context, string line)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var parsed = CameraLineParser.ParseText(line);
+        if (parsed.Frame is not { } frame)
+        {
+            var detail = parsed.FaultDetail.Length > 0 ? $" ({parsed.FaultDetail})" : "";
+            return new(null, new InputFault(
+                InputFaultKind.MalformedMessage, Now(),
+                $"FakeCamera: the Camera line could not be used: {parsed.FaultCode}{detail}. No scan was received."));
+        }
+
+        var (fields, issues) = CameraFieldRules.Enforce(frame.Fields, frame.Issues);
+        return new(
+            new ScanObservation(
+                Guid.NewGuid(), context.ProductId, context.BatchId, frame.Barcode, frame.CameraScore,
+                frame.CameraCount, Now())
+            {
+                CameraFields = fields,
+                CameraFieldIssues = issues,
+            },
+            null);
     }
 
     public InputFault EmitInputFault(InputFaultKind kind) =>

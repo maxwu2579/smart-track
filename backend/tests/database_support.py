@@ -145,6 +145,7 @@ def configured_application_urls() -> list[str | None]:
 # Every application table, children before parents: the order in which the
 # integration tests may drop or empty them (in the guarded test database only).
 APPLICATION_TABLES = (
+    "batch_field_catalog",
     "history_setting_changes",
     "scan_history",
     "reject_requests",

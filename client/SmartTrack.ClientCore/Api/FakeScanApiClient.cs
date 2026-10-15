@@ -78,7 +78,15 @@ public sealed class FakeScanApiClient(
                 observation.Barcode,
                 observation.CameraScore,
                 observation.CameraCount,
-                observation.CapturedAt),
+                observation.CapturedAt,
+                // Only when there is something: a scan without a Camera line sends exactly
+                // the Phase 1.1F body, so its fingerprint stays version 2.
+                observation.CameraFields.Count > 0
+                    ? [.. observation.CameraFields.Select(f => new CameraFieldBody(f.Position, f.Name, f.Value))]
+                    : null,
+                observation.CameraFieldIssues.Count > 0
+                    ? [.. observation.CameraFieldIssues.Select(i => new CameraFieldIssueBody(i.Position, i.Name, i.Code))]
+                    : null),
             Json);
         return SendAsync<ScanEventResponse>(HttpMethod.Post, $"{FakePath}/scan-events", body, cancellationToken);
     }
@@ -344,7 +352,16 @@ public sealed class FakeScanApiClient(
         string Barcode,
         decimal CameraScore,
         int CameraCount,
-        DateTimeOffset CapturedAt);
+        DateTimeOffset CapturedAt,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        IReadOnlyList<CameraFieldBody>? CameraFields,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        IReadOnlyList<CameraFieldIssueBody>? CameraFieldIssues);
+
+    private sealed record CameraFieldBody(int Position, string Name, string Value);
+
+    // The name member is always written, null included: the backend requires it.
+    private sealed record CameraFieldIssueBody(int Position, string? Name, string Code);
 
     private sealed record DispatchStartBody(Guid AttemptId);
 

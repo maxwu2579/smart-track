@@ -56,6 +56,9 @@ public sealed record ConsoleScan(
 /// and, when RED, dispatched as usual, but it is not counted in the new session.
 /// </param>
 /// <param name="LimitsNotice">Set when the backend applied limits other than the displayed ones.</param>
+/// <summary>A Camera line on the Console: a scan to process, or an input fault (Phase 1.1G-M1).</summary>
+public sealed record ConsoleEmission(ConsoleScan? Scan, InputFault? Fault);
+
 public sealed record ConsoleScanResult(
     ConsoleScan Scan, ScanOutcome Outcome, bool FromEarlierSession, string? LimitsNotice);
 
@@ -714,6 +717,44 @@ public sealed class ProductionConsole
                 new FakeTestContext(_product.Id, _batch.Id), barcode, cameraScore, cameraCount);
             return new(observation, _session, _product, _batch, _profile);
         }
+    }
+
+    /// <summary>
+    /// A synthetic Camera line (Phase 1.1G-M1) under the context of this moment.
+    /// Null when production is not running. A line whose core (OCR, Score, Count)
+    /// cannot be read is an input fault: counted, shown, never submitted. Extra
+    /// fields never change the scan: a Camera field called "Batch" is text only,
+    /// and the scan is always submitted for the Console's own Product and Batch.
+    /// </summary>
+    public ConsoleEmission? EmitFrame(string line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        ConsoleEmission emission;
+        lock (_gate)
+        {
+            if (!_running || _product is null || _batch is null || _profile is null)
+            {
+                return null;
+            }
+
+            var emitted = camera.EmitFrame(new FakeTestContext(_product.Id, _batch.Id), line);
+            if (emitted.Fault is { } fault)
+            {
+                _counters = _counters with { Fault = _counters.Fault + 1 };
+                emission = new(null, fault);
+            }
+            else
+            {
+                emission = new(new(emitted.Observation!, _session, _product, _batch, _profile), null);
+            }
+        }
+
+        if (emission.Fault is not null)
+        {
+            OnChanged();
+        }
+
+        return emission;
     }
 
     /// <summary>

@@ -70,6 +70,11 @@ public static class ScanResponseConsistency
             return "replayed does not agree with the HTTP status";
         }
 
+        if (TraceabilityProblem(observation, response) is { } traceability)
+        {
+            return traceability;
+        }
+
         if (!Enum.IsDefined(response.Result) || !Enum.IsDefined(response.BarcodeClaim))
         {
             return "result or barcode_claim is not a known value";
@@ -176,6 +181,70 @@ public static class ScanResponseConsistency
         }
 
         return request.Warning == rule.Warning ? null : "the Reject Request's warning does not agree with its state";
+    }
+
+    /// <summary>
+    /// Phase 1.1G-M1: the extra Camera fields and issues are echoed exactly when
+    /// the backend says it recorded them (with the History row), and not at all
+    /// otherwise. Names fields and rules only, never values.
+    /// </summary>
+    internal static string? TraceabilityProblem(ScanObservation observation, ScanEventResponse response)
+    {
+        // The two flags state the same fact (the History row exists): both directions.
+        if (response.TraceabilityRecorded != response.HistoryRecorded)
+        {
+            return "traceability_recorded does not agree with history_recorded";
+        }
+
+        if (!response.TraceabilityRecorded)
+        {
+            return response.CameraFields is { Count: > 0 } || response.CameraFieldIssues is { Count: > 0 }
+                   || response.UncataloguedFieldNames.Count > 0
+                ? "camera fields are echoed although they were not recorded"
+                : null;
+        }
+
+        // JSON may carry null elements inside a list (nullable annotations cover members,
+        // not list elements): such an answer is not understood, before any element is read.
+        if (response.CameraFields?.Any(field => field is null) == true)
+        {
+            return "camera_fields holds a null element";
+        }
+
+        if (response.CameraFieldIssues?.Any(issue => issue is null) == true)
+        {
+            return "camera_field_issues holds a null element";
+        }
+
+        if (response.UncataloguedFieldNames.Any(name => name is null))
+        {
+            return "uncatalogued_field_names holds a null element";
+        }
+
+        var fields = response.CameraFields ?? [];
+        if (fields.Count != observation.CameraFields.Count
+            || fields.Zip(observation.CameraFields).Any(pair =>
+                pair.First.Position != pair.Second.Position
+                || !string.Equals(pair.First.Name, pair.Second.Name, StringComparison.Ordinal)
+                || !string.Equals(pair.First.Value, pair.Second.Value, StringComparison.Ordinal)))
+        {
+            return "camera_fields are not the fields that were sent";
+        }
+
+        var issues = response.CameraFieldIssues ?? [];
+        if (issues.Count != observation.CameraFieldIssues.Count
+            || issues.Zip(observation.CameraFieldIssues).Any(pair =>
+                pair.First.Position != pair.Second.Position
+                || !string.Equals(pair.First.Name, pair.Second.Name, StringComparison.Ordinal)
+                || !string.Equals(pair.First.Code, pair.Second.Code, StringComparison.Ordinal)))
+        {
+            return "camera_field_issues are not the issues that were sent";
+        }
+
+        return response.UncataloguedFieldNames.All(name =>
+            observation.CameraFields.Any(field => string.Equals(field.Name, name, StringComparison.Ordinal)))
+            ? null
+            : "uncatalogued_field_names names a field that was not sent";
     }
 
     // Known values only, each at most once, in the order the backend lists them.

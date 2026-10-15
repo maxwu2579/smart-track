@@ -37,6 +37,12 @@ internal sealed class ConsoleBackend : HttpMessageHandler
     /// <summary>When set, no request gets an answer.</summary>
     public bool Offline { get; set; }
 
+    /// <summary>
+    /// History OFF, as the backend answers it: no History row, so no extra Camera
+    /// fields or issues are kept or echoed (Phase 1.1G-M1, owner decision D6).
+    /// </summary>
+    public bool HistoryOff { get; set; }
+
     public IReadOnlyList<SentRequest> Requests
     {
         get { lock (_gate) { return _requests.ToArray(); } }
@@ -249,6 +255,14 @@ internal sealed class ConsoleBackend : HttpMessageHandler
         }
 
         var answer = JsonNode.Parse(response.Content.ReadAsStringAsync().GetAwaiter().GetResult())!;
+        if (HistoryOff)
+        {
+            answer["history_recorded"] = false;
+            answer["traceability_recorded"] = false;
+            answer["camera_fields"] = null;
+            answer["camera_field_issues"] = null;
+        }
+
         answer["profile_version_id"] = versions[^1].Id.ToString();
         answer["min_camera_score"] = versions[^1].MinimumScore;
         answer["expected_camera_count"] = versions[^1].ExpectedCount;

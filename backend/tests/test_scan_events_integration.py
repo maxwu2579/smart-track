@@ -228,6 +228,9 @@ def test_new_tables_have_exactly_the_reviewed_constraints_and_no_index(
         ("scan_history", "pk_scan_history", "p"),
         ("scan_history", "fk_scan_history_source_event_id_scan_decisions", "f"),
         ("scan_history", "ck_scan_history_barcode_length", "c"),
+        # Revision 0006 (1.1G-M1): the traceability columns hold JSON arrays or NULL.
+        ("scan_history", "ck_scan_history_camera_fields_is_array", "c"),
+        ("scan_history", "ck_scan_history_camera_field_issues_is_array", "c"),
         ("history_setting_changes", "pk_history_setting_changes", "p"),
     }
     # Only the primary keys: nothing indexes a Barcode in these tables, so

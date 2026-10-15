@@ -29,10 +29,19 @@ public sealed record ScanRow(
     string StatusText,
     string Reasons,
     string Dispatch,
-    string Detail)
+    string Detail,
+    string Fields = "",
+    string Traceability = "")
 {
+    /// <summary>The live warning while History is OFF (owner decision D6). Wording PROPOSED.</summary>
+    public const string NotRecordedWhileHistoryOff =
+        "History is OFF: the extra Camera field values and the issue details of this scan are shown here only and"
+        + " are NOT durably recorded. Only the scan's result and the mandatory records (receipt, Barcode key,"
+        + " decision, Reject Request) are stored.";
+
     public static ScanRow Submitting(ScanObservation observation) =>
-        Of(observation, ScanRowStatus.Submitting, "SUBMITTING", "", "", "Waiting for the backend.");
+        Of(observation, ScanRowStatus.Submitting, "SUBMITTING", "", "", "Waiting for the backend.")
+        with { Traceability = IssuesText(observation) };
 
     public static ScanRow From(InputFault fault)
     {
@@ -94,7 +103,59 @@ public sealed record ScanRow(
             outcome.Observation, status, text,
             string.Join(", ", response.Reasons.Select(ReasonText)),
             DispatchText(outcome.Dispatch),
-            string.Join(" ", details));
+            string.Join(" ", details)) with { Traceability = TraceabilityText(outcome.Observation, response) };
+    }
+
+    /// <summary>The accepted extra fields as text, in position order: <c>SAP=00114503; Model=100 Plus</c>.</summary>
+    public static string FieldsText(ScanObservation observation)
+    {
+        ArgumentNullException.ThrowIfNull(observation);
+        return string.Join("; ", observation.CameraFields.Select(field => $"{field.Name}={field.Value}"));
+    }
+
+    /// <summary>
+    /// The incomplete-traceability warning (owner decision D2): how many segments
+    /// could not be used, with their positions and codes. Never a rejected value.
+    /// </summary>
+    public static string IssuesText(ScanObservation observation)
+    {
+        ArgumentNullException.ThrowIfNull(observation);
+        var issues = observation.CameraFieldIssues;
+        if (issues.Count == 0)
+        {
+            return "";
+        }
+
+        var listed = string.Join("; ", issues.Select(issue =>
+            issue.Name is null
+                ? $"position {issue.Position} {issue.Code}"
+                : $"position {issue.Position} {issue.Code} ({issue.Name})"));
+        return $"INCOMPLETE TRACEABILITY: {issues.Count} Camera field issue(s): {listed}.";
+    }
+
+    private static string TraceabilityText(ScanObservation observation, ScanEventResponse response)
+    {
+        var parts = new List<string>();
+        var issues = IssuesText(observation);
+        if (issues.Length > 0)
+        {
+            parts.Add(issues);
+        }
+
+        var carried = observation.CameraFields.Count > 0 || observation.CameraFieldIssues.Count > 0;
+        if (carried && !response.TraceabilityRecorded)
+        {
+            parts.Add(NotRecordedWhileHistoryOff);
+        }
+
+        if (response.UncataloguedFieldNames.Count > 0)
+        {
+            parts.Add(
+                $"Recorded but not shown as a column (this Batch already has {CameraFieldRules.MaxCatalogueEntries}"
+                + $" Camera columns): {string.Join(", ", response.UncataloguedFieldNames)}.");
+        }
+
+        return string.Join(" ", parts);
     }
 
     public static string ReasonText(RedReason reason) => reason switch
@@ -158,7 +219,7 @@ public sealed record ScanRow(
             observation.Barcode,
             observation.CameraScore.ToString(CultureInfo.InvariantCulture),
             observation.CameraCount.ToString(CultureInfo.InvariantCulture),
-            status, text, reasons, dispatch, detail.Trim());
+            status, text, reasons, dispatch, detail.Trim(), FieldsText(observation), IssuesText(observation));
 }
 
 /// <summary>What the user is told about the History setting. Wording PROPOSED (MVP Requirements 8.3).</summary>

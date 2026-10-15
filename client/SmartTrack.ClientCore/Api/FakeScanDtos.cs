@@ -79,6 +79,34 @@ public sealed record ScanEventResponse
     public RejectRequestResponse? RejectRequest { get; init; }
     public required DateTimeOffset RecordedAt { get; init; }
     public required bool Replayed { get; init; }
+
+    // Phase 1.1G-M1. True only when the backend kept the extra Camera fields and
+    // issues with the History row; they are then echoed exactly. With History
+    // OFF nothing of them is kept and both lists are null (owner decision D6).
+    // Required: an answer without it is not understood (unknown outcome, never
+    // dispatched), and it must equal history_recorded (ScanResponseConsistency).
+    // This is a response requirement only; the request and its version-2
+    // fingerprint are unchanged for a scan without Camera fields.
+    public required bool TraceabilityRecorded { get; init; }
+    public IReadOnlyList<CameraFieldView>? CameraFields { get; init; }
+    public IReadOnlyList<CameraFieldIssueView>? CameraFieldIssues { get; init; }
+
+    /// <summary>Accepted names that are not columns of the Batch: its catalogue is full.</summary>
+    public IReadOnlyList<string> UncataloguedFieldNames { get; init; } = [];
+}
+
+public sealed record CameraFieldView
+{
+    public required int Position { get; init; }
+    public required string Name { get; init; }
+    public required string Value { get; init; }
+}
+
+public sealed record CameraFieldIssueView
+{
+    public required int Position { get; init; }
+    public string? Name { get; init; }
+    public required string Code { get; init; }
 }
 
 public sealed record HistorySettingResponse

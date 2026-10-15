@@ -55,6 +55,9 @@ public sealed class ProductionConsoleView : OperatorView
     private readonly TextBox _scoreBox = NewBox("90");
     private readonly TextBox _countBox = NewBox("12");
     private readonly Button _scanButton = NewButton("Emit Scan", 110);
+    // Phase 1.1G-M1: a synthetic Camera line, parsed as a real one would be.
+    private readonly TextBox _lineBox = NewBox("OCR=SYN-LINE-0001;Score=90;Count=12;SAP=00114503;Model=100 Plus");
+    private readonly Button _lineButton = NewButton("Emit Camera line", 130);
     private readonly Button _disconnectButton = NewButton("Input Fault: disconnect", 160);
     private readonly Button _malformedButton = NewButton("Input Fault: malformed", 160);
     private readonly Label _feedbackLabel = NewText("Emit Scan is available while production is running.");
@@ -91,7 +94,8 @@ public sealed class ProductionConsoleView : OperatorView
         _enabled = options.Value.FakeScanEnabled;
         _resultsList = NewList(
             ("Captured (UTC)", 100), ("Barcode", 130), ("Score", 55), ("Count", 50), ("Status", 100),
-            ("RED reasons", 150), ("Reject Request / dispatch", 330), ("Product / Batch", 170), ("Detail", 420));
+            ("RED reasons", 150), ("Reject Request / dispatch", 330), ("Product / Batch", 170), ("Detail", 420),
+            ("Camera fields / traceability", 520));
         _warningsList = NewList(
             ("Created (UTC)", 150), ("Barcode", 130), ("RED reasons", 170), ("State", 115), ("Warning", 140),
             ("Source event ID", 260));
@@ -113,6 +117,7 @@ public sealed class ProductionConsoleView : OperatorView
         _startButton.Click += async (_, _) => await StartProductionAsync();
         _stopButton.Click += (_, _) => Say(_console.Stop());
         _scanButton.Click += async (_, _) => await EmitScanAsync();
+        _lineButton.Click += async (_, _) => await EmitCameraLineAsync();
         _disconnectButton.Click += (_, _) => EmitFault(InputFaultKind.Disconnected);
         _malformedButton.Click += (_, _) => EmitFault(InputFaultKind.MalformedMessage);
         _refreshButton.Click += async (_, _) => await RefreshStatusAsync();
@@ -209,6 +214,7 @@ public sealed class ProductionConsoleView : OperatorView
             _startButton.Enabled = _enabled && blocker is null;
             _stopButton.Enabled = _enabled && running;
             _scanButton.Enabled = _enabled && _console.CanEmit;
+            _lineButton.Enabled = _enabled && _console.CanEmit;
             if (!running && !_console.IsStarting)
             {
                 _feedbackLabel.Text = "Emit Scan is available while production is running.";
@@ -342,9 +348,39 @@ public sealed class ProductionConsoleView : OperatorView
             return;
         }
 
+        await ProcessScanAsync(scan);
+    }
+
+    private async Task EmitCameraLineAsync()
+    {
+        // The line is parsed in ClientCore; it is not kept anywhere (owner decision D13).
+        var emission = _console.EmitFrame(_lineBox.Text);
+        if (emission is null)
+        {
+            _feedbackLabel.Text = "Not emitted: production is not started.";
+            return;
+        }
+
+        if (emission.Fault is { } fault)
+        {
+            // The core (OCR, Score, Count) could not be read: an input fault, never submitted.
+            AddResult(ScanRow.From(fault), "");
+            _faultLabel.Text = $"Last communication/input fault: {fault.Message}";
+            _feedbackLabel.Text = "Camera line refused as an input fault. Nothing was submitted.";
+            return;
+        }
+
+        await ProcessScanAsync(emission.Scan!);
+    }
+
+    private async Task ProcessScanAsync(ConsoleScan scan)
+    {
         var context = $"{scan.Product.Code} / {scan.Batch.Code}";
         var item = AddResult(ScanRow.Submitting(scan.Observation), context);
-        _feedbackLabel.Text = "Scan emitted; waiting for the backend.";
+        var issues = scan.Observation.CameraFieldIssues.Count;
+        _feedbackLabel.Text = issues == 0
+            ? "Scan emitted; waiting for the backend."
+            : $"Scan emitted with {issues} Camera field issue(s) (INCOMPLETE TRACEABILITY); waiting for the backend.";
 
         await GuardedAsync(async token =>
         {
@@ -370,7 +406,12 @@ public sealed class ProductionConsoleView : OperatorView
             Show(item, row, result.FromEarlierSession ? $"{context} (session {scan.Session})" : context);
             if (_console.IsRunning)
             {
-                _feedbackLabel.Text = $"Last scan: {row.StatusText}.";
+                // The traceability warning stays visible here too: the results column may be scrolled away.
+                var warning = (issues > 0 ? $" INCOMPLETE TRACEABILITY: {issues} Camera field issue(s)." : "")
+                    + (row.Traceability.Contains(ScanRow.NotRecordedWhileHistoryOff, StringComparison.Ordinal)
+                        ? " Extra Camera fields NOT durably recorded (History OFF)."
+                        : "");
+                _feedbackLabel.Text = $"Last scan: {row.StatusText}.{warning}";
             }
 
             if (row.Status is ScanRowStatus.Fault or ScanRowStatus.Unconfirmed)
@@ -408,8 +449,9 @@ public sealed class ProductionConsoleView : OperatorView
         item.SubItems.Clear();
         item.Text = row.Time.UtcDateTime.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
         // The status is always written out; the colour only repeats it (P-20: colours provisional).
+        var traceability = string.Join(" ", new[] { row.Fields, row.Traceability }.Where(text => text.Length > 0));
         item.SubItems.AddRange(
-            [row.Barcode, row.Score, row.Count, row.StatusText, row.Reasons, row.Dispatch, context, row.Detail]);
+            [row.Barcode, row.Score, row.Count, row.StatusText, row.Reasons, row.Dispatch, context, row.Detail, traceability]);
         item.BackColor = row.Status switch
         {
             ScanRowStatus.Pass => PassColor,
@@ -419,7 +461,7 @@ public sealed class ProductionConsoleView : OperatorView
             ScanRowStatus.Unconfirmed => UnconfirmedColor,
             _ => SystemColors.Window,
         };
-        item.ToolTipText = $"{row.StatusText} {row.Reasons} {row.Dispatch} {row.Detail}".Trim();
+        item.ToolTipText = $"{row.StatusText} {row.Reasons} {row.Dispatch} {row.Detail} {row.Traceability}".Trim();
     }
 
     // --- status and warnings --------------------------------------------------
@@ -514,7 +556,8 @@ public sealed class ProductionConsoleView : OperatorView
         left.Controls.Add(Group(
             "FakeCamera (synthetic input)", groupWidth,
             ("Barcode / OCR", _barcodeBox), ("Camera Score", _scoreBox), ("Camera Count", _countBox),
-            ("", Row(_scanButton)), ("", Row(_disconnectButton, _malformedButton)), ("", _feedbackLabel)));
+            ("", Row(_scanButton)), ("Camera line", _lineBox), ("", Row(_lineButton)),
+            ("", Row(_disconnectButton, _malformedButton)), ("", _feedbackLabel)));
         left.Controls.Add(Group(
             "FakePLC (synthetic, in memory)", groupWidth, ("Outcome", _plcBox), ("Delay (ms)", _plcDelayBox)));
 
@@ -552,7 +595,8 @@ public sealed class ProductionConsoleView : OperatorView
             foreach (Control control in new Control[]
                      {
                          _productBox, _batchBox, _refreshLimitsButton, _lockButton, _unlockButton, _startButton, _stopButton, _barcodeBox,
-                         _scoreBox, _countBox, _scanButton, _disconnectButton, _malformedButton, _plcBox, _plcDelayBox,
+                         _scoreBox, _countBox, _scanButton, _lineBox, _lineButton, _disconnectButton, _malformedButton,
+                         _plcBox, _plcDelayBox,
                          _refreshButton, _loadMoreButton,
                      })
             {

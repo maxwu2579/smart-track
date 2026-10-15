@@ -159,6 +159,15 @@ public class ScanResponseConsistencyTests
             a["reject_request"]!["dispatch_attempt_id"] = Guid.Empty.ToString();
             a["reject_request"]!["dispatch_started_at"] = "2026-10-13T08:15:03Z";
         }, true),
+        // Phase 1.1G-M1 (P1-1): the two flags state one fact; both directions, and the flag is required.
+        ("PASS: history recorded but traceability not", Start.Pass, a => a["traceability_recorded"] = false, true),
+        ("PASS: traceability recorded but history not", Start.Pass, a => a["history_recorded"] = false, true),
+        ("PASS without the traceability_recorded member", Start.Pass, a => a.AsObject().Remove("traceability_recorded"), false),
+        ("PASS with a null traceability_recorded", Start.Pass, a => a["traceability_recorded"] = null, false),
+        ("RED: history recorded but traceability not", Start.NewRed, a => a["traceability_recorded"] = false, true),
+        ("RED: traceability recorded but history not", Start.NewRed, a => a["history_recorded"] = false, true),
+        ("RED without the traceability_recorded member", Start.NewRed, a => a.AsObject().Remove("traceability_recorded"), false),
+        ("replayed RED without the traceability_recorded member", Start.ReplayedRed, a => a.AsObject().Remove("traceability_recorded"), false),
     ];
 
     public static IEnumerable<object[]> CaseNames => Cases.Select(c => new object[] { c.Name });
@@ -336,14 +345,19 @@ public class ScanResponseConsistencyTests
             SourceEventId = observation.SourceEventId, Result = ScanResult.Pass, Reasons = [],
             BarcodeClaim = BarcodeClaim.FirstOccurrence, ProductId = Product, BatchId = Batch, ProfileVersionId = Profile,
             MinCameraScore = 50m, ExpectedCameraCount = 12, HistoryRecorded = true, RejectRequest = null,
-            RecordedAt = DateTimeOffset.UtcNow, Replayed = false,
+            RecordedAt = DateTimeOffset.UtcNow, Replayed = false, TraceabilityRecorded = true,
         };
 
         Assert.Null(ScanResponseConsistency.Problem(observation, valid, 201));
         Assert.Null(ScanResponseConsistency.Problem(observation, valid with { Replayed = true }, 200));
-        // The limits and the history flag are the backend's to state: no value of them is refused.
+        // The limits and the history flag are the backend's to state: no value of them is refused,
+        // as long as traceability_recorded states the same History fact (Phase 1.1G-M1).
         Assert.Null(ScanResponseConsistency.Problem(
-            observation, valid with { MinCameraScore = 99m, ExpectedCameraCount = 40, HistoryRecorded = false }, 201));
+            observation,
+            valid with { MinCameraScore = 99m, ExpectedCameraCount = 40, HistoryRecorded = false, TraceabilityRecorded = false },
+            201));
+        Assert.NotNull(ScanResponseConsistency.Problem(observation, valid with { HistoryRecorded = false }, 201));
+        Assert.NotNull(ScanResponseConsistency.Problem(observation, valid with { TraceabilityRecorded = false }, 201));
         Assert.NotNull(ScanResponseConsistency.Problem(observation, null, 201));
         Assert.NotNull(ScanResponseConsistency.Problem(observation, valid, null));
         Assert.NotNull(ScanResponseConsistency.Problem(observation, valid, 202));
@@ -352,5 +366,204 @@ public class ScanResponseConsistencyTests
         Assert.NotNull(ScanResponseConsistency.Problem(observation with { BatchId = null }, valid, 201));
         Assert.NotNull(ScanResponseConsistency.Problem(observation with { ProductId = Guid.NewGuid() }, valid, 201));
         Assert.NotNull(ScanResponseConsistency.Problem(observation, valid with { RecordedAt = default }, 201));
+    }
+
+    // --- Phase 1.1G-M1 (P1-1): RED with Camera extras and the History acknowledgement ----------
+
+    private const string ExtrasLine = "OCR=SYN-PRIVATE-TEXT;Score=40;Count=12;SAP=00114503;Model=100 Plus;Flag";
+
+    public static IEnumerable<object[]> ExtrasAcknowledgements =>
+    [
+        ["contradictory: history recorded, traceability not", true],
+        ["contradictory: traceability recorded, history not", true],
+        ["missing traceability_recorded", false],
+    ];
+
+    /// <summary>A new RED answer that echoes the Camera fields as the backend does with History ON.</summary>
+    private static JsonNode RedWithExtras(SentRequest request, bool history)
+    {
+        var answer = JsonNode.Parse(Scan(request, "RED", Low, rejectState: "PENDING", history: history))!;
+        return answer;
+    }
+
+    [Theory]
+    [MemberData(nameof(ExtrasAcknowledgements))]
+    public async Task Red_with_camera_extras_and_a_contradictory_or_missing_acknowledgement_is_never_dispatched(
+        string kind, bool parseable)
+    {
+        var handler = new RecordingHandler((request, _) =>
+        {
+            if (!request.Is(HttpMethod.Post, "/scan-events"))
+            {
+                return RedBackend()(request, 0);
+            }
+
+            var answer = RedWithExtras(request, history: true);
+            switch (kind)
+            {
+                case "contradictory: history recorded, traceability not":
+                    answer["traceability_recorded"] = false;
+                    answer["camera_fields"] = null;
+                    answer["camera_field_issues"] = null;
+                    break;
+                case "contradictory: traceability recorded, history not":
+                    answer["history_recorded"] = false;
+                    break;
+                default:
+                    answer.AsObject().Remove("traceability_recorded");
+                    break;
+            }
+
+            return Response(HttpStatusCode.Created, answer.ToJsonString());
+        });
+        var station = FakeStation.Over(handler, retries: 2);
+        var emitted = station.Camera.EmitFrame(new FakeTestContext(Product, Batch), ExtrasLine);
+        var observation = emitted.Observation!;
+        Assert.NotEmpty(observation.CameraFields);
+        Assert.NotEmpty(observation.CameraFieldIssues);
+
+        var outcome = await station.Processor.ProcessAsync(observation, CancellationToken.None);
+
+        Assert.Equal(ScanStatus.Unconfirmed, outcome.Status);
+        Assert.Null(outcome.Response);
+        Assert.Equal(parseable, outcome.ProtocolFault);
+        Assert.Empty(handler.To(HttpMethod.Post, "/dispatch-start"));
+        Assert.Empty(handler.To(HttpMethod.Post, "/dispatch-result"));
+        Assert.Equal(0, station.Plc.InvocationCount);
+        Assert.Equal(DispatchStatus.NotRequired, outcome.Dispatch.Status);
+        // Same event, same bytes, a bounded number of times when not understood; once when inconsistent.
+        Assert.Single(handler.Requests.Select(request => request.Body).Distinct());
+        Assert.Equal(parseable ? 1 : 3, handler.Requests.Count);
+        Assert.DoesNotContain("00114503", ScanRow.From(outcome).Detail);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Red_with_camera_extras_and_matching_flags_is_confirmed_and_dispatched_once(bool history)
+    {
+        var handler = new RecordingHandler((request, _) =>
+            request.Is(HttpMethod.Post, "/scan-events")
+                ? Response(HttpStatusCode.Created, RedWithExtras(request, history).ToJsonString())
+                : RedBackend()(request, 0));
+        var station = FakeStation.Over(handler, retries: 2);
+        var observation = station.Camera.EmitFrame(new FakeTestContext(Product, Batch), ExtrasLine).Observation!;
+
+        var outcome = await station.Processor.ProcessAsync(observation, CancellationToken.None);
+
+        // true/true: the lists are echoed exactly; false/false (History OFF): nothing is echoed.
+        Assert.Equal(ScanStatus.Red, outcome.Status);
+        Assert.Equal(history, outcome.Response!.TraceabilityRecorded);
+        Assert.Equal(history, outcome.Response.HistoryRecorded);
+        Assert.Equal(history ? 2 : 0, outcome.Response.CameraFields?.Count ?? 0);
+        Assert.Single(handler.To(HttpMethod.Post, "/dispatch-start"));
+        Assert.Equal(1, station.Plc.InvocationCount);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Plain_scan_with_matching_flags_is_confirmed(bool history)
+    {
+        var handler = new RecordingHandler((request, _) =>
+            Response(HttpStatusCode.Created, Scan(request, "PASS", history: history)));
+        var station = FakeStation.Over(handler, retries: 2);
+        var observation = station.Camera.EmitScan(new FakeTestContext(Product, Batch), Barcode, 90m, 12);
+
+        var outcome = await station.Processor.ProcessAsync(observation, CancellationToken.None);
+
+        Assert.Equal(ScanStatus.Pass, outcome.Status);
+        Assert.Equal(history, outcome.Response!.TraceabilityRecorded);
+        // The request of a scan without Camera fields is still the Phase 1.1F (version 2) body.
+        Assert.DoesNotContain("camera_fields", Assert.Single(handler.Requests).Body);
+    }
+
+    // --- P1-4: null elements in the echoed arrays ----------------------------------------------
+
+    public static IEnumerable<object[]> NullElementCases =>
+    [
+        ["RED", "camera_fields: [null]"],
+        ["RED", "camera_field_issues: [null]"],
+        ["RED", "camera_fields: [valid, null]"],
+        ["RED", "camera_field_issues: [valid, null]"],
+        ["RED", "uncatalogued_field_names: [null]"],
+        ["PASS", "camera_fields: [null]"],
+        ["PASS", "camera_field_issues: [null]"],
+    ];
+
+    [Theory]
+    [MemberData(nameof(NullElementCases))]
+    public async Task A_null_element_in_an_echoed_array_is_unconfirmed_and_never_dispatched(string result, string change)
+    {
+        // Two accepted fields and one issue are sent, so a same-length array with a null element
+        // reaches the element-by-element comparison.
+        const string line = "SYN-PRIVATE-TEXT;Score=40;Count=12;SAP=00114503;Model=100 Plus;Flag";
+        var handler = new RecordingHandler((request, _) =>
+        {
+            if (!request.Is(HttpMethod.Post, "/scan-events"))
+            {
+                return RedBackend()(request, 0);
+            }
+
+            var answer = JsonNode.Parse(result == "RED"
+                ? Scan(request, "RED", Low, rejectState: "PENDING")
+                : Scan(request, "PASS"))!;
+            var fields = answer["camera_fields"]!.AsArray();
+            var issues = answer["camera_field_issues"]!.AsArray();
+            switch (change)
+            {
+                case "camera_fields: [null]":
+                    answer["camera_fields"] = new JsonArray(null, null);
+                    break;
+                case "camera_field_issues: [null]":
+                    answer["camera_field_issues"] = new JsonArray((JsonNode?)null);
+                    break;
+                case "camera_fields: [valid, null]":
+                    answer["camera_fields"] = new JsonArray(fields[0]!.DeepClone(), null);
+                    break;
+                case "camera_field_issues: [valid, null]":
+                    answer["camera_field_issues"] = new JsonArray(issues[0]!.DeepClone(), null);
+                    break;
+                default:
+                    answer["uncatalogued_field_names"] = new JsonArray((JsonNode?)null);
+                    break;
+            }
+
+            return Response(HttpStatusCode.Created, answer.ToJsonString());
+        });
+        var station = FakeStation.Over(handler, retries: 2);
+        var observation = station.Camera.EmitFrame(new FakeTestContext(Product, Batch), "OCR=" + line).Observation!;
+        Assert.Equal(2, observation.CameraFields.Count);
+
+        var outcome = await station.Processor.ProcessAsync(observation, CancellationToken.None);
+
+        Assert.Equal(ScanStatus.Unconfirmed, outcome.Status);
+        Assert.True(outcome.ProtocolFault);
+        Assert.Null(outcome.Response);
+        Assert.Empty(handler.To(HttpMethod.Post, "/dispatch-start"));
+        Assert.Empty(handler.To(HttpMethod.Post, "/dispatch-result"));
+        Assert.Equal(0, station.Plc.InvocationCount);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task A_valid_red_with_ordinary_traceability_arrays_is_dispatched_exactly_once()
+    {
+        var handler = new RecordingHandler((request, _) =>
+            request.Is(HttpMethod.Post, "/scan-events")
+                ? Response(HttpStatusCode.Created, Scan(request, "RED", Low, rejectState: "PENDING"))
+                : RedBackend()(request, 0));
+        var station = FakeStation.Over(handler, retries: 2);
+        var observation = station.Camera.EmitFrame(
+            new FakeTestContext(Product, Batch), "OCR=SYN-PRIVATE-TEXT;Score=40;Count=12;SAP=00114503;Model=100 Plus;Flag").Observation!;
+
+        var outcome = await station.Processor.ProcessAsync(observation, CancellationToken.None);
+
+        Assert.Equal(ScanStatus.Red, outcome.Status);
+        Assert.Equal(2, outcome.Response!.CameraFields!.Count);
+        Assert.Single(outcome.Response.CameraFieldIssues!);
+        Assert.Single(handler.To(HttpMethod.Post, "/dispatch-start"));
+        Assert.Single(handler.To(HttpMethod.Post, "/dispatch-result"));
+        Assert.Equal(1, station.Plc.InvocationCount);
     }
 }

@@ -527,6 +527,11 @@ def test_new_event_is_201_and_a_replay_is_200(
         },
         "recorded_at": "2026-01-02T03:04:05Z",
         "replayed": False,
+        # Phase 1.1G-M1 members: an event without extra Camera fields carries none.
+        "traceability_recorded": True,
+        "camera_fields": None,
+        "camera_field_issues": None,
+        "uncatalogued_field_names": [],
     }
     assert again.json() == {**first.json(), "replayed": True}
     # The event reached the use case exactly as sent.

@@ -277,7 +277,8 @@ TABLES_1_1B = {"factories", "products", "barcode_profile_versions"}
 TABLES_1_1C = {"batches", "batch_products"}
 TABLES_1_1D = {"event_receipts", "global_barcodes"}
 TABLES_1_1E = {"scan_decisions", "reject_requests", "scan_history", "history_setting_changes"}
-ALL_TABLES = TABLES_1_1B | TABLES_1_1C | TABLES_1_1D | TABLES_1_1E
+TABLES_1_1G_M1 = {"batch_field_catalog"}
+ALL_TABLES = TABLES_1_1B | TABLES_1_1C | TABLES_1_1D | TABLES_1_1E | TABLES_1_1G_M1
 
 
 def test_migrations_apply_and_revert(database: Database) -> None:
@@ -305,7 +306,7 @@ def test_migrations_apply_and_revert(database: Database) -> None:
 
     try:
         command.upgrade(alembic_config(settings), "head")
-        assert applied_revisions() == ["0005"]
+        assert applied_revisions() == ["0006"]
         assert default_schema_tables() - before == {"alembic_version"} | ALL_TABLES
 
         # The models and the migration describe the same schema.
@@ -313,7 +314,26 @@ def test_migrations_apply_and_revert(database: Database) -> None:
             differences = compare_metadata(MigrationContext.configure(connection), Base.metadata)
         assert differences == []
 
-        # One step back: the scan slice tables are gone; keys and receipts remain.
+        # One step back: the catalogue and the two traceability columns are gone (1.1G-M1).
+        command.downgrade(alembic_config(settings), "0005")
+        assert applied_revisions() == ["0005"]
+        assert default_schema_tables() - before == (
+            {"alembic_version"} | TABLES_1_1B | TABLES_1_1C | TABLES_1_1D | TABLES_1_1E
+        )
+        with database.engine.connect() as connection:
+            history_columns = set(
+                connection.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns"
+                        " WHERE table_schema = current_schema() AND table_name = 'scan_history'"
+                    )
+                ).scalars()
+            )
+        assert history_columns == {
+            "source_event_id", "barcode", "camera_score", "camera_count", "captured_at", "created_at"
+        }
+
+        # Another step back: the scan slice tables are gone; keys and receipts remain.
         command.downgrade(alembic_config(settings), "0004")
         assert applied_revisions() == ["0004"]
         assert default_schema_tables() - before == (

@@ -26,7 +26,7 @@ from app.application.product_configuration import (
 )
 from app.domain.product_configuration import validate_code
 from app.infrastructure.database import Database
-from app.infrastructure.models import Batch, BatchProduct, Factory, Product
+from app.infrastructure.models import Batch, BatchFieldCatalog, BatchProduct, Factory, Product
 
 
 class BatchError(Exception):
@@ -134,4 +134,23 @@ def list_product_batches(database: Database, product_id: uuid.UUID) -> Sequence[
             .join(BatchProduct, BatchProduct.batch_id == Batch.id)
             .where(BatchProduct.product_id == product_id)
             .order_by(Batch.code.collate("C"))
+        ).all()
+
+
+# --- Batch field catalogue (Phase 1.1G-M1) ---------------------------------
+
+
+def list_batch_fields(database: Database, batch_id: uuid.UUID) -> Sequence[BatchFieldCatalog]:
+    """The extra-field names recorded for a Batch, in column order (first discovery first).
+
+    Read only. Rows are added by the scan transaction (app.application.scan_events)
+    and never changed; the display spelling is that of the first committed discovery.
+    """
+    with database.session() as session:
+        if session.get(Batch, batch_id) is None:
+            raise BatchNotFoundError()
+        return session.scalars(
+            select(BatchFieldCatalog)
+            .where(BatchFieldCatalog.batch_id == batch_id)
+            .order_by(BatchFieldCatalog.source, BatchFieldCatalog.ordinal)
         ).all()

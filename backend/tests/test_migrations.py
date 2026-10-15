@@ -40,20 +40,22 @@ def test_alembic_ini_holds_no_connection_url() -> None:
 def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     scripts = ScriptDirectory.from_config(alembic_config())
 
-    assert scripts.get_heads() == ["0005"]
+    assert scripts.get_heads() == ["0006"]
     assert scripts.get_bases() == ["0001"]
     assert scripts.get_revision("0001").down_revision is None
     assert scripts.get_revision("0002").down_revision == "0001"
     assert scripts.get_revision("0003").down_revision == "0002"
     assert scripts.get_revision("0004").down_revision == "0003"
     assert scripts.get_revision("0005").down_revision == "0004"
+    assert scripts.get_revision("0006").down_revision == "0005"
 
 
 def test_only_the_reviewed_tables_are_defined() -> None:
     # Factory, Product and profile versions (1.1B); Batch and its Product
     # association (1.1C); the global Barcode store and the event receipts
     # (1.1D); scan decisions, Reject Requests, Scan History and the History
-    # setting log (1.1E). No BarcodeRecord, device or export table.
+    # setting log (1.1E); the Batch field catalogue (1.1G-M1). No BarcodeRecord,
+    # device, fixed-field or export table.
     assert set(Base.metadata.tables) == {
         "factories",
         "products",
@@ -66,6 +68,7 @@ def test_only_the_reviewed_tables_are_defined() -> None:
         "reject_requests",
         "scan_history",
         "history_setting_changes",
+        "batch_field_catalog",
     }
 
 
@@ -106,10 +109,11 @@ def test_offline_upgrade_generates_sql_without_any_database() -> None:
         "reject_requests",
         "scan_history",
         "history_setting_changes",
+        "batch_field_catalog",
     ):
         assert f"CREATE TABLE {table} (" in sql
-    # Alembic's bookkeeping table and the eleven application tables; nothing else.
-    assert sql.count("CREATE TABLE") == 12
+    # Alembic's bookkeeping table and the twelve application tables; nothing else.
+    assert sql.count("CREATE TABLE") == 13
     assert "DROP " not in sql
 
 
@@ -123,9 +127,10 @@ def test_profile_limits_are_required_and_have_no_default_in_the_schema() -> None
     assert "expected_camera_count INTEGER NOT NULL" in sql
     # The only column defaults are the creation and change timestamps. No
     # result, reason, state or History value is ever defaulted by the schema.
-    assert sql.count(" DEFAULT ") == 11
+    assert sql.count(" DEFAULT ") == 12
     assert sql.count("created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 10
     assert sql.count("changed_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 1
+    assert sql.count("first_seen_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 1
 
 
 def test_offline_downgrade_drops_only_the_1_1b_tables() -> None:
@@ -238,6 +243,7 @@ def test_scan_slice_revision_adds_four_tables_and_alters_nothing() -> None:
         "dispatch_result_at",
         "created_at",
     }
+    # Revision 0006 (1.1G-M1) later adds the two traceability columns; see below.
     assert set(Base.metadata.tables["scan_history"].columns.keys()) == {
         "source_event_id",
         "barcode",
@@ -245,6 +251,8 @@ def test_scan_slice_revision_adds_four_tables_and_alters_nothing() -> None:
         "camera_count",
         "captured_at",
         "created_at",
+        "camera_fields",
+        "camera_field_issues",
     }
     assert set(Base.metadata.tables["history_setting_changes"].columns.keys()) == {
         "id",
@@ -268,6 +276,76 @@ def test_offline_downgrade_of_the_scan_slice_revision_keeps_keys_and_receipts() 
     assert "ALTER TABLE" not in sql
     for kept in ("global_barcodes", "event_receipts", "batches", "products"):
         assert kept not in sql
+
+
+def test_camera_field_revision_adds_two_nullable_columns_and_the_catalogue_only() -> None:
+    config = alembic_config()
+
+    command.upgrade(config, "0005:0006", sql=True)
+
+    sql = config.output_buffer.getvalue()
+    # No column per Camera key: two JSONB columns, nullable, without default or back-fill.
+    assert "ALTER TABLE scan_history ADD COLUMN camera_fields JSONB;" in sql
+    assert "ALTER TABLE scan_history ADD COLUMN camera_field_issues JSONB;" in sql
+    assert "jsonb_typeof(camera_fields) = 'array'" in sql
+    assert "jsonb_typeof(camera_field_issues) = 'array'" in sql
+    assert "UPDATE scan_history" not in sql
+    assert sql.count("CREATE TABLE") == 1
+    assert sql.count("ALTER TABLE") == 4
+    assert "DROP " not in sql
+    assert "CREATE INDEX" not in sql
+    assert "CREATE UNIQUE INDEX" not in sql
+    for kept in ("event_receipts (", "global_barcodes", "scan_decisions", "reject_requests ("):
+        assert f"ALTER TABLE {kept}" not in sql
+
+
+def test_catalogue_identity_is_case_insensitive_under_the_c_collation_only() -> None:
+    # L-04 at the schema level: every name column is COLLATE "C", the key is the
+    # "C" lower-casing of the display spelling, and the primary key is on the key.
+    config = alembic_config()
+
+    command.upgrade(config, "0005:0006", sql=True)
+
+    sql = config.output_buffer.getvalue()
+    assert 'source VARCHAR(8) COLLATE "C" NOT NULL' in sql
+    assert 'name_key VARCHAR(64) COLLATE "C" NOT NULL' in sql
+    assert 'display_name VARCHAR(64) COLLATE "C" NOT NULL' in sql
+    assert "CONSTRAINT pk_batch_field_catalog PRIMARY KEY (batch_id, source, name_key)" in sql
+    assert 'CONSTRAINT ck_batch_field_catalog_name_key_folded CHECK (name_key = lower(display_name COLLATE "C"))' in sql
+    assert (
+        "CONSTRAINT ck_batch_field_catalog_display_name_syntax"
+        " CHECK ((display_name COLLATE \"C\") ~ '^[A-Za-z][A-Za-z0-9_.-]{0,63}$')" in sql
+    )
+    assert "CONSTRAINT ck_batch_field_catalog_source_known CHECK (source IN ('CAMERA', 'FIXED'))" in sql
+    assert "ordinal BIGINT GENERATED ALWAYS AS IDENTITY" in sql
+    assert "CONSTRAINT uq_batch_field_catalog_ordinal UNIQUE (ordinal)" in sql
+    # Every lower() in the revision is applied under "C" (L-07 for the schema).
+    assert sql.count("lower(") == sql.count('lower(display_name COLLATE "C")') == 1
+    assert "citext" not in sql.lower()
+    assert set(Base.metadata.tables["batch_field_catalog"].columns.keys()) == {
+        "batch_id",
+        "source",
+        "name_key",
+        "display_name",
+        "ordinal",
+        "first_source_event_id",
+        "first_seen_at",
+    }
+
+
+def test_offline_downgrade_of_the_camera_field_revision_touches_nothing_else() -> None:
+    config = alembic_config()
+
+    command.downgrade(config, "0006:0005", sql=True)
+
+    sql = config.output_buffer.getvalue()
+    assert sql.count("DROP TABLE") == 1
+    assert "DROP TABLE batch_field_catalog;" in sql
+    assert "ALTER TABLE scan_history DROP COLUMN camera_field_issues;" in sql
+    assert "ALTER TABLE scan_history DROP COLUMN camera_fields;" in sql
+    for kept in ("global_barcodes", "event_receipts", "scan_decisions", "reject_requests", "batches"):
+        assert f"DROP TABLE {kept}" not in sql
+        assert f"ALTER TABLE {kept}" not in sql
 
 
 def test_online_upgrade_refuses_to_run_without_a_database_url() -> None:
