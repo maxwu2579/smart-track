@@ -19,15 +19,18 @@ public class PlcStatusViewTests
 {
     private static readonly CancellationToken None = CancellationToken.None;
 
-    private static PlcOptions Real(string device = "M420", int station = 1) => new()
+    private static PlcOptions Real(string device = "M420", int station = 1, bool signalConfirmed = true) => new()
     {
         Mode = PlcOptions.MxComponentMode, RealDeviceWriteApproved = true, LogicalStationNumber = station, RejectDevice = device,
+        RejectSignalBehaviour = signalConfirmed ? PlcOptions.SignalOnOnly : PlcOptions.SignalUnconfirmed,
     };
+
+    private static ComMxComponentSessionFactory NotInstalled() => new(new FakeComRegistry());
 
     [Fact]
     public void Fake_mode_shows_the_fakeplc_and_keeps_its_controls()
     {
-        var view = PlcStatusView.Describe(new PlcOptions(), new UnavailableMxComponentSessionFactory());
+        var view = PlcStatusView.Describe(new PlcOptions(), NotInstalled());
 
         Assert.False(view.RealPlc);
         Assert.True(view.FakeControlsVisible);
@@ -39,23 +42,38 @@ public class PlcStatusViewTests
     [Fact]
     public void A_reject_signal_configured_in_fake_mode_is_shown_as_not_written()
     {
-        var view = PlcStatusView.Describe(new PlcOptions { RejectDevice = "M430" }, new UnavailableMxComponentSessionFactory());
+        var view = PlcStatusView.Describe(new PlcOptions { RejectDevice = "M430" }, NotInstalled());
 
         Assert.Equal("Reject signal configured: M430 - NOT written (FakePLC mode).", view.SignalText);
         Assert.True(view.FakeControlsVisible);
     }
 
     [Fact]
-    public void Mx_component_without_the_sdk_binding_is_shown_unavailable_and_hides_the_fakeplc_controls()
+    public void Mx_component_not_installed_is_shown_unavailable_and_hides_the_fakeplc_controls()
     {
-        var view = PlcStatusView.Describe(Real("M420", 1), new UnavailableMxComponentSessionFactory());
+        var view = PlcStatusView.Describe(Real("M420", 1), NotInstalled());
 
         Assert.True(view.RealPlc);
         Assert.False(view.RealPlcAvailable);
         Assert.False(view.FakeControlsVisible);
-        Assert.Contains("MX Component unavailable (SDK binding missing)", view.ModeText);
+        Assert.Contains("MX Component unavailable: not installed on this PC", view.ModeText);
         Assert.Contains("NOT written", view.ModeText);
         Assert.StartsWith("Reject signal: M420 (logical station 1)", view.SignalText);
+    }
+
+    [Fact]
+    public void An_unconfirmed_signal_behaviour_is_shown_as_writes_disabled_even_when_mx_component_is_available()
+    {
+        var view = PlcStatusView.Describe(Real("M420", 1, signalConfirmed: false), new RecordingMxFactory());
+
+        Assert.True(view.RealPlc);
+        Assert.False(view.RealPlcAvailable);
+        Assert.Contains("Reject writes are DISABLED until the signal behaviour is confirmed", view.ModeText);
+        Assert.Contains("RED results show DISPATCH_FAILED", view.ModeText);
+        Assert.Equal(
+            "Reject signal: M420 (logical station 1) - writes DISABLED: ON only, or ON then OFF, is not confirmed by the PLC engineer.",
+            view.SignalText);
+        Assert.DoesNotContain("reset belongs to the PLC", view.SignalText);
     }
 
     [Fact]
@@ -134,7 +152,7 @@ public class PlcStatusViewTests
     public async Task With_mx_component_unavailable_a_red_row_says_dispatch_failed_for_mx_component_never_fakeplc()
     {
         var driver = new MxComponentRejectDriver(
-            Options.Create(Real("M420")), new UnavailableMxComponentSessionFactory(), NullLogger<MxComponentRejectDriver>.Instance);
+            Options.Create(Real("M420")), NotInstalled(), NullLogger<MxComponentRejectDriver>.Instance);
 
         var results = await RunAsync(driver, "OCR=PASS-1;Score=90;Count=12", "OCR=;Score=0;Count=0", "OCR=SYN-RED;Score=10;Count=12");
 

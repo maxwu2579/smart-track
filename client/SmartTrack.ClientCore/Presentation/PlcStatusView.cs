@@ -11,7 +11,7 @@ namespace SmartTrack.ClientCore.Presentation;
 /// <param name="ModeText">The selected PLC mode and its state.</param>
 /// <param name="SignalText">The configured Reject signal and how it is used.</param>
 /// <param name="RealPlc">True when the MX Component driver is selected.</param>
-/// <param name="RealPlcAvailable">True only when MX Component is selected and can be used.</param>
+/// <param name="RealPlcAvailable">True only when MX Component is selected, can be used and its write behaviour is confirmed.</param>
 /// <param name="FakeControlsVisible">The FakePLC settings (outcome, delay) apply only to the FakePLC.</param>
 public sealed record PlcStatusView(
     string ModeText, string SignalText, bool RealPlc, bool RealPlcAvailable, bool FakeControlsVisible)
@@ -30,17 +30,26 @@ public sealed record PlcStatusView(
                 configured, RealPlc: false, RealPlcAvailable: false, FakeControlsVisible: true);
         }
 
-        var signal = $"Reject signal: {options.RejectDevice} (logical station {options.LogicalStationNumber})"
-            + " - set ON once per authorised RED; its reset belongs to the PLC.";
-        return mxComponent.IsAvailable(out _)
+        var station = $"logical station {options.LogicalStationNumber}";
+        var signal = options.RejectSignalConfirmed
+            ? $"Reject signal: {options.RejectDevice} ({station}) - set ON once per authorised RED; its reset belongs to the PLC."
+            : $"Reject signal: {options.RejectDevice} ({station}) - writes DISABLED: ON only, or ON then OFF, is not"
+              + " confirmed by the PLC engineer.";
+        if (!mxComponent.IsAvailable(out var reason))
+        {
+            return new(
+                $"PLC: MX Component - UNAVAILABLE: {reason} Reject requests are NOT written; RED results show DISPATCH_FAILED.",
+                signal, RealPlc: true, RealPlcAvailable: false, FakeControlsVisible: false);
+        }
+
+        return options.RejectSignalConfirmed
             ? new(
-                $"PLC: MX Component (logical station {options.LogicalStationNumber}) - available; real writes approved"
-                + " in the configuration. DISPATCHED means MX Component acknowledged the write, not a confirmed"
-                + " physical rejection.",
+                $"PLC: MX Component ({station}) - available; real writes approved in the configuration. DISPATCHED"
+                + " means MX Component acknowledged the write, not a confirmed physical rejection.",
                 signal, RealPlc: true, RealPlcAvailable: true, FakeControlsVisible: false)
             : new(
-                "PLC: MX Component - UNAVAILABLE: MX Component unavailable (SDK binding missing). Reject requests are"
-                + " NOT written; RED results show DISPATCH_FAILED.",
+                $"PLC: MX Component ({station}) - available, but Reject writes are DISABLED until the signal behaviour"
+                + " is confirmed. Reject requests are NOT written; RED results show DISPATCH_FAILED.",
                 signal, RealPlc: true, RealPlcAvailable: false, FakeControlsVisible: false);
     }
 }

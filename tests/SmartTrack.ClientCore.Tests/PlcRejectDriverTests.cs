@@ -21,6 +21,9 @@ internal sealed class RecordingMxSession : IMxComponentSession
 {
     private readonly object _gate = new();
     private readonly List<string> _calls = [];
+    private int _busy;
+    private int _disposeCount;
+    private bool _closedWhileBusy;
 
     public Func<int> OpenResult { get; set; } = () => 0;
 
@@ -28,15 +31,29 @@ internal sealed class RecordingMxSession : IMxComponentSession
 
     public IReadOnlyList<string> Calls { get { lock (_gate) { return [.. _calls]; } } }
 
-    public bool Disposed { get; private set; }
+    public bool Disposed => DisposeCount > 0;
 
-    public int Open() { Record("Open"); return OpenResult(); }
+    public int DisposeCount => Volatile.Read(ref _disposeCount);
 
-    public int SetDevice(string device, int value) { Record($"SetDevice {device}={value}"); return SetResult(device, value); }
+    /// <summary>True if Close or Dispose ran while Open or SetDevice was still running.</summary>
+    public bool ClosedWhileBusy { get { lock (_gate) { return _closedWhileBusy; } } }
 
-    public int Close() { Record("Close"); return 0; }
+    public int Open() { Record("Open"); return Busy(OpenResult); }
 
-    public void Dispose() => Disposed = true;
+    public int SetDevice(string device, int value) { Record($"SetDevice {device}={value}"); return Busy(() => SetResult(device, value)); }
+
+    public int Close() { Record("Close"); CheckIdle(); return 0; }
+
+    public void Dispose() { CheckIdle(); Interlocked.Increment(ref _disposeCount); }
+
+    private int Busy(Func<int> call)
+    {
+        Interlocked.Increment(ref _busy);
+        try { return call(); }
+        finally { Interlocked.Decrement(ref _busy); }
+    }
+
+    private void CheckIdle() { lock (_gate) { _closedWhileBusy |= Volatile.Read(ref _busy) > 0; } }
 
     private void Record(string call) { lock (_gate) { _calls.Add(call); } }
 }
@@ -84,10 +101,14 @@ public class PlcRejectDriverTests
 {
     private static readonly CancellationToken None = CancellationToken.None;
 
-    private static PlcOptions Real(string device = "M430", int station = 1, bool approved = true, int timeout = 1) => new()
+    // The driver tests set a confirmed signal behaviour directly: startup validation refuses it in this
+    // build (writes stay disabled until the PLC engineer confirms ON only or ON then OFF).
+    private static PlcOptions Real(
+        string device = "M430", int station = 1, bool approved = true, int timeout = 1, bool signalConfirmed = true) => new()
     {
         Mode = PlcOptions.MxComponentMode, RealDeviceWriteApproved = approved, LogicalStationNumber = station,
         RejectDevice = device, OperationTimeoutSeconds = timeout,
+        RejectSignalBehaviour = signalConfirmed ? PlcOptions.SignalOnOnly : PlcOptions.SignalUnconfirmed,
     };
 
     private static MxComponentRejectDriver Driver(IMxComponentSessionFactory factory, PlcOptions? options = null) =>
@@ -158,14 +179,14 @@ public class PlcRejectDriverTests
     [InlineData("", false)]
     public void The_reject_signal_is_one_configurable_internal_relay_bit(string device, bool valid)
     {
-        Assert.Equal(valid, Validator.Validate(null, Real(device)).Succeeded);
+        Assert.Equal(valid, Validator.Validate(null, Real(device, signalConfirmed: false)).Succeeded);
     }
 
     [Fact]
     public void The_logical_station_must_be_set_and_unknown_keys_are_refused()
     {
-        Assert.True(Validator.Validate(null, Real(station: -1)).Failed);
-        Assert.True(Validator.Validate(null, Real(station: 1)).Succeeded);
+        Assert.True(Validator.Validate(null, Real(station: -1, signalConfirmed: false)).Failed);
+        Assert.True(Validator.Validate(null, Real(station: 1, signalConfirmed: false)).Succeeded);
         Assert.True(Validator.Validate(null, new PlcOptions { Mode = "mxcomponent" }).Failed);
         using var provider = Provider(new() { ["Plc:Address"] = "M420" });
         Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IOptions<PlcOptions>>().Value);
@@ -181,8 +202,9 @@ public class PlcRejectDriverTests
         });
 
         var driver = Assert.IsType<MxComponentRejectDriver>(provider.GetRequiredService<IRejectDriver>());
-        Assert.IsType<UnavailableMxComponentSessionFactory>(provider.GetRequiredService<IMxComponentSessionFactory>());
-        // This build has no MX Component binding: known that nothing was written.
+        Assert.IsType<ComMxComponentSessionFactory>(provider.GetRequiredService<IMxComponentSessionFactory>());
+        Assert.IsType<WindowsComRegistrationSource>(provider.GetRequiredService<IComRegistrationSource>());
+        // This build has no MX Component call binding and no confirmed signal behaviour: known that nothing was written.
         Assert.Equal(DriverResult.Failed, await driver.SendRejectAsync(Guid.NewGuid(), Guid.NewGuid(), None));
     }
 

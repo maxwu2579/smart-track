@@ -8,9 +8,10 @@ namespace SmartTrack.ClientCore.Dispatch;
 /// The part of Mitsubishi MX Component's <c>ActUtlType</c> control the Reject driver
 /// uses, and nothing more: open the logical station, set one device, close. Return
 /// values are MX Component's: 0 is success, anything else an error code.
-/// An implementation owns its own threading (the COM control expects a single
-/// apartment thread). Reading devices, resetting the Reject bit and any other
-/// device are deliberately not part of it.
+/// An implementation owns its own threading, as the installed SDK requires (P-16);
+/// the driver calls it one call at a time and never closes it while a call runs.
+/// Reading devices, resetting the Reject bit and any other device are deliberately
+/// not part of it.
 /// </summary>
 public interface IMxComponentSession : IDisposable
 {
@@ -31,48 +32,28 @@ public interface IMxComponentSessionFactory
 }
 
 /// <summary>
-/// The only factory in this build. MX Component is not installed on the development
-/// PC and its COM binding (ActUtlType vs ActUtlType64, bitness for the .NET 10
-/// client, apartment threading) is unverified (P-16), so no binding is guessed:
-/// every request is refused before anything is sent.
-/// </summary>
-public sealed class UnavailableMxComponentSessionFactory : IMxComponentSessionFactory
-{
-    private const string Reason = "MX Component is not available in this build: the ActUtlType binding is not implemented until"
-        + " the SDK is installed and its version, bitness and threading are verified (P-16).";
-
-    public IMxComponentSession? TryCreate(int logicalStationNumber, out string unavailableReason)
-    {
-        unavailableReason = Reason;
-        return null;
-    }
-
-    public bool IsAvailable(out string unavailableReason)
-    {
-        unavailableReason = Reason;
-        return false;
-    }
-}
-
-/// <summary>
 /// The real Reject driver for a Mitsubishi PLC through MX Component (Phase 2,
 /// development; selected only by <c>Plc:Mode=MxComponent</c> with
 /// <c>Plc:RealDeviceWriteApproved=true</c>).
 ///
-/// One call writes ON (1) to the configured Reject device once, for example
-/// <c>M420</c> or <c>M430</c>. It never writes OFF, never pulses and never resets
-/// the bit: the PLC program owns the reset and the mechanical action. It never
-/// retries; the at-most-once rule per RED request stays with
+/// It writes only with a confirmed <see cref="PlcOptions.RejectSignalBehaviour"/>; in this
+/// build none is accepted (ON only versus ON then OFF is unresolved, P-15), so it writes
+/// nothing. With <c>OnOnly</c>, one call writes ON (1) to the configured Reject device
+/// once, for example <c>M420</c> or <c>M430</c>; it never writes OFF and never pulses.
+/// It never retries; the at-most-once rule per RED request stays with
 /// <see cref="RejectDispatcher"/> and <see cref="DispatchAttemptGuard"/>.
 ///
 /// Results (what <see cref="DriverResult"/> means here):
 /// - Acknowledged: MX Component returned 0 for the write. That is the API's
 ///   acknowledgement only, never proof of a physical rejection.
-/// - Failed: known that nothing was written (MX Component unavailable, the station
-///   could not be opened, or a previous call is still running).
+/// - Failed: known that nothing was written (signal behaviour not confirmed, MX
+///   Component unavailable or its session could not be created, the station could
+///   not be opened, a previous call is still running, or the driver is closed).
 /// - Uncertain: the write was attempted and its effect is unknown (an error code,
 ///   an exception or no answer in time). Not resent.
-/// Calls are made one at a time.
+/// Calls are made one at a time; whoever holds the call gate owns the session.
+/// Closing the driver never closes a session a call is still using: that call
+/// closes it when it ends.
 /// </summary>
 public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
 {
@@ -83,8 +64,9 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
     private readonly ILogger<MxComponentRejectDriver> _logger;
     private readonly TimeSpan _timeout;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly object _lifecycle = new();
     private IMxComponentSession? _session;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public MxComponentRejectDriver(
         IOptions<PlcOptions> options, IMxComponentSessionFactory factory, ILogger<MxComponentRejectDriver> logger)
@@ -104,6 +86,20 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
         if (!_options.UsesRealPlc || !_options.RealDeviceWriteApproved || !PlcOptions.IsValidRejectDevice(_options.RejectDevice))
         {
             _logger.LogError("Reject not written: the MX Component driver is not enabled and approved. SourceEventId={SourceEventId}", sourceEventId);
+            return DriverResult.Failed;
+        }
+
+        if (!_options.RejectSignalConfirmed)
+        {
+            _logger.LogError(
+                "Reject not written: whether the Reject signal is set ON only or ON then OFF is not confirmed. SourceEventId={SourceEventId}",
+                sourceEventId);
+            return DriverResult.Failed;
+        }
+
+        if (_disposed)
+        {
+            _logger.LogWarning("Reject not written: the PLC driver is closed. SourceEventId={SourceEventId}", sourceEventId);
             return DriverResult.Failed;
         }
 
@@ -135,7 +131,19 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
 
             if (_session is null)
             {
-                var session = _factory.TryCreate(_options.LogicalStationNumber, out var reason);
+                IMxComponentSession? session;
+                string reason;
+                try
+                {
+                    session = _factory.TryCreate(_options.LogicalStationNumber, out reason);
+                }
+                catch (Exception exception)
+                {
+                    // For example a COM class that is not registered or cannot be loaded: nothing was opened.
+                    session = null;
+                    reason = $"creating the MX Component session raised {exception.GetType().Name}.";
+                }
+
                 if (session is null)
                 {
                     _logger.LogError("Reject not written: {Reason} SourceEventId={SourceEventId}", reason, sourceEventId);
@@ -147,7 +155,7 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
                 {
                     // Open did not answer; no write was attempted. The gate is released when it ends.
                     keepGate = true;
-                    _ = open.ContinueWith(_ => { Discard(session); _gate.Release(); }, TaskScheduler.Default);
+                    _ = open.ContinueWith(_ => { Discard(session); ReleaseGate(); }, TaskScheduler.Default);
                     _logger.LogWarning("Reject not written: opening logical station {Station} did not answer in time. SourceEventId={SourceEventId}",
                         _options.LogicalStationNumber, sourceEventId);
                     return DriverResult.Failed;
@@ -165,12 +173,27 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
                 _session = session;
             }
 
+            // The write starts under the same lock Dispose uses to mark the driver closed, so a close requested
+            // while Open (or the wait for the gate) was running is always seen here: nothing is written, and the
+            // session is closed once by ReleaseGate now that no call uses it.
             var current = _session;
-            var write = Bounded(() => current.SetDevice(_options.RejectDevice, SignalOn));
+            Task<int> write;
+            lock (_lifecycle)
+            {
+                if (_disposed)
+                {
+                    _logger.LogWarning("Reject not written: the PLC driver was closed before the write started. SourceEventId={SourceEventId}",
+                        sourceEventId);
+                    return DriverResult.Failed;
+                }
+
+                write = Bounded(() => current.SetDevice(_options.RejectDevice, SignalOn));
+            }
+
             if (!await CompletesAsync(write, cancellationToken).ConfigureAwait(false))
             {
                 keepGate = true;
-                _ = write.ContinueWith(_ => { ResetSession(current); _gate.Release(); }, TaskScheduler.Default);
+                _ = write.ContinueWith(_ => { ResetSession(current); ReleaseGate(); }, TaskScheduler.Default);
                 _logger.LogWarning("Reject write to {Device} did not answer in time: outcome unknown, not resent. SourceEventId={SourceEventId}",
                     _options.RejectDevice, sourceEventId);
                 return DriverResult.Uncertain;
@@ -200,7 +223,7 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
         {
             if (!keepGate)
             {
-                _gate.Release();
+                ReleaseGate();
             }
         }
     }
@@ -220,6 +243,29 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
         {
             return call.IsCompleted;
         }
+    }
+
+    // Ends a call. If the driver was closed meanwhile, the call that held the session closes it
+    // now that nothing uses it; a later call sees the driver closed and writes nothing.
+    private void ReleaseGate()
+    {
+        lock (_lifecycle)
+        {
+            if (!_disposed)
+            {
+                _gate.Release();
+                return;
+            }
+        }
+
+        var session = _session;
+        _session = null;
+        if (session is not null)
+        {
+            Discard(session);
+        }
+
+        _gate.Release();
     }
 
     private void ResetSession(IMxComponentSession session)
@@ -247,25 +293,45 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
     }
 
     /// <summary>
-    /// RELEASE GATE for any real MX Component binding (independent review): this closes the
-    /// session without coordinating with a write that may still be running on it (for example
-    /// one that did not answer in time). Before a real binding is enabled, Stop/Dispose must
-    /// wait for or safely detach from an in-flight write, must never dispose a session a write
-    /// is still using, and must keep timeouts UNCERTAIN and never retried. Not solved here on
-    /// purpose: it depends on the real SDK's threading (P-16).
+    /// Closes the driver without closing a session underneath a call. When no call is
+    /// running, the session is closed here (bounded by the operation timeout). When a call
+    /// is running, including one that did not answer in time, Dispose returns at once and
+    /// that call closes the session when it ends; no new call starts. A call's outcome is
+    /// never changed and nothing is retried.
     /// </summary>
     public void Dispose()
     {
-        if (_disposed)
+        lock (_lifecycle)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            if (!_gate.Wait(0))
+            {
+                _logger.LogInformation("PLC driver closed while a call is running: the session is closed when that call ends.");
+                return;
+            }
         }
 
-        _disposed = true;
-        if (_session is { } session)
+        var session = _session;
+        _session = null;
+        if (session is not null)
         {
-            _session = null;
-            Discard(session);
+            var closing = Bounded(() =>
+            {
+                Discard(session);
+                return 0;
+            });
+            if (!closing.Wait(_timeout))
+            {
+                _logger.LogWarning("Closing the MX Component session did not finish in time; it continues in the background.");
+            }
         }
+
+        // Requests still waiting now see the driver closed and write nothing.
+        _gate.Release();
     }
 }

@@ -54,7 +54,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<FakePlc>();
         // Phase 2: the real Reject driver only with Plc:Mode=MxComponent AND the Owner's write approval;
         // otherwise the FakePLC. Either way one driver for the whole process.
-        services.TryAddSingleton<IMxComponentSessionFactory, UnavailableMxComponentSessionFactory>();
+        // MX Component is looked up in the COM registration only (read-only); no session is created in this build.
+        services.TryAddSingleton<IComRegistrationSource, WindowsComRegistrationSource>();
+        services.TryAddSingleton<IMxComponentSessionFactory, ComMxComponentSessionFactory>();
         services.AddSingleton<MxComponentRejectDriver>();
         services.AddSingleton<IRejectDriver>(provider =>
             provider.GetRequiredService<IOptions<PlcOptions>>().Value is { UsesRealPlc: true, RealDeviceWriteApproved: true }
