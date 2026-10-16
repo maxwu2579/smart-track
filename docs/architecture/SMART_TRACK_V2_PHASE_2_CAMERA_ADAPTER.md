@@ -1,6 +1,6 @@
 # Smart Track V2 — Phase 2: real SICK Camera TCP adapter (development)
 
-> Status: **in development, disabled by default, never connected to a real device.** Branch `feature/real-camera-sick-tcp`, from the frozen Fake DEMO baseline `fakedemo-v0.1.0`. Not approved for production.
+> Status: **Camera adapter and WinForms integration ACCEPTED WITH NOTES (2026-10-16) against a local simulated Camera only; disabled by default, never connected to a real device.** The real Camera protocol and the PLC-driven NO_READ (section 8) are NOT verified. Branch `feature/real-camera-sick-tcp`, from the frozen Fake DEMO baseline `fakedemo-v0.1.0`. Not approved for production.
 
 ## 1. Scope
 
@@ -17,14 +17,16 @@
 | Adapter | `Scanning/SickCameraTcpAdapter.cs` | Read-only TCP client. Frames bytes with the existing `CameraLineReader` (LF or CR LF, 4096-byte limit) and parses them with the existing strict `CameraLineParser`. Publishes ordered events: connection changes and received frames. Reconnects with a doubling pause (default 1 s up to 30 s); connect timeout default 5 s; TCP keep-alive (10 s idle, 2 s interval, 3 probes) |
 | Scan mapping | `Scanning/FakeCamera.cs` (`CameraEmissions`) | One mapping for FakeCamera lines and real frames: a readable frame becomes a scan with a new event ID; an unreadable one becomes an input fault, never a scan |
 | Console entry | `Production/ProductionConsole.EmitCameraResult` | Same rules as the Fake Camera line: only while production runs, for the Console's own Product and Batch, then the one existing scan flow (`ProcessAsync`) |
+| Console feed | `Production/CameraFeed.cs` (ClientCore, DI singleton) | Owns at most one adapter and one reading loop. Inactive unless `SickTcp` and approved. Started after Start Production succeeds, stopped after Stop Production and at client exit (host disposal). Handles frames one at a time in the order received through `EmitCameraResult` and `ProcessAsync`; a frame received while production is not running is not submitted. Status: Stopped, Connecting, Connected, Disconnected (with reason), Error. One input fault per connection lost while running, never per failed reconnection, never a scan |
+| WinForms | `SmartTrack.Client/ProductionConsoleView.cs` | "Camera source" status line; FakeCamera inputs disabled while the real Camera is configured; feed events (raised on a background thread) marshalled to the UI thread in order with `OnUi`; real Camera scans shown in the same result rows as FakeCamera scans; Reject warnings re-read after a RED or UNCONFIRMED result |
 
-Not yet implemented: the WinForms wiring (starting the adapter with Start Production, showing the connection state, feeding frames to the Console in order) and an observe-only capture mode for the first hardware session (section 5).
+Not yet implemented: an observe-only capture mode for the first hardware session (section 5). The WinForms runtime behaviour (layout, live status updates, rows) is NOT VERIFIED graphically; its logic is tested in ClientCore (`CameraFeedTests`).
 
 ## 3. Rules kept (unchanged)
 
 - OCR text is kept **exactly**: leading zeros, inner and outer spaces, case. Nothing is trimmed or normalised; the Score keeps its decimal scale.
 - Evaluation stays in the backend: PASS (no PLC signal), DUPLICATE / LOW_SCORE (below the configured threshold; equal is not low) / COUNT_TOO_SHORT → RED (one Reject request), NO_READ (empty OCR) → recorded, no PLC signal.
-- **Disconnection is not NO_READ.** A closed, reset or unreachable connection is a connection event only: no scan, no NO_READ, no key occupied. A result cut off by the disconnection is an input fault (`FRAME_NOT_TERMINATED`), never a scan. A NO_READ is only ever a complete frame the Camera actually sent with an empty OCR.
+- **A Camera disconnection on its own is a communication FAULT, never a product scan.** A closed, reset or unreachable connection is a connection event only: no scan, no NO_READ, no key occupied. A result cut off by the disconnection is an input fault (`FRAME_NOT_TERMINATED`), never a scan. In this Camera-only stage the only NO_READ input is a complete frame with an empty OCR; the factory NO_READ driven by PLC product events (section 8) is not implemented yet.
 - An incomplete or unreadable result (missing, repeated or invalid OCR/Score/Count) is an input fault: not PASS, not NO_READ, nothing submitted.
 - The Camera sends no timestamp: the capture time is the Windows time at which the frame's terminator arrived.
 - Nothing of a frame is logged (D13): only connection reasons and fault codes.
@@ -63,4 +65,39 @@ Recommended first hardware session (requires explicit Owner approval): an **obse
 
 ## 6. Tests
 
+`CameraFeedTests.cs` (10): Fake mode default connects nothing and leaves the FakeCamera path unchanged; no connection without the approval; Start connects once (a second start opens no second connection), Stop closes it; states shown; results in order with the exact Barcode through the Console (one at a time); an unreadable result and a lost connection are faults, never scans; reconnection; Stop and Start again use one new connection without duplicate results; a result in transit at Stop is not submitted; an unusable configuration shows Error; one feed per host, disposed synchronously at exit.
+
 `tests/SmartTrack.ClientCore.Tests/SickCameraTcpAdapterTests.cs` (34, local fake TCP server on 127.0.0.1): SICK formatter parsing (exact OCR, leading zeros, spaces, decimal scale, CR LF, empty OCR, incomplete results as faults, framing across reads), transport (ordered delivery, never writes, orderly close and reset as disconnection without a frame, reconnect, cut-off frame as fault, unreachable Camera retries without frames, stop), configuration safety, and real frames through the Console with the in-memory backend. `SickCameraIntegrationTests.cs` (1, real backend and PostgreSQL): PASS, PASS at the threshold, LOW_SCORE, COUNT_TOO_SHORT, DUPLICATE and NO_READ with exactly three FakePLC calls, and nothing recorded after a disconnection.
+
+## 7. Acceptance (2026-10-16): ACCEPTED WITH NOTES
+
+Owner manual session with the test kit (`C:\Dev\SmartTrackV2-CameraUiTest`, outside the repository): the WinForms client of this branch, a **simulated** SICK Camera on 127.0.0.1:23500, the guarded test backend and database, FakePLC only.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Start Production connects the Camera feed | PASS (Owner) | client log 07:25:53Z CONNECTING → CONNECTED |
+| Camera results reach the Console | PASS (Owner) | backend: 6 scan events recorded |
+| Barcode `00114503` keeps its leading zeros | PASS (Owner) | Owner screenshot |
+| PASS | PASS (Owner) | 3 PASS recorded (2 before the disconnection tests, 1 after reconnection) |
+| RED LOW_SCORE, COUNT_TOO_SHORT, DUPLICATE, each FakePLC DISPATCHED | PASS (Owner) | backend: 3 RED, 3 dispatch-start/result pairs; client: 3 "Reject driver called once (Dispatched)" |
+| Disconnection detected, no scan created | PASS (Owner) | client: two separate CLOSED_BY_CAMERA disconnections (07:29:57Z, 07:30:09Z); backend: no scan event at either time. The two FAULT rows on screen are these two distinct connection losses (one each), not duplicate processing |
+| Automatic reconnection, then a PASS scan | PASS (Owner) | client: CONNECTED 1 s after each disconnection; backend: PASS at 07:30:34Z |
+| Normal client shutdown with the Camera connected | PASS (logs) | client: "Client stopped" 07:31:30.503Z, Camera connection STOPPED 07:31:30.510Z (closed by the host at exit); test backend then stopped |
+| Stop Production closes the Camera connection | NOT VERIFIED manually | no Camera STOPPED event before the client exit; covered by automated tests only (`CameraFeedTests`) |
+| Camera-only NO_READ (empty OCR) and FAULT (unreadable result) rows in the window | NOT VERIFIED manually | covered by automated tests only |
+| Default FakeCamera mode in the window (`-Mode Fake`) | NOT VERIFIED manually | covered by automated tests (Fake-mode regression 208/208) |
+
+Notes: the WinForms runtime was verified only on this PC and scaling; a cosmetic item remains (the disabled FakeCamera box briefly shows "Last scan: …" before returning to "FakeCamera is off"). The known `0xC0000005` client crash risk is unchanged (not seen in this session).
+
+## 8. Outstanding requirement: PLC-driven NO_READ (next stage, NOT implemented)
+
+Owner clarification (2026-10-16), to be implemented with PLC product-event input and Camera/PLC event matching (MVP requirements revision 1.4: the PLC provides production event records; events without Camera data are kept):
+
+1. The PLC reports that a product has passed the Camera.
+2. Smart Track expects the corresponding Camera result.
+3. If no corresponding Camera result arrives within the agreed **matching window**, Smart Track records **NO_READ** for that product.
+4. This applies also when the Camera is disconnected and a PLC product event arrives: each such product event becomes a NO_READ record.
+5. NO_READ only creates a record; it never sends a Reject signal.
+6. A Camera disconnection **without** a PLC product event is a communication FAULT and must not create a product scan (as implemented now).
+
+Open for that stage: the matching window and its clock, the PLC event fields and identity, how a Camera result is paired with a product event (order, sequence number, time), a late Camera result after its window, and a Camera result without a PLC event. The current Camera-only simulation does **not** validate this rule; real NO_READ acceptance is **not** PASS.

@@ -63,6 +63,8 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton(provider => new ProfileSaveGuard(
             provider.GetRequiredService<StateDirectoryLock>(), provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton<ProductionConsole>();
+        // Phase 2: the real Camera for the Console. One per process; inactive unless configured and approved.
+        services.AddSingleton<CameraFeed>();
         services.AddSingleton<ConfigurationEditor>();
         // Phase 1.1G-M2 operator fixed fields of the selected Factory.
         services.AddSingleton<FixedFieldEditor>();

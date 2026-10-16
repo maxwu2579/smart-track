@@ -34,8 +34,13 @@ public sealed class ProductionConsoleView : OperatorView
     private readonly FakePlc _plc;
     private readonly RejectWarningsList _warnings;
     private readonly BackendLink _link;
+    private readonly CameraFeed _feed;
     private readonly bool _enabled;
     private bool _rendering;
+
+    // Rows of real-Camera scans still being processed, by event ID. UI thread only.
+    private readonly Dictionary<Guid, ListViewItem> _cameraRows = [];
+    private readonly Label _cameraLabel = NewText("Camera: FakeCamera (synthetic input).", bold: true);
 
     private readonly Label _factoryLabel = NewText("Factory: none selected");
     private readonly ComboBox _productBox = NewCombo();
@@ -83,7 +88,8 @@ public sealed class ProductionConsoleView : OperatorView
         FakePlc plc,
         RejectWarningsList warnings,
         BackendLink link,
-        IOptions<ClientOptions> options)
+        IOptions<ClientOptions> options,
+        CameraFeed feed)
     {
         _api = api;
         _console = console;
@@ -91,6 +97,7 @@ public sealed class ProductionConsoleView : OperatorView
         _plc = plc;
         _warnings = warnings;
         _link = link;
+        _feed = feed;
         _enabled = options.Value.FakeScanEnabled;
         _resultsList = NewList(
             ("Captured (UTC)", 100), ("Barcode", 130), ("Score", 55), ("Count", 50), ("Status", 100),
@@ -115,7 +122,7 @@ public sealed class ProductionConsoleView : OperatorView
         _lockButton.Click += (_, _) => Say(_console.LockBatch());
         _unlockButton.Click += (_, _) => Unlock();
         _startButton.Click += async (_, _) => await StartProductionAsync();
-        _stopButton.Click += (_, _) => Say(_console.Stop());
+        _stopButton.Click += async (_, _) => await StopProductionAsync();
         _scanButton.Click += async (_, _) => await EmitScanAsync();
         _lineButton.Click += async (_, _) => await EmitCameraLineAsync();
         _disconnectButton.Click += (_, _) => EmitFault(InputFaultKind.Disconnected);
@@ -124,6 +131,12 @@ public sealed class ProductionConsoleView : OperatorView
         _loadMoreButton.Click += async (_, _) => await ReadWarningsAsync(_warnings.LoadMoreAsync);
         _console.Changed += Console_Changed;
         _link.Changed += Link_Changed;
+        // One subscription each, for the life of this view (removed in OnClosing).
+        _feed.StatusChanged += Feed_StatusChanged;
+        _feed.ScanEmitted += Feed_ScanEmitted;
+        _feed.ScanProcessed += Feed_ScanProcessed;
+        _feed.FaultReceived += Feed_FaultReceived;
+        ShowCameraStatus(_feed.Status);
         Render();
     }
 
@@ -140,6 +153,11 @@ public sealed class ProductionConsoleView : OperatorView
     {
         _console.Changed -= Console_Changed;
         _link.Changed -= Link_Changed;
+        _feed.StatusChanged -= Feed_StatusChanged;
+        _feed.ScanEmitted -= Feed_ScanEmitted;
+        _feed.ScanProcessed -= Feed_ScanProcessed;
+        _feed.FaultReceived -= Feed_FaultReceived;
+        // The connection itself is closed by the host disposing the CameraFeed at exit.
     }
 
     protected override void OnLoad(EventArgs e)
@@ -213,9 +231,17 @@ public sealed class ProductionConsoleView : OperatorView
             var blocker = _console.StartBlocker;
             _startButton.Enabled = _enabled && blocker is null;
             _stopButton.Enabled = _enabled && running;
-            _scanButton.Enabled = _enabled && _console.CanEmit;
-            _lineButton.Enabled = _enabled && _console.CanEmit;
-            if (!running && !_console.IsStarting)
+            // With the real Camera configured, synthetic input is off: no fabricated scan mixes into real production.
+            var fakeInput = _enabled && !_feed.UsesRealCamera;
+            _scanButton.Enabled = fakeInput && _console.CanEmit;
+            _lineButton.Enabled = fakeInput && _console.CanEmit;
+            _disconnectButton.Enabled = fakeInput;
+            _malformedButton.Enabled = fakeInput;
+            if (_feed.UsesRealCamera)
+            {
+                _feedbackLabel.Text = "FakeCamera is off: the real Camera is configured (Camera:Mode=SickTcp).";
+            }
+            else if (!running && !_console.IsStarting)
             {
                 _feedbackLabel.Text = "Emit Scan is available while production is running.";
             }
@@ -319,7 +345,68 @@ public sealed class ProductionConsoleView : OperatorView
                 Say(result);
                 Render();
             }
+
+            // The real Camera connects only for a running session (no effect in Fake mode).
+            if (result.Ok && _console.IsRunning)
+            {
+                await _feed.StartAsync();
+            }
         });
+    }
+
+    private async Task StopProductionAsync()
+    {
+        // Production stops first, so a frame still in transit is not submitted; then the connection closes.
+        var result = _console.Stop();
+        Say(result);
+        if (result.Ok)
+        {
+            _stopButton.Enabled = false;
+            await GuardedAsync(_ => _feed.StopAsync());
+        }
+    }
+
+    // --- real Camera (Phase 2) -------------------------------------------------
+    // Raised on a background thread, in order; shown on the UI thread, in the same order.
+
+    private void Feed_StatusChanged(object? sender, CameraFeedStatus status) => OnUi(() => ShowCameraStatus(status));
+
+    private void Feed_ScanEmitted(object? sender, ConsoleScan scan) => OnUi(() =>
+    {
+        var item = AddResult(ScanRow.Submitting(scan.Observation), $"{scan.Product.Code} / {scan.Batch.Code}");
+        _cameraRows[scan.Observation.SourceEventId] = item;
+    });
+
+    private void Feed_ScanProcessed(object? sender, ConsoleScanResult result) => OnUi(() =>
+    {
+        var id = result.Scan.Observation.SourceEventId;
+        var item = _cameraRows.Remove(id, out var row)
+            ? row
+            : AddResult(ScanRow.Submitting(result.Scan.Observation), "");
+        ShowProcessed(item, result);
+        // The warnings change only with a RED or an unclear result; not re-read after every scan.
+        if (result.Outcome.Status is ScanStatus.Red or ScanStatus.Unconfirmed)
+        {
+            _ = RefreshStatusAsync();
+        }
+    });
+
+    private void Feed_FaultReceived(object? sender, InputFault fault) => OnUi(() =>
+    {
+        AddResult(ScanRow.From(fault), "");
+        _faultLabel.Text = $"Last communication/input fault: {fault.OccurredAt.UtcDateTime:HH:mm:ss}Z {fault.Message}";
+    });
+
+    private void ShowCameraStatus(CameraFeedStatus status)
+    {
+        _cameraLabel.Text = status.Text;
+        _cameraLabel.ForeColor = status.State switch
+        {
+            CameraFeedState.Connected => Color.DarkGreen,
+            CameraFeedState.Connecting => Color.DarkGoldenrod,
+            CameraFeedState.Disconnected or CameraFeedState.Error => Color.DarkRed,
+            _ => SystemColors.ControlText,
+        };
     }
 
     // --- FakeCamera -----------------------------------------------------------
@@ -390,36 +477,45 @@ public sealed class ProductionConsoleView : OperatorView
                 return;
             }
 
-            var row = ScanRow.From(result.Outcome);
-            var notes = new List<string> { row.Detail };
-            if (result.FromEarlierSession)
-            {
-                notes.Insert(0, $"FROM EARLIER SESSION {scan.Session}: submitted before Stop; not counted in the current session.");
-            }
-
-            if (result.LimitsNotice is not null)
-            {
-                notes.Add(result.LimitsNotice);
-            }
-
-            row = row with { Detail = string.Join(" ", notes.Where(note => note.Length > 0)) };
-            Show(item, row, result.FromEarlierSession ? $"{context} (session {scan.Session})" : context);
-            if (_console.IsRunning)
-            {
-                // The traceability warning stays visible here too: the results column may be scrolled away.
-                var warning = (issues > 0 ? $" INCOMPLETE TRACEABILITY: {issues} Camera field issue(s)." : "")
-                    + (row.Traceability.Contains(ScanRow.NotRecordedWhileHistoryOff, StringComparison.Ordinal)
-                        ? " Extra Camera fields NOT durably recorded (History OFF)."
-                        : "");
-                _feedbackLabel.Text = $"Last scan: {row.StatusText}.{warning}";
-            }
-
-            if (row.Status is ScanRowStatus.Fault or ScanRowStatus.Unconfirmed)
-            {
-                _faultLabel.Text = $"Last communication/input fault: {row.Detail}";
-            }
+            ShowProcessed(item, result);
         });
         await RefreshStatusAsync();
+    }
+
+    /// <summary>The outcome of a scan in its row; the same for FakeCamera and real Camera scans.</summary>
+    private void ShowProcessed(ListViewItem item, ConsoleScanResult result)
+    {
+        var scan = result.Scan;
+        var context = $"{scan.Product.Code} / {scan.Batch.Code}";
+        var issues = scan.Observation.CameraFieldIssues.Count;
+        var row = ScanRow.From(result.Outcome);
+        var notes = new List<string> { row.Detail };
+        if (result.FromEarlierSession)
+        {
+            notes.Insert(0, $"FROM EARLIER SESSION {scan.Session}: submitted before Stop; not counted in the current session.");
+        }
+
+        if (result.LimitsNotice is not null)
+        {
+            notes.Add(result.LimitsNotice);
+        }
+
+        row = row with { Detail = string.Join(" ", notes.Where(note => note.Length > 0)) };
+        Show(item, row, result.FromEarlierSession ? $"{context} (session {scan.Session})" : context);
+        if (_console.IsRunning)
+        {
+            // The traceability warning stays visible here too: the results column may be scrolled away.
+            var warning = (issues > 0 ? $" INCOMPLETE TRACEABILITY: {issues} Camera field issue(s)." : "")
+                + (row.Traceability.Contains(ScanRow.NotRecordedWhileHistoryOff, StringComparison.Ordinal)
+                    ? " Extra Camera fields NOT durably recorded (History OFF)."
+                    : "");
+            _feedbackLabel.Text = $"Last scan: {row.StatusText}.{warning}";
+        }
+
+        if (row.Status is ScanRowStatus.Fault or ScanRowStatus.Unconfirmed)
+        {
+            _faultLabel.Text = $"Last communication/input fault: {row.Detail}";
+        }
     }
 
     private void EmitFault(InputFaultKind kind)
@@ -553,6 +649,7 @@ public sealed class ProductionConsoleView : OperatorView
             ("", _factoryLabel), ("Product", _productBox), ("Batch", _batchBox), ("", _limitsLabel), ("", Row(_refreshLimitsButton)),
             ("", _lockLabel), ("", Row(_lockButton, _unlockButton)),
             ("", _sessionLabel), ("", Row(_startButton, _stopButton)), ("", _blockerLabel), ("", _contextFeedback)));
+        left.Controls.Add(Group("Camera source", groupWidth, ("", _cameraLabel)));
         left.Controls.Add(Group(
             "FakeCamera (synthetic input)", groupWidth,
             ("Barcode / OCR", _barcodeBox), ("Camera Score", _scoreBox), ("Camera Count", _countBox),
