@@ -20,6 +20,9 @@ public enum DriverResult
 public interface IRejectDriver
 {
     Task<DriverResult> SendRejectAsync(Guid sourceEventId, Guid attemptId, CancellationToken cancellationToken);
+
+    /// <summary>How results of this driver are labelled for the operator (for example "FakePLC").</summary>
+    string DisplayName => "Reject driver";
 }
 
 public enum FakePlcBehaviour
@@ -44,6 +47,8 @@ public sealed class FakePlc : IRejectDriver
     private readonly List<FakePlcCall> _calls = [];
     private FakePlcBehaviour _behaviour = FakePlcBehaviour.Success;
     private TimeSpan _delay = TimeSpan.Zero;
+
+    public string DisplayName => "FakePLC";
 
     /// <summary>The outcome of the calls made from now on.</summary>
     public FakePlcBehaviour Behaviour

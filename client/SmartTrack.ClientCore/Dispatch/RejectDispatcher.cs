@@ -75,6 +75,9 @@ public sealed record DispatchOutcome(
 {
     public static DispatchOutcome NotRequired { get; } =
         new(DispatchStatus.NotRequired, false, false, null, null, "");
+
+    /// <summary>The Reject driver this outcome is about, as shown to the operator. Set by the dispatcher.</summary>
+    public string Driver { get; init; } = "FakePLC";
 }
 
 /// <summary>
@@ -114,7 +117,7 @@ public sealed class RejectDispatcher(
                 : DispatchStatus.StartUnconfirmed;
             logger.LogWarning(
                 "Reject dispatch not started ({Status}). SourceEventId={SourceEventId}", status, sourceEventId);
-            return new(status, false, false, null, attemptId, start.Message);
+            return new(status, false, false, null, attemptId, start.Message) { Driver = driver.DisplayName };
         }
 
         return await HandleAuthorisationAsync(sourceEventId, attemptId, start.Value!, cancellationToken);
@@ -126,6 +129,10 @@ public sealed class RejectDispatcher(
     /// of them at most.
     /// </summary>
     public async Task<DispatchOutcome> HandleAuthorisationAsync(
+        Guid sourceEventId, Guid attemptId, DispatchStartResponse response, CancellationToken cancellationToken) =>
+        (await HandleCoreAsync(sourceEventId, attemptId, response, cancellationToken)) with { Driver = driver.DisplayName };
+
+    private async Task<DispatchOutcome> HandleCoreAsync(
         Guid sourceEventId, Guid attemptId, DispatchStartResponse response, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(response);

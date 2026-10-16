@@ -42,6 +42,12 @@ public sealed class ProductionConsoleView : OperatorView
     private readonly Dictionary<Guid, ListViewItem> _cameraRows = [];
     private readonly Label _cameraLabel = NewText("Camera: FakeCamera (synthetic input).", bold: true);
 
+    // Phase 2: the Reject device, from the validated configuration (fixed while the client runs).
+    private readonly PlcStatusView _plcStatus;
+    private readonly Label _plcModeLabel = NewText("", bold: true);
+    private readonly Label _plcSignalLabel = NewText("");
+    private GroupBox? _fakePlcGroup;
+
     private readonly Label _factoryLabel = NewText("Factory: none selected");
     private readonly ComboBox _productBox = NewCombo();
     private readonly ComboBox _batchBox = NewCombo();
@@ -89,7 +95,9 @@ public sealed class ProductionConsoleView : OperatorView
         RejectWarningsList warnings,
         BackendLink link,
         IOptions<ClientOptions> options,
-        CameraFeed feed)
+        CameraFeed feed,
+        IOptions<PlcOptions> plcOptions,
+        IMxComponentSessionFactory mxComponent)
     {
         _api = api;
         _console = console;
@@ -98,6 +106,7 @@ public sealed class ProductionConsoleView : OperatorView
         _warnings = warnings;
         _link = link;
         _feed = feed;
+        _plcStatus = PlcStatusView.Describe(plcOptions.Value, mxComponent);
         _enabled = options.Value.FakeScanEnabled;
         _resultsList = NewList(
             ("Captured (UTC)", 100), ("Barcode", 130), ("Score", 55), ("Count", 50), ("Status", 100),
@@ -137,7 +146,20 @@ public sealed class ProductionConsoleView : OperatorView
         _feed.ScanProcessed += Feed_ScanProcessed;
         _feed.FaultReceived += Feed_FaultReceived;
         ShowCameraStatus(_feed.Status);
+        ShowPlcStatus();
         Render();
+    }
+
+    private void ShowPlcStatus()
+    {
+        _plcModeLabel.Text = _plcStatus.ModeText;
+        _plcModeLabel.ForeColor = _plcStatus.RealPlc && !_plcStatus.RealPlcAvailable ? Color.DarkRed : SystemColors.ControlText;
+        _plcSignalLabel.Text = _plcStatus.SignalText;
+        if (_fakePlcGroup is not null)
+        {
+            // The FakePLC outcome and delay apply to the FakePLC only: not shown when MX Component is selected.
+            _fakePlcGroup.Visible = _plcStatus.FakeControlsVisible;
+        }
     }
 
     /// <summary>Reads the History setting and the warnings. Reading only: nothing is dispatched.</summary>
@@ -655,8 +677,10 @@ public sealed class ProductionConsoleView : OperatorView
             ("Barcode / OCR", _barcodeBox), ("Camera Score", _scoreBox), ("Camera Count", _countBox),
             ("", Row(_scanButton)), ("Camera line", _lineBox), ("", Row(_lineButton)),
             ("", Row(_disconnectButton, _malformedButton)), ("", _feedbackLabel)));
-        left.Controls.Add(Group(
-            "FakePLC (synthetic, in memory)", groupWidth, ("Outcome", _plcBox), ("Delay (ms)", _plcDelayBox)));
+        left.Controls.Add(Group("PLC (Reject output)", groupWidth, ("", _plcModeLabel), ("", _plcSignalLabel)));
+        _fakePlcGroup = Group(
+            "FakePLC (synthetic, in memory)", groupWidth, ("Outcome", _plcBox), ("Delay (ms)", _plcDelayBox));
+        left.Controls.Add(_fakePlcGroup);
 
         var status = new FlowLayoutPanel
         {

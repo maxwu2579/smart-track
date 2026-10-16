@@ -213,12 +213,14 @@ public sealed record ScanRow(
     };
 
     /// <summary>
-    /// The dispatch state in words. DISPATCHED is described as what it is: the
-    /// FakePLC adapter acknowledged a call. Nothing here claims a physical rejection.
+    /// The dispatch state in words, naming the driver that was used (FakePLC, or
+    /// MX Component with its Reject signal). DISPATCHED is described as what it is: the
+    /// adapter acknowledged a call. Nothing here claims a physical rejection.
     /// </summary>
     public static string DispatchText(DispatchOutcome dispatch)
     {
         ArgumentNullException.ThrowIfNull(dispatch);
+        var plc = string.IsNullOrEmpty(dispatch.Driver) ? "FakePLC" : dispatch.Driver;
         var unrecorded = dispatch.BackendRecorded ? "" : " Backend record NOT confirmed.";
         return dispatch.Status switch
         {
@@ -229,16 +231,16 @@ public sealed record ScanRow(
             DispatchStatus.NotDispatchedNotPending =>
                 $"{BackendState(dispatch)} - NOT dispatched again: a dispatch attempt was already made.",
             DispatchStatus.StartUnconfirmed =>
-                "START UNCONFIRMED - FakePLC NOT called. Not retried later.",
-            DispatchStatus.StartRefused => "START REFUSED - FakePLC NOT called.",
+                $"START UNCONFIRMED - {plc} NOT called. Not retried later.",
+            DispatchStatus.StartRefused => $"START REFUSED - {plc} NOT called.",
             DispatchStatus.NotAuthorised =>
-                $"{BackendState(dispatch)} - NOT authorised for this attempt. FakePLC NOT called.",
-            DispatchStatus.AlreadyHandled => "Authorisation already used - FakePLC NOT called again.",
+                $"{BackendState(dispatch)} - NOT authorised for this attempt. {plc} NOT called.",
+            DispatchStatus.AlreadyHandled => $"Authorisation already used - {plc} NOT called again.",
             DispatchStatus.Dispatched =>
-                "DISPATCHED - FakePLC adapter acknowledged one call (not a confirmed physical rejection)."
+                $"DISPATCHED - {plc} adapter acknowledged one call (not a confirmed physical rejection)."
                 + unrecorded,
-            DispatchStatus.DispatchFailed => "DISPATCH_FAILED - FakePLC reported a failure. Not resent." + unrecorded,
-            DispatchStatus.Uncertain => "UNCERTAIN - FakePLC outcome unknown. Not resent." + unrecorded,
+            DispatchStatus.DispatchFailed => $"DISPATCH_FAILED - {plc} reported a failure. Not resent." + unrecorded,
+            DispatchStatus.Uncertain => $"UNCERTAIN - {plc} outcome unknown. Not resent." + unrecorded,
             _ => dispatch.Status.ToString(),
         };
     }

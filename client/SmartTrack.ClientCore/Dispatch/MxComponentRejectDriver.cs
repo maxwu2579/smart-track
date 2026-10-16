@@ -25,6 +25,9 @@ public interface IMxComponentSession : IDisposable
 public interface IMxComponentSessionFactory
 {
     IMxComponentSession? TryCreate(int logicalStationNumber, out string unavailableReason);
+
+    /// <summary>Whether MX Component can be used at all. Opens nothing and writes nothing.</summary>
+    bool IsAvailable(out string unavailableReason);
 }
 
 /// <summary>
@@ -35,11 +38,19 @@ public interface IMxComponentSessionFactory
 /// </summary>
 public sealed class UnavailableMxComponentSessionFactory : IMxComponentSessionFactory
 {
+    private const string Reason = "MX Component is not available in this build: the ActUtlType binding is not implemented until"
+        + " the SDK is installed and its version, bitness and threading are verified (P-16).";
+
     public IMxComponentSession? TryCreate(int logicalStationNumber, out string unavailableReason)
     {
-        unavailableReason = "MX Component is not available in this build: the ActUtlType binding is not implemented until"
-            + " the SDK is installed and its version, bitness and threading are verified (P-16).";
+        unavailableReason = Reason;
         return null;
+    }
+
+    public bool IsAvailable(out string unavailableReason)
+    {
+        unavailableReason = Reason;
+        return false;
     }
 }
 
@@ -85,6 +96,8 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
     }
 
     public string RejectDevice => _options.RejectDevice;
+
+    public string DisplayName => $"MX Component ({_options.RejectDevice})";
 
     public async Task<DriverResult> SendRejectAsync(Guid sourceEventId, Guid attemptId, CancellationToken cancellationToken)
     {
@@ -233,6 +246,14 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
         session.Dispose();
     }
 
+    /// <summary>
+    /// RELEASE GATE for any real MX Component binding (independent review): this closes the
+    /// session without coordinating with a write that may still be running on it (for example
+    /// one that did not answer in time). Before a real binding is enabled, Stop/Dispose must
+    /// wait for or safely detach from an in-flight write, must never dispose a session a write
+    /// is still using, and must keep timeouts UNCERTAIN and never retried. Not solved here on
+    /// purpose: it depends on the real SDK's threading (P-16).
+    /// </summary>
     public void Dispose()
     {
         if (_disposed)

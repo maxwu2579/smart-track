@@ -54,6 +54,12 @@ internal sealed class RecordingMxFactory(Func<RecordingMxSession>? make = null) 
 
     public int Writes => AllCalls.Count(call => call.StartsWith("SetDevice", StringComparison.Ordinal));
 
+    public bool IsAvailable(out string unavailableReason)
+    {
+        unavailableReason = "";
+        return true;
+    }
+
     public IMxComponentSession? TryCreate(int logicalStationNumber, out string unavailableReason)
     {
         unavailableReason = "";
