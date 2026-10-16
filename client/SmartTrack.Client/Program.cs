@@ -26,6 +26,7 @@ internal static class Program
             // Resolving the options runs binding and validation before any window opens.
             _ = host.Services.GetRequiredService<IOptions<ClientOptions>>().Value;
             _ = host.Services.GetRequiredService<IOptions<CameraOptions>>().Value;
+            _ = host.Services.GetRequiredService<IOptions<PlcOptions>>().Value;
         }
         catch (Exception ex) when (ex is OptionsValidationException or InvalidOperationException or InvalidDataException)
         {

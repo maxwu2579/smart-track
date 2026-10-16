@@ -28,6 +28,12 @@ public static class ServiceCollectionExtensions
                 configuration.GetSection(CameraOptions.SectionName),
                 binder => binder.ErrorOnUnknownConfiguration = true);
         services.AddSingleton<IValidateOptions<CameraOptions>, CameraOptionsValidator>();
+        // Phase 2: the Reject device. FakePLC unless explicitly configured and approved.
+        services.AddOptions<PlcOptions>()
+            .Bind(
+                configuration.GetSection(PlcOptions.SectionName),
+                binder => binder.ErrorOnUnknownConfiguration = true);
+        services.AddSingleton<IValidateOptions<PlcOptions>, PlcOptionsValidator>();
 
         services.AddHttpClient<BackendHealthClient>(Configure);
         services.AddHttpClient<FakeScanApiClient>(Configure);
@@ -46,7 +52,14 @@ public static class ServiceCollectionExtensions
         // a driver call happen at most once, so there must never be two of them.
         services.AddSingleton<DispatchAttemptGuard>();
         services.AddSingleton<FakePlc>();
-        services.AddSingleton<IRejectDriver>(provider => provider.GetRequiredService<FakePlc>());
+        // Phase 2: the real Reject driver only with Plc:Mode=MxComponent AND the Owner's write approval;
+        // otherwise the FakePLC. Either way one driver for the whole process.
+        services.TryAddSingleton<IMxComponentSessionFactory, UnavailableMxComponentSessionFactory>();
+        services.AddSingleton<MxComponentRejectDriver>();
+        services.AddSingleton<IRejectDriver>(provider =>
+            provider.GetRequiredService<IOptions<PlcOptions>>().Value is { UsesRealPlc: true, RealDeviceWriteApproved: true }
+                ? provider.GetRequiredService<MxComponentRejectDriver>()
+                : provider.GetRequiredService<FakePlc>());
         services.AddTransient<RejectDispatcher>();
         services.AddTransient<ScanProcessor>();
         services.AddTransient<RejectWarningsList>();

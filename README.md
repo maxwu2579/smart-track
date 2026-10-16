@@ -405,6 +405,18 @@ Camera source (Phase 2, in development; [`docs/architecture/SMART_TRACK_V2_PHASE
 
 Unknown keys under `Camera` and invalid values also stop the client at startup.
 
+Reject device (Phase 2, in development; [`docs/architecture/SMART_TRACK_V2_PHASE_2_PLC_ADAPTER.md`](docs/architecture/SMART_TRACK_V2_PHASE_2_PLC_ADAPTER.md)), section `Plc`. No settings file contains it: the FakePLC is used unless it is set explicitly.
+
+| Setting | Notes |
+|---|---|
+| `Plc:Mode` | `Fake` (default) or `MxComponent` (Mitsubishi MX Component; its binding is not part of this build yet, so every real request is refused before anything is written) |
+| `Plc:RealDeviceWriteApproved` | must be `true` as well for `MxComponent`: records the Owner's approval to write to a real PLC. Default false |
+| `Plc:LogicalStationNumber` | the MX Component logical station (0–1023); required for `MxComponent` |
+| `Plc:RejectDevice` | one internal relay bit, `M<number>` (for example `M420`, `M430`); required for `MxComponent`. Set ON once per authorised RED request; never reset by Smart Track |
+| `Plc:OperationTimeoutSeconds` | 1–30, default 5; a call that does not answer in time is UNCERTAIN and not resent |
+
+Unknown keys under `Plc` and invalid values also stop the client at startup.
+
 ## Logging and errors
 
 ### Backend
