@@ -35,8 +35,9 @@ public class FakeScanApiClientTests
         Assert.Equal(Product, body.GetProperty("product_id").GetGuid());
         Assert.Equal(Batch, body.GetProperty("batch_id").GetGuid());
         Assert.Equal(observation.Barcode, body.GetProperty("barcode").GetString());
-        Assert.Equal(JsonValueKind.Number, body.GetProperty("camera_score").ValueKind);
-        Assert.Equal(90.5m, body.GetProperty("camera_score").GetDecimal());
+        // A JSON string with the scale as held (M3-2): a JSON number would lose trailing zeros in the backend.
+        Assert.Equal(JsonValueKind.String, body.GetProperty("camera_score").ValueKind);
+        Assert.Equal("90.5", body.GetProperty("camera_score").GetString());
         Assert.Equal(JsonValueKind.Number, body.GetProperty("camera_count").ValueKind);
         Assert.Equal(12, body.GetProperty("camera_count").GetInt32());
         // An explicit UTC offset, microsecond precision.

@@ -185,6 +185,20 @@ public sealed class FakeScanApiClient(
         Guid batchId, CancellationToken cancellationToken) =>
         SendListAsync<ProductResponse>($"api/v1/batches/{batchId}/products", cancellationToken);
 
+    // --- History (Phase 1.1G-M3-2): read only ----------------------------------------
+
+    /// <summary>
+    /// One page of recorded scans (GET /api/v1/history/scans). A read: retried on an unknown
+    /// outcome like every GET. The path holds the filters, so only its route template is ever
+    /// logged (never a Barcode).
+    /// </summary>
+    public Task<ApiResult<HistoryPageView>> GetHistoryAsync(
+        History.HistoryQuery query, string? cursor, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        return SendAsync<HistoryPageView>(HttpMethod.Get, query.Path(cursor), null, cancellationToken);
+    }
+
     // --- operator fixed fields (Phase 1.1G-M2) ------------------------------------
 
     public Task<ApiResult<ItemList<CustomFieldResponse>>> GetCustomFieldsAsync(
@@ -380,7 +394,7 @@ public sealed class FakeScanApiClient(
         Guid ProductId,
         Guid? BatchId,
         string Barcode,
-        decimal CameraScore,
+        [property: JsonConverter(typeof(DecimalTextConverter))] decimal CameraScore,
         int CameraCount,
         DateTimeOffset CapturedAt,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -404,7 +418,26 @@ public sealed class FakeScanApiClient(
     private sealed record CodeBody(string Code);
 
     private sealed record ProfileVersionBody(
-        decimal MinCameraScore, int ExpectedCameraCount, Dictionary<string, string> BarcodeFormat);
+        [property: JsonConverter(typeof(DecimalTextConverter))] decimal MinCameraScore,
+        int ExpectedCameraCount,
+        Dictionary<string, string> BarcodeFormat);
+
+    /// <summary>
+    /// Writes a decimal as a JSON string with its scale exactly as held: 85.50 is sent as "85.50",
+    /// 30 as "30", never in exponent notation. A JSON number would be read by the backend into a
+    /// value without its trailing zeros (85.5); the backend's decimal fields accept the string form
+    /// and keep it. Used only for camera_score and min_camera_score; other numbers stay numbers.
+    /// </summary>
+    internal sealed class DecimalTextConverter : JsonConverter<decimal>
+    {
+        public override decimal Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            reader.TokenType == JsonTokenType.String
+                ? decimal.Parse(reader.GetString()!, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture)
+                : reader.GetDecimal();
+
+        public override void Write(Utf8JsonWriter writer, decimal value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(value.ToString(CultureInfo.InvariantCulture));
+    }
 
     private sealed record DispatchResultBody(Guid AttemptId, DispatchReport Outcome);
 

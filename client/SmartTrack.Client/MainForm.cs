@@ -37,7 +37,8 @@ public partial class MainForm : Form
         ProductionConsoleView consoleView,
         ProductProfilesView profilesView,
         BatchesView batchesView,
-        FixedFieldsView fixedFieldsView)
+        FixedFieldsView fixedFieldsView,
+        HistoryView historyView)
     {
         _healthClient = healthClient;
         _logStatus = logStatus;
@@ -54,6 +55,10 @@ public partial class MainForm : Form
         var fixedFieldsPage = new TabPage { Name = "fixedFieldsPage", Text = "Fixed Fields", UseVisualStyleBackColor = true };
         tabs.Controls.Add(fixedFieldsPage);
         Host(fixedFieldsPage, fixedFieldsView);
+        // Phase 1.1G-M3-2: History, a fifth tab (read only).
+        var historyPage = new TabPage { Name = "historyPage", Text = "History", UseVisualStyleBackColor = true };
+        tabs.Controls.Add(historyPage);
+        Host(historyPage, historyView);
         if (!_options.FakeScanEnabled)
         {
             bannerLabel.BackColor = SystemColors.Control;

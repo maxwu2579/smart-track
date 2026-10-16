@@ -53,6 +53,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ConfigurationEditor>();
         // Phase 1.1G-M2 operator fixed fields of the selected Factory.
         services.AddSingleton<FixedFieldEditor>();
+        // Phase 1.1G-M3-2: one History sequence per History tab (read only).
+        services.AddTransient(provider =>
+            new History.HistoryBrowser(provider.GetRequiredService<FakeScanApiClient>().GetHistoryAsync));
 
         return services;
     }

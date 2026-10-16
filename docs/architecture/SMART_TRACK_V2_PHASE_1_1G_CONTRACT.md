@@ -8,7 +8,7 @@
 
 ## 1. Scope
 
-Phase 1.1G adds dynamic traceability in four milestones: **M1** Camera fields parsing and persistence (ACCEPTED WITH NOTES, commit `0e3a387`), **M2** operator fixed-value fields and their per-scan snapshots (section 10, ACCEPTED WITH NOTES, commit `68df96e`), **M3** Batch-specific History and Excel export (section 11; M3-0 and M3-1 in progress, M3-2 to M3-4 not started), **M4** complete Fake end-to-end and regression acceptance (not started).
+Phase 1.1G adds dynamic traceability in four milestones: **M1** Camera fields parsing and persistence (ACCEPTED WITH NOTES, commit `0e3a387`), **M2** operator fixed-value fields and their per-scan snapshots (section 10, ACCEPTED WITH NOTES, commit `68df96e`), **M3** Batch-specific History and Excel export (section 11; M3-0 and M3-1 ACCEPTED WITH NOTES, commit `9565293`; M3-2 implemented, awaiting review; M3-3 and M3-4 not started), **M4** complete Fake end-to-end and regression acceptance (not started).
 
 M1 delivers: a synthetic Camera `Key=Value` line format parsed in the Windows client; mapping of `OCR`, `Score`, `Count` to the existing core scan; accepted extra fields and parser issues transmitted, fingerprinted, stored with History ON and catalogued per Batch; and the live incomplete-traceability feedback on the Fake Console.
 
@@ -138,7 +138,7 @@ M2 was accepted with notes by the owner and committed locally (`68df96e983564600
 1. P2: after changing Scope and choosing a target, Add Fixed Field could stay disabled until another refresh. Corrected in M3-0 (section 11.2).
 2. 150 % DPI: NOT VERIFIED.
 
-## 11. M3: History and Excel export (M3-0 and M3-1 in progress)
+## 11. M3: History and Excel export (M3-0/M3-1 accepted; M3-2 awaiting review)
 
 ### 11.1 Owner decisions (CONFIRMED)
 
@@ -152,7 +152,7 @@ M2 was accepted with notes by the owner and committed locally (`68df96e983564600
 | P-24 | Excel writer: `openpyxl` in write-only mode, added only when the export milestone needs it; memory and time measured before M3-3 acceptance. No custom ZIP/XML writer |
 | R-1.1 | History offers an optional Product filter. It never leaks other records or shows a Product other than the scan's own |
 
-M3-0: documentation and the M2 P2 correction. M3-1: backend History query (section 11.3). M3-2 (Windows History tab), M3-3 (Excel export) and M3-4 (final acceptance) are not started.
+M3-0: documentation and the M2 P2 correction. M3-1: backend History query (section 11.3). M3-0 and M3-1 are accepted with notes (commit `9565293`). M3-2 (Windows History tab, section 11.5) is implemented and awaiting review. M3-3 (Excel export) and M3-4 (final acceptance) are not started.
 
 ### 11.2 M3-0: Add Fixed Field refresh (M2 P2)
 
@@ -192,3 +192,23 @@ No table, column, constraint or data changes; 0006 and 0007 untouched; downgrade
 ### 11.4 Tests
 
 Backend: `tests/test_history.py` (filters, digest, cursor canonical form and refusals, decimal text, row building, namespaces, pinned and missing values, stored-shape refusals, HTTP 422 without echo, loopback only, not in production), `tests/test_history_integration.py` (multi-page order, equal recorded times, microsecond cursor, UTC range bounds, concurrent scans during paging, late-committing older scan, Batch/Product isolation, mixed-Product Batch with scan-time thresholds after a profile change, case-sensitive Barcode with leading zeros, RED and NO_READ, History OFF absent with audit kept, CAMERA/FIXED columns and the aggregate view, column pin across a new discovery, pin violation 409, snapshots after edit/rename/disable, cursor misuse, read-only and rollback cleanliness, REPEATABLE READ READ ONLY, the 0008 indexes chosen on 30 000 rows, HTTP round trip), migration tests for 0008. Client: `FixedFieldAddRulesTests` (M3-0). Real window (scratchpad driver): the P2 checks, ten rapid row selections, and an unexpected-error dialog watcher that fails and stops a run.
+
+### 11.5 M3-2: Windows History tab (implemented, awaiting review)
+
+A fifth tab, **History** (`client/SmartTrack.Client/HistoryView.cs`), reading only `GET /api/v1/history/scans` through `FakeScanApiClient.GetHistoryAsync` (a GET: bounded retries on an unknown outcome, 4xx refused, the route template logged, never the query). It never submits a scan, dispatches, edits History, recomputes a result or changes a fixed field. No backend or migration change.
+
+- **Filters** (optional, AND): Batch and Product (from the Console's selected Factory), Result, Reason, Recorded from/to as UTC wall time (`(UTC)` in the labels; unchecked means no bound), exact Barcode (no trim, no case change; empty means none), page size 50/100/200/500 (default 100). Checked before sending (`HistoryQuery.Problem`): empty or reversed range, empty, over-long or NUL Barcode, page size. **Factory:** the API has no Factory filter, and the tab says so: without a Batch or a Product the list holds the scans of every Factory and the Factory column shows each scan's own; no client-side Factory filtering is applied to paged results.
+- **Search** starts a new list with the filters; **Refresh** reads the same filters again from the newest scan (new pinned columns); **Load more** appends the next page. No automatic refresh.
+- **Columns**: `Recorded (UTC)`, `Captured (UTC)`, Factory, Product, Batch, Barcode, Camera Score, Camera Count, Score Threshold (the scan's own profile version), Expected Count, Result, Reasons, Reject Request Status, then with a Batch filter the pinned per-field columns headed `CAMERA: name` / `FIXED: name` (always the source), then `Other fields (CAMERA / FIXED)` or, without a Batch, `Fields (CAMERA / FIXED)` (`CAMERA: a=1 | FIXED: b=2`) with `Incomplete traceability: N issue(s)` when the scan recorded Camera field issues. Times `yyyy-MM-dd HH:mm:ss.fff` UTC; Score and Threshold shown as the backend's text; a missing value is `—`, an empty recorded value stays empty. Row colour repeats the written Result (the Console's colours); `DISPATCHED` reads "adapter acknowledged; not a confirmed physical rejection".
+- **Sequence rules** (`HistoryBrowser`): an answer to an older search is ignored; a page is appended only if understood and consistent (same view as the Batch filter, same pinned columns and `column_set_version`, aligned values, rows of the filtered Batch/Product, no repeated scan, recorded times not increasing, RED exactly with reasons); an unknown outcome keeps the rows and the cursor (a retry cannot add a page twice); a 409/422 on a later page asks for Refresh; 404 says the Batch or Product no longer exists; an empty result says History OFF scans are never listed. At most **5 000** rows are kept in the tab (the M3-3 export limit of 100 000 is separate).
+- **UI safety**: requests run asynchronously (`GuardedAsync`); rendering happens on the UI thread; columns are rebuilt only when a new list or its first page arrives, rows are appended otherwise; the tab does not react to list selection (the M3-0 lesson).
+
+**Decimal scale (pre-existing defect found by M3-2, corrected in the M3-2 closure, Option A).** A Camera Score `85.50` or a Score Threshold `60.50` used to lose its trailing zero before it was stored: the client sent them as JSON numbers and the backend's request models (Pydantic) read a JSON number into `Decimal('85.5')`. The client now sends exactly these two fields as JSON strings holding the decimal as typed (`"camera_score":"85.50"`, `"min_camera_score":"60.50"`, `"50"`, `"0.0001"`; never an exponent; `FakeScanApiClient.DecimalTextConverter`); the backend's decimal fields already accept the string form and keep its scale, so no backend change was made. Every other number keeps its form. Evaluation compares by value as before; the fingerprint normalises decimals, so an event first recorded in the old number form replays from the new string form; values stored before the fix keep the form they were stored in (no rewrite).
+
+**UTC date boxes.** Each bound is a separate tick box (`Recorded from (UTC)`, `to (UTC)`) plus a picker that always holds the value it shows: a WinForms picker with its own tick box holds no date natively while unticked and shows the computer's local "now" instead of the value set (seen at 300 % and confirmed on hidden controls). The pickers start at the current UTC day (`HistoryQuery.DefaultUtcPickerRange`), are enabled only while ticked, and a bound is sent only when ticked, read as UTC exactly as typed (`HistoryQuery.UtcBound`, `FromUtcWallTime`).
+
+**Column widths.** Designed at 96 dpi (`HistoryColumnLayout`) and scaled by the list's own DeviceDpi when a new list rebuilds the columns. The window's font scaling is not used for that: after the view has scaled, AutoScaleDimensions equals CurrentAutoScaleDimensions, so their ratio is 1 (the cause of the truncated columns seen at 300 %). The first columns, scaled by the framework with the window, are kept until the first search, so no column is scaled twice. Many per-field columns scroll horizontally.
+
+**Sequence checks (Luna P2).** Newest first is checked by recorded time and then event ID, in the backend's UUID byte order, across page boundaries too; an explicit null for a required list or value is a malformed answer: nothing is added, earlier rows and the cursor stay.
+
+Tests: `tests/SmartTrack.ClientCore.Tests/HistoryTests.cs` (33: the prototype's scenarios plus request, outcome, retry, Fake-mode-off and log-safety tests), `DecimalScaleTests.cs` (the two fields as strings with their scale, integers and other scales, unrelated numbers unchanged, the UTC date boxes), `HistoryIntegrationTests.cs` (10, real backend and guarded PostgreSQL: Batch view with pinned columns, aggregate view, paging and Refresh, exact Barcode, History OFF absent, scan-time thresholds after a limits change, refusals, the decimal scale round trip, other scales with unchanged evaluation, and old-form/new-form replay). No real-window test was run in this round.

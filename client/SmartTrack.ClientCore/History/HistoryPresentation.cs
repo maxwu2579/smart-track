@@ -1,0 +1,109 @@
+using System.Globalization;
+using SmartTrack.ClientCore.Api;
+
+namespace SmartTrack.ClientCore.History;
+
+public enum HistoryRowColour
+{
+    Pass,
+    Red,
+    NoRead,
+}
+
+/// <summary>
+/// The text of the History tab (Phase 1.1G-M3-2). Every value is shown as recorded; nothing is
+/// recomputed. Colour only repeats the written status (requirements section 9, P-20).
+/// </summary>
+public static class HistoryPresentation
+{
+    /// <summary>P-22: UTC, <c>yyyy-MM-dd HH:mm:ss.fff</c>. Display only; the cursor keeps microseconds.</summary>
+    public const string TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
+
+    /// <summary>Shown where a scan recorded no value for a column. Never a guessed or current value.</summary>
+    public const string Missing = "—";
+
+    public static readonly IReadOnlyList<string> CoreHeaders =
+    [
+        "Recorded (UTC)", "Captured (UTC)", "Factory", "Product", "Batch", "Barcode", "Camera Score", "Camera Count",
+        "Score Threshold", "Expected Count", "Result", "Reasons", "Reject Request Status",
+    ];
+
+    public static string Time(DateTimeOffset value) =>
+        value.UtcDateTime.ToString(TimeFormat, CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// A per-field column header. Always labelled by its source (D8), the same labels as the
+    /// Console's CAMERA:/FIXED: column, so a Camera Brand and a Fixed Brand, or a Camera field
+    /// called Batch, can never be mistaken for one another or for a core column.
+    /// </summary>
+    public static string Header(HistoryColumnView column) =>
+        $"{(column.Source == FieldSource.Camera ? "CAMERA" : "FIXED")}: {column.DisplayName}";
+
+    /// <summary>The header of the source-labelled aggregate column (D11).</summary>
+    public static string AggregateHeader(HistoryViewKind view) =>
+        view == HistoryViewKind.All ? "Fields (CAMERA / FIXED)" : "Other fields (CAMERA / FIXED)";
+
+    public static string Cell(ColumnValueView value) => value.Present ? value.Value ?? "" : Missing;
+
+    /// <summary><c>CAMERA: SAP=1; Brand=X | FIXED: Line=A</c>; empty when the scan recorded none.</summary>
+    public static string Aggregate(IReadOnlyList<SourcedFieldView> fields)
+    {
+        string Part(FieldSource source, string label)
+        {
+            var values = fields.Where(f => f.Source == source).Select(f => $"{f.Name}={f.Value}").ToList();
+            return values.Count == 0 ? "" : $"{label}: {string.Join("; ", values)}";
+        }
+
+        return string.Join(" | ", new[] { Part(FieldSource.Camera, "CAMERA"), Part(FieldSource.Fixed, "FIXED") }.Where(p => p.Length > 0));
+    }
+
+    public static string Result(ScanResult result) => result switch
+    {
+        ScanResult.Pass => "PASS",
+        ScanResult.Red => "RED",
+        ScanResult.NoRead => "NO_READ",
+        _ => result.ToString(),
+    };
+
+    public static string Reasons(IReadOnlyList<RedReason> reasons) => string.Join("; ", reasons.Select(reason => reason switch
+    {
+        RedReason.Duplicate => "DUPLICATE",
+        RedReason.LowScore => "LOW_SCORE",
+        RedReason.CountTooShort => "COUNT_TOO_SHORT",
+        _ => reason.ToString(),
+    }));
+
+    /// <summary>The Reject Request state as recorded. No state ever means a confirmed physical rejection.</summary>
+    public static string RejectStatus(RejectState? state) => state switch
+    {
+        null => "",
+        RejectState.Pending => "PENDING",
+        RejectState.Dispatching => "DISPATCHING",
+        RejectState.Dispatched => "DISPATCHED (adapter acknowledged; not a confirmed physical rejection)",
+        RejectState.DispatchFailed => "DISPATCH_FAILED",
+        RejectState.Uncertain => "UNCERTAIN",
+        _ => state.ToString()!,
+    };
+
+    /// <summary>Marks a scan whose Camera line had extra-field issues (M1), without any rejected value.</summary>
+    public static string Issues(HistoryScanView scan) =>
+        scan.CameraFieldIssues.Count == 0 ? "" : $"Incomplete traceability: {scan.CameraFieldIssues.Count} issue(s)";
+
+    public static HistoryRowColour Colour(ScanResult result) => result switch
+    {
+        ScanResult.Red => HistoryRowColour.Red,
+        ScanResult.NoRead => HistoryRowColour.NoRead,
+        _ => HistoryRowColour.Pass,
+    };
+
+    /// <summary>The cells of one row: core columns, then the pinned columns, then the aggregate column.</summary>
+    public static IReadOnlyList<string> Cells(HistoryScanView scan) =>
+    [
+        Time(scan.RecordedAt), Time(scan.CapturedAt), scan.FactoryCode, scan.ProductCode, scan.BatchCode ?? "",
+        scan.Barcode, scan.CameraScore, scan.CameraCount.ToString(CultureInfo.InvariantCulture), scan.ScoreThreshold,
+        scan.ExpectedCameraCount.ToString(CultureInfo.InvariantCulture), Result(scan.Result), Reasons(scan.Reasons),
+        RejectStatus(scan.RejectRequestState),
+        .. scan.ColumnValues.Select(Cell),
+        string.Join(" ", new[] { Aggregate(scan.OtherFields), Issues(scan) }.Where(t => t.Length > 0)),
+    ];
+}

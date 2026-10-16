@@ -1,0 +1,310 @@
+using System.Globalization;
+using Microsoft.Extensions.Options;
+using SmartTrack.ClientCore.Api;
+using SmartTrack.ClientCore.Configuration;
+using SmartTrack.ClientCore.History;
+using SmartTrack.ClientCore.Production;
+
+namespace SmartTrack.Client;
+
+/// <summary>
+/// History in Fake mode (Phase 1.1G-M3-2): recorded scans read from the backend, newest first.
+/// READ ONLY: it never submits a scan, dispatches, edits History, recomputes a result or changes
+/// a fixed field. Values are shown as recorded (Score and Score Threshold as the backend's text,
+/// the threshold of the scan's own profile version).
+///
+/// Search starts a new list with the filters shown; Refresh reads it again from the newest scan;
+/// Load more appends the next page. There is no automatic refresh. The list's columns change only
+/// when a new list starts (never while paging), and nothing here reacts to row selection.
+/// </summary>
+public sealed class HistoryView : OperatorView
+{
+    // The Console's row colours (requirements section 9; values still P-20).
+    private static readonly Color PassColor = Color.FromArgb(198, 239, 206);
+    private static readonly Color RedColor = Color.FromArgb(255, 199, 206);
+    private static readonly Color NoReadColor = Color.FromArgb(255, 204, 128);
+
+    private static readonly int[] PageSizes = [50, 100, 200, 500];
+
+    private readonly ProductionConsole _console;
+    private readonly HistoryBrowser _browser;
+    private readonly bool _enabled;
+
+    private readonly Label _scopeLabel = NewText("", 1400, bold: true);
+    private readonly Label _stateLabel = NewText("", 1400, bold: true);
+    private readonly Label _columnsLabel = NewText("", 1400);
+    private readonly ComboBox _batchBox = NewCombo();
+    private readonly ComboBox _productBox = NewCombo();
+    private readonly ComboBox _resultBox = NewCombo();
+    private readonly ComboBox _reasonBox = NewCombo();
+    private readonly ComboBox _pageSizeBox = NewCombo();
+    // A picker with its own tick box holds no date natively while unticked and shows the
+    // computer's local "now" instead of the value set. So each bound has a separate tick box, and
+    // its picker always holds the UTC value it shows; it is used only while ticked.
+    private readonly CheckBox _fromEnabled = NewBoundBox("Recorded from (UTC)");
+    private readonly CheckBox _toEnabled = NewBoundBox("to (UTC)");
+    private readonly DateTimePicker _fromPicker = NewUtcPicker();
+    private readonly DateTimePicker _toPicker = NewUtcPicker();
+    private readonly TextBox _barcodeBox = NewBox();
+    private readonly Button _searchButton = NewButton("Search", 100);
+    private readonly Button _refreshButton = NewButton("Refresh", 100);
+    private readonly Button _moreButton = NewButton("Load more", 140);
+    private readonly ListView _list;
+
+    // The initial columns (above) are kept until the first search: they were scaled by the
+    // framework, and rebuilding them before the window scales would scale them twice.
+    private long _shownSequence;
+    private IReadOnlyList<HistoryColumnView>? _shownColumns;
+    private int _shownRows;
+
+    public HistoryView(ProductionConsole console, HistoryBrowser browser, IOptions<ClientOptions> options)
+    {
+        _console = console;
+        _browser = browser;
+        _enabled = options.Value.FakeScanEnabled;
+        // Design widths (96 dpi): the framework scales these first columns with the window.
+        _list = NewList([
+            .. HistoryPresentation.CoreHeaders.Select((title, i) => (title, HistoryColumnLayout.CoreDesignWidths[i])),
+            ("Fields (CAMERA / FIXED)", HistoryColumnLayout.AggregateDesignWidth)]);
+
+        SuspendLayout();
+        BuildLayout();
+        UseDesignScale();
+        ResumeLayout(false);
+
+        _resultBox.Items.AddRange(["(any result)", "PASS", "RED", "NO_READ"]);
+        _reasonBox.Items.AddRange(["(any reason)", "DUPLICATE", "LOW_SCORE", "COUNT_TOO_SHORT"]);
+        _pageSizeBox.Items.AddRange([.. PageSizes.Select(size => (object)size.ToString(CultureInfo.InvariantCulture))]);
+        _resultBox.SelectedIndex = _reasonBox.SelectedIndex = 0;
+        // UTC, not the computer's local time (a picker starts at local "now" otherwise).
+        (_fromPicker.Value, _toPicker.Value) = HistoryQuery.DefaultUtcPickerRange(TimeProvider.System.GetUtcNow());
+        _fromEnabled.CheckedChanged += (_, _) => _fromPicker.Enabled = _fromEnabled.Checked;
+        _toEnabled.CheckedChanged += (_, _) => _toPicker.Enabled = _toEnabled.Checked;
+        _pageSizeBox.SelectedIndex = Array.IndexOf(PageSizes, HistoryQuery.DefaultPageSize);
+
+        _searchButton.Click += async (_, _) => await GuardedAsync(token => _browser.LoadFirstAsync(QueryFromFilters(), token));
+        _refreshButton.Click += async (_, _) => await GuardedAsync(_browser.RefreshAsync);
+        _moreButton.Click += async (_, _) => await GuardedAsync(_browser.LoadMoreAsync);
+        _shownSequence = _browser.Sequence;
+        _shownColumns = _browser.Columns;
+        _console.Changed += Changed;
+        _browser.Changed += Changed;
+        RenderNow();
+    }
+
+    protected override void OnClosing()
+    {
+        _console.Changed -= Changed;
+        _browser.Changed -= Changed;
+    }
+
+    private void Changed(object? sender, EventArgs e) => OnUi(RenderNow);
+
+    private static DateTimePicker NewUtcPicker() => new()
+    {
+        Format = DateTimePickerFormat.Custom,
+        CustomFormat = "yyyy-MM-dd HH:mm:ss",
+        ShowCheckBox = false,
+        Enabled = false,
+        Width = 175,
+    };
+
+    private static CheckBox NewBoundBox(string caption) =>
+        new() { Text = caption, AutoSize = true, Checked = false, Margin = new Padding(3, 6, 3, 3) };
+
+    /// <summary>The picker's wall time is UTC (P-22); unticked means no bound, whatever the picker holds.</summary>
+    private static DateTimeOffset? Utc(CheckBox enabled, DateTimePicker picker) =>
+        HistoryQuery.UtcBound(enabled.Checked, picker.Value);
+
+    private HistoryQuery QueryFromFilters() => new()
+    {
+        BatchId = (_batchBox.SelectedItem as Choice)?.Id is { } batch && batch != Guid.Empty ? batch : null,
+        ProductId = (_productBox.SelectedItem as Choice)?.Id is { } product && product != Guid.Empty ? product : null,
+        Result = _resultBox.SelectedIndex switch { 1 => ScanResult.Pass, 2 => ScanResult.Red, 3 => ScanResult.NoRead, _ => null },
+        Reason = _reasonBox.SelectedIndex switch
+        {
+            1 => RedReason.Duplicate, 2 => RedReason.LowScore, 3 => RedReason.CountTooShort, _ => null,
+        },
+        RecordedFrom = Utc(_fromEnabled, _fromPicker),
+        RecordedTo = Utc(_toEnabled, _toPicker),
+        // Exact: no trim, no case change. An empty box means no Barcode filter.
+        Barcode = _barcodeBox.Text.Length == 0 ? null : _barcodeBox.Text,
+        PageSize = PageSizes[Math.Max(0, _pageSizeBox.SelectedIndex)],
+    };
+
+    protected override void RenderNow()
+    {
+        var factory = _console.Factory;
+        _scopeLabel.Text = factory is null
+            ? "The History API has no Factory filter. Without a Batch or a Product it lists the scans of EVERY Factory; the Factory column shows each scan's own."
+            : $"Batch and Product lists: Factory {factory.Code}. The History API has no Factory filter: without a Batch or a Product the list holds the scans of EVERY Factory; the Factory column shows each scan's own.";
+        Fill(_batchBox, [new Choice(Guid.Empty, "(any Batch)"), .. _console.Batches.Select(b => new Choice(b.Id, b.Code))],
+            (_batchBox.SelectedItem as Choice)?.Id ?? Guid.Empty);
+        Fill(_productBox, [new Choice(Guid.Empty, "(any Product)"), .. _console.Products.Select(p => new Choice(p.Id, $"{p.Code} - {p.Name}"))],
+            (_productBox.SelectedItem as Choice)?.Id ?? Guid.Empty);
+        if (_batchBox.SelectedIndex < 0)
+        {
+            _batchBox.SelectedIndex = 0;
+        }
+
+        if (_productBox.SelectedIndex < 0)
+        {
+            _productBox.SelectedIndex = 0;
+        }
+
+        var state = _browser.State;
+        _stateLabel.Text = _enabled ? _browser.Message : "Fake scanning is not enabled in this configuration.";
+        _stateLabel.ForeColor = state is HistoryState.Failed or HistoryState.RestartNeeded
+                                || (state == HistoryState.NotLoaded && _browser.Message != HistoryBrowser.NotLoadedMessage)
+            ? Color.DarkRed
+            : SystemColors.ControlText;
+        _columnsLabel.Text = _browser.View switch
+        {
+            HistoryViewKind.Batch => _browser.Columns.Count == 0
+                ? "This Batch had no CAMERA or FIXED field names when the list was read; any value is in Other fields."
+                : $"{_browser.Columns.Count} field column(s) pinned at catalogue entry {_browser.ColumnSetVersion}; names first recorded later are in Other fields. Refresh to include them.",
+            HistoryViewKind.All => "No Batch filter: no per-field columns; every value is in Fields, labelled CAMERA or FIXED.",
+            _ => "",
+        };
+
+        _searchButton.Enabled = _enabled;
+        _refreshButton.Enabled = _enabled && _browser.Query is not null && state != HistoryState.Loading;
+        _moreButton.Enabled = _enabled && _browser.CanLoadMore;
+        _moreButton.Text = _browser.AtRowLimit ? "Row limit reached" : $"Load more (next {_browser.Query?.PageSize ?? HistoryQuery.DefaultPageSize})";
+
+        ShowRows();
+    }
+
+    /// <summary>
+    /// Rebuilds the columns only when a new list started or its first page arrived; otherwise
+    /// appends only the rows not shown yet. Never called from a list event.
+    /// </summary>
+    private void ShowRows()
+    {
+        var sequence = _browser.Sequence;
+        var columns = _browser.Columns;
+        var rows = _browser.Rows;
+        _list.BeginUpdate();
+        try
+        {
+            if (sequence != _shownSequence || !ReferenceEquals(columns, _shownColumns) || rows.Count < _shownRows)
+            {
+                RebuildColumns(columns);
+                _list.Items.Clear();
+                _shownSequence = sequence;
+                _shownColumns = columns;
+                _shownRows = 0;
+            }
+
+            for (var i = _shownRows; i < rows.Count; i++)
+            {
+                _list.Items.Add(Item(rows[i]));
+            }
+
+            _shownRows = rows.Count;
+        }
+        finally
+        {
+            _list.EndUpdate();
+        }
+    }
+
+    private void RebuildColumns(IReadOnlyList<HistoryColumnView> columns)
+    {
+        // Scaled by the list's own DPI: after the window has scaled, AutoScaleDimensions equals
+        // CurrentAutoScaleDimensions, so their ratio (1) cannot scale columns added now.
+        var dpi = _list.DeviceDpi;
+        _list.Columns.Clear();
+        for (var i = 0; i < HistoryPresentation.CoreHeaders.Count; i++)
+        {
+            _list.Columns.Add(HistoryPresentation.CoreHeaders[i], HistoryColumnLayout.Scaled(HistoryColumnLayout.CoreDesignWidths[i], dpi));
+        }
+
+        foreach (var column in columns)
+        {
+            _list.Columns.Add(HistoryPresentation.Header(column), HistoryColumnLayout.Scaled(HistoryColumnLayout.FieldDesignWidth, dpi));
+        }
+
+        _list.Columns.Add(
+            HistoryPresentation.AggregateHeader(_browser.View ?? HistoryViewKind.All),
+            HistoryColumnLayout.Scaled(HistoryColumnLayout.AggregateDesignWidth, dpi));
+    }
+
+    private static ListViewItem Item(HistoryScanView scan)
+    {
+        var cells = HistoryPresentation.Cells(scan);
+        var item = new ListViewItem(cells[0]) { Tag = scan.SourceEventId };
+        item.SubItems.AddRange([.. cells.Skip(1)]);
+        // The written Result is always there; the colour only repeats it.
+        item.BackColor = HistoryPresentation.Colour(scan.Result) switch
+        {
+            HistoryRowColour.Red => RedColor,
+            HistoryRowColour.NoRead => NoReadColor,
+            _ => PassColor,
+        };
+        item.ToolTipText = $"{HistoryPresentation.Result(scan.Result)} {HistoryPresentation.Reasons(scan.Reasons)} | {cells[^1]}".Trim();
+        return item;
+    }
+
+    /// <summary>A tick box (the bound is used only when ticked) and its picker.</summary>
+    private static Control Bound(CheckBox enabled, DateTimePicker picker)
+    {
+        var panel = new FlowLayoutPanel
+        {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = new Padding(0, 0, 12, 4),
+        };
+        panel.Controls.Add(enabled);
+        panel.Controls.Add(picker);
+        return panel;
+    }
+
+    private static Control Pair(string caption, Control control, int width)
+    {
+        control.Dock = DockStyle.None;
+        control.Width = width;
+        var panel = new FlowLayoutPanel
+        {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = new Padding(0, 0, 12, 4),
+        };
+        panel.Controls.Add(new Label { Text = caption, AutoSize = true, Margin = new Padding(3, 7, 3, 3) });
+        panel.Controls.Add(control);
+        return panel;
+    }
+
+    private void BuildLayout()
+    {
+        var filters = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true,
+            Padding = new Padding(6, 6, 6, 2),
+        };
+        filters.Controls.AddRange(
+        [
+            Pair("Batch", _batchBox, 150), Pair("Product", _productBox, 200), Pair("Result", _resultBox, 120),
+            Pair("Reason", _reasonBox, 150), Bound(_fromEnabled, _fromPicker),
+            Bound(_toEnabled, _toPicker), Pair("Barcode (exact)", _barcodeBox, 200), Pair("Page size", _pageSizeBox, 70),
+            Row(_searchButton, _refreshButton),
+        ]);
+
+        var labels = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown,
+            WrapContents = false, Padding = new Padding(6, 0, 6, 2),
+        };
+        labels.Controls.AddRange([_scopeLabel, _stateLabel, _columnsLabel]);
+
+        var bottom = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(6, 2, 6, 6),
+        };
+        bottom.Controls.Add(_moreButton);
+
+        var list = new GroupBox { Text = "Recorded scans (read only; newest first)", Dock = DockStyle.Fill };
+        list.Controls.Add(_list);
+
+        Controls.Add(list);
+        Controls.Add(bottom);
+        Controls.Add(labels);
+        Controls.Add(filters);
+    }
+}

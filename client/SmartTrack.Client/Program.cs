@@ -108,6 +108,7 @@ internal static class Program
         builder.Services.AddTransient<ProductProfilesView>();
         builder.Services.AddTransient<BatchesView>();
         builder.Services.AddTransient<FixedFieldsView>();
+        builder.Services.AddTransient<HistoryView>();
         builder.Services.AddTransient<MainForm>();
         return builder.Build();
     }

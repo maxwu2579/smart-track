@@ -450,7 +450,8 @@ public class ProductionConsoleTests
         Assert.Equal((62.5m, 10), (after[1].MinCameraScore, after[1].ExpectedCameraCount));
         // What was typed is what was sent, with the empty format the backend requires.
         var body = world.Backend.To(HttpMethod.Post, "/barcode-profile-versions")[0].Json;
-        Assert.Equal("62.5", body.GetProperty("min_camera_score").GetRawText());
+        // A JSON string with the scale as typed (M3-2), so the backend stores 62.5 exactly.
+        Assert.Equal("\"62.5\"", body.GetProperty("min_camera_score").GetRawText());
         Assert.Equal("{}", body.GetProperty("barcode_format").GetRawText());
         // The Console shows the new limits of its selected Product.
         Assert.Equal(2, station.Console.Profile!.VersionNumber);
