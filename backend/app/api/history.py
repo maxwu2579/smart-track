@@ -1,4 +1,5 @@
-"""History query endpoint (Phase 1.1G-M3-1): `GET /api/v1/history/scans`.
+"""History endpoints: the query `GET /api/v1/history/scans` (Phase 1.1G-M3-1) and its Excel
+export `GET /api/v1/history/scans/export.xlsx` (Phase 1.1G-M3-3A).
 
 Read only. Like the configuration and Batch endpoints it has no authentication
 yet, so the same two restrictions apply: the router is not mounted when the
@@ -11,16 +12,17 @@ never quoted back.
 """
 
 import uuid
+from collections.abc import Callable, Iterator
 from datetime import datetime
-from typing import Any, Literal
+from typing import IO, Any, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
 from app.api.dependencies import get_database, require_loopback_connection
 from app.api.errors import ErrorDetail, ErrorResponse, error_response
-from app.application import history
+from app.application import history, history_export
 from app.domain.scan_event import RedReason, RejectState, ScanResult
 from app.infrastructure.database import Database
 
@@ -30,9 +32,11 @@ router = APIRouter(
     responses={403: {"model": ErrorResponse}},
 )
 
-_ALLOWED_PARAMETERS = frozenset(
-    {"batch_id", "product_id", "recorded_from", "recorded_to", "barcode", "result", "reason", "limit", "cursor"}
-)
+_FILTER_PARAMETERS = frozenset({"batch_id", "product_id", "recorded_from", "recorded_to", "barcode", "result", "reason"})
+_ALLOWED_PARAMETERS = _FILTER_PARAMETERS | {"limit", "cursor"}
+
+XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+_EXPORT_CHUNK = 64 * 1024
 
 
 class _Response(BaseModel):
@@ -131,14 +135,21 @@ class HistoryPageResponse(_Response):
     next_cursor: str | None
 
 
-def _strict_parameters(request: Request) -> None:
-    seen: set[str] = set()
-    for key, _ in request.query_params.multi_items():
-        if key not in _ALLOWED_PARAMETERS:
-            raise history.InvalidHistoryQueryError("query", "contains an unknown parameter")
-        if key in seen:
-            raise history.InvalidHistoryQueryError(key, "must not be repeated")
-        seen.add(key)
+def _strict(allowed: frozenset[str]) -> Callable[[Request], None]:
+    def check(request: Request) -> None:
+        seen: set[str] = set()
+        for key, _ in request.query_params.multi_items():
+            if key not in allowed:
+                raise history.InvalidHistoryQueryError("query", "contains an unknown parameter")
+            if key in seen:
+                raise history.InvalidHistoryQueryError(key, "must not be repeated")
+            seen.add(key)
+
+    return check
+
+
+_strict_parameters = _strict(_ALLOWED_PARAMETERS)
+_strict_export_parameters = _strict(_FILTER_PARAMETERS)
 
 
 @router.get(
@@ -175,6 +186,70 @@ def list_history_scans(
     )
 
 
+def _chunks(file: IO[bytes]) -> Iterator[bytes]:
+    try:
+        while chunk := file.read(_EXPORT_CHUNK):
+            yield chunk
+    finally:
+        file.close()
+
+
+@router.get(
+    "/history/scans/export.xlsx",
+    response_class=StreamingResponse,
+    responses={
+        200: {"content": {XLSX_MEDIA_TYPE: {}}, "description": "The recorded scans matching the filters, as .xlsx."},
+        404: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
+    dependencies=[Depends(_strict_export_parameters)],
+)
+def export_history_scans(
+    batch_id: uuid.UUID | None = Query(default=None),
+    product_id: uuid.UUID | None = Query(default=None),
+    recorded_from: datetime | None = Query(default=None),
+    recorded_to: datetime | None = Query(default=None),
+    barcode: str | None = Query(default=None, min_length=1, max_length=history.BARCODE_MAX_LENGTH),
+    result: ScanResult | None = Query(default=None),
+    reason: RedReason | None = Query(default=None),
+    database: Database = Depends(get_database),
+) -> StreamingResponse:
+    """Every recorded scan matching the History filters (no paging), newest first, as one .xlsx.
+
+    The workbook is complete before the first byte is sent: a refusal (422 `export_too_large`
+    above 100 000 rows, 404 unknown Batch or Product) is an ordinary error response, never a
+    truncated file.
+    """
+    export = history_export.export_history(
+        database,
+        history.HistoryFilters(
+            batch_id=batch_id,
+            product_id=product_id,
+            recorded_from=recorded_from,
+            recorded_to=recorded_to,
+            barcode=barcode,
+            result=result,
+            reason=reason,
+        ),
+        limit=history_export.EXPORT_ROW_LIMIT,
+    )
+    size = export.file.seek(0, 2)
+    export.file.seek(0)
+    name = f"smarttrack-history-{export.generated_at.strftime('%Y%m%dT%H%M%SZ')}.xlsx"
+    return StreamingResponse(
+        _chunks(export.file),
+        media_type=XLSX_MEDIA_TYPE,
+        headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "Content-Length": str(size),
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "X-SmartTrack-Export-Rows": str(export.rows),
+        },
+    )
+
+
 async def _invalid_query_handler(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, history.InvalidHistoryQueryError)
     return error_response(
@@ -189,6 +264,17 @@ async def _columns_changed_handler(request: Request, exc: Exception) -> JSONResp
     return error_response(409, str(exc), error_code="history_columns_changed")
 
 
+async def _export_too_large_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, history_export.ExportTooLargeError)
+    return error_response(
+        422,
+        str(exc),
+        [ErrorDetail(field="query", message=f"matches {exc.count} rows; the limit is {exc.limit}")],
+        error_code="export_too_large",
+    )
+
+
 def register_history_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(history.InvalidHistoryQueryError, _invalid_query_handler)
+    app.add_exception_handler(history_export.ExportTooLargeError, _export_too_large_handler)
     app.add_exception_handler(history.HistoryColumnsChangedError, _columns_changed_handler)

@@ -300,4 +300,93 @@ public class HistoryIntegrationTests(BackendProcess backend) : IAsyncLifetime
         Assert.Equal(HistoryState.Loaded, browser.State);  // the widest legitimate UTC range is accepted
         Assert.Empty(browser.Rows);
     }
+
+    // --- Excel export (Phase 1.1G-M3-3B) -----------------------------------------------------
+
+    private HistoryExportClient Exporter() => new(
+        new HttpClient(new SocketsHttpHandler()) { BaseAddress = backend.BaseAddress, Timeout = TimeSpan.FromSeconds(180) },
+        Microsoft.Extensions.Options.Options.Create(new Configuration.ClientOptions
+        {
+            Environment = "Test", ApiBaseUrl = backend.BaseAddress.ToString(), FakeScanEnabled = true, HistoryExportTimeoutSeconds = 180,
+        }),
+        new BackendLink(TimeProvider.System),
+        Microsoft.Extensions.Logging.Abstractions.NullLogger<HistoryExportClient>.Instance);
+
+    private static string SheetXml(string path)
+    {
+        using var zip = System.IO.Compression.ZipFile.OpenRead(path);
+        using var reader = new StreamReader(zip.GetEntry("xl/worksheets/sheet1.xml")!.Open());
+        return reader.ReadToEnd();
+    }
+
+    [PostgresFact]
+    public async Task The_excel_export_holds_every_scan_of_the_applied_search_not_only_the_page_read()
+    {
+        var station = Station();
+        var (_, product, batch) = await ConfiguredAsync(station);
+        Assert.True((await station.Editor.SaveLimitsAsync(product, "60.50", "12", None)).Ok);
+        Assert.True((await station.Console.SelectProductAsync(product, None)).Ok);
+        Assert.True(station.Console.SelectBatch(batch).Ok);
+        await StartAsync(station);
+        await LineAsync(station, "OCR=00114503;Score=85.50;Count=12;SAP=00114503");
+        await LineAsync(station, "OCR=SYN-X-2;Score=90;Count=12;SAP=7");
+        await LineAsync(station, "OCR=SYN-X-3;Score=1;Count=12;SAP=8");
+        var browser = Browser(station);
+        await browser.LoadFirstAsync(new HistoryQuery { BatchId = batch, PageSize = 1 }, None);
+        Assert.Single(browser.Rows);
+        Assert.True(browser.HasMore);
+        var folder = Path.Combine(Path.GetTempPath(), "SmartTrackV2-tests", "export-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var destination = Path.Combine(folder, "history.xlsx");
+
+            var result = await Exporter().ExportAsync(browser.Query!, destination, None);
+
+            Assert.True(result.Saved, result.Message);
+            Assert.Equal(3, result.Rows);
+            Assert.Equal(new FileInfo(destination).Length, result.Bytes);
+            var sheet = SheetXml(destination);
+            Assert.Contains("<t>CAMERA: SAP</t>", sheet, StringComparison.Ordinal);
+            Assert.Contains("<t>00114503</t>", sheet, StringComparison.Ordinal);
+            Assert.Contains("<t>85.50</t>", sheet, StringComparison.Ordinal);
+            Assert.Contains("<t>60.50</t>", sheet, StringComparison.Ordinal);
+            Assert.DoesNotContain("<f>", sheet, StringComparison.Ordinal);
+            Assert.Empty(Directory.GetFiles(folder, "*.partial"));
+            // The Barcode filter of a search exports exactly that scan.
+            var exact = await Exporter().ExportAsync(new HistoryQuery { Barcode = "00114503" }, Path.Combine(folder, "exact.xlsx"), None);
+            Assert.Equal(1, exact.Rows);
+            var none = await Exporter().ExportAsync(new HistoryQuery { Barcode = "114503" }, Path.Combine(folder, "none.xlsx"), None);
+            Assert.Equal((true, 0L), (none.Saved, none.Rows!.Value));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [PostgresFact]
+    public async Task An_excel_export_of_an_unknown_batch_is_refused_and_the_chosen_file_is_kept()
+    {
+        var station = Station();
+        await ConfiguredAsync(station);
+        var folder = Path.Combine(Path.GetTempPath(), "SmartTrackV2-tests", "export-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var destination = Path.Combine(folder, "history.xlsx");
+            await File.WriteAllTextAsync(destination, "previous");
+
+            var result = await Exporter().ExportAsync(new HistoryQuery { BatchId = Guid.NewGuid() }, destination, None);
+
+            Assert.Equal((HistoryExportOutcome.Refused, 404), (result.Outcome, result.StatusCode));
+            Assert.Contains("no longer exists", result.Message, StringComparison.Ordinal);
+            Assert.Equal("previous", await File.ReadAllTextAsync(destination));
+            Assert.Empty(Directory.GetFiles(folder, "*.partial"));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
 }

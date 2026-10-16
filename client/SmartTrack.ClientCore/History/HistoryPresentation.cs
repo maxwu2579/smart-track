@@ -106,4 +106,35 @@ public static class HistoryPresentation
         .. scan.ColumnValues.Select(Cell),
         string.Join(" ", new[] { Aggregate(scan.OtherFields), Issues(scan) }.Where(t => t.Length > 0)),
     ];
+
+    /// <summary>The most rows one Excel export holds (owner decision D12; the backend enforces it).</summary>
+    public const int ExportRowLimit = 100_000;
+
+    /// <summary>
+    /// What an Excel export will contain (Phase 1.1G-M3-3B): the filters of the applied search,
+    /// every one named, and that it is every matching recorded scan, not the rows on screen.
+    /// <paramref name="batch"/> and <paramref name="product"/> are the names shown for the IDs.
+    /// </summary>
+    public static string ExportFilters(HistoryQuery? query, string? batch, string? product)
+    {
+        if (query is null)
+        {
+            return "Excel export: press Search first; the export uses the filters of the last Search.";
+        }
+
+        static string Bound(DateTimeOffset? value) =>
+            value is { } v ? v.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC" : "(none)";
+
+        var parts = new[]
+        {
+            $"Batch {(query.BatchId is null ? "(any)" : batch ?? query.BatchId.ToString())}",
+            $"Product {(query.ProductId is null ? "(any)" : product ?? query.ProductId.ToString())}",
+            $"Result {(query.Result is { } result ? Result(result) : "(any)")}",
+            $"Reason {(query.Reason is { } reason ? Reasons([reason]) : "(any)")}",
+            $"Recorded from {Bound(query.RecordedFrom)} to {Bound(query.RecordedTo)} (exclusive)",
+            $"Barcode {(query.Barcode is null ? "(any)" : "exactly \"" + query.Barcode + "\"")}",
+        };
+        var scope = query.BatchId is null && query.ProductId is null ? " Without a Batch or Product: every Factory." : "";
+        return $"Excel export uses the last Search's filters: {string.Join("; ", parts)}. Every matching recorded scan, not only the rows shown (at most {ExportRowLimit:N0}; the page size does not apply).{scope}";
+    }
 }

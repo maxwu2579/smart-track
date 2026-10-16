@@ -25,6 +25,13 @@ public static class ServiceCollectionExtensions
 
         services.AddHttpClient<BackendHealthClient>(Configure);
         services.AddHttpClient<FakeScanApiClient>(Configure);
+        // Phase 1.1G-M3-3B: the History Excel export has its own, longer, bounded timeout.
+        services.AddHttpClient<HistoryExportClient>((provider, httpClient) =>
+        {
+            Configure(provider, httpClient);
+            httpClient.Timeout = TimeSpan.FromSeconds(
+                provider.GetRequiredService<IOptions<ClientOptions>>().Value.HistoryExportTimeoutSeconds);
+        });
 
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<BackendLink>();

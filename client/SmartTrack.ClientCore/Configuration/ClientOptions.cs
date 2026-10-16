@@ -36,4 +36,11 @@ public sealed class ClientOptions
     /// data folder. Never a place for credentials or production data.
     /// </summary>
     public string StateDirectory { get; set; } = "";
+
+    /// <summary>
+    /// How long a History Excel export may take, end to end (Phase 1.1G-M3-3B). The backend
+    /// builds the whole workbook before answering: 100 000 rows took about 70 s when measured.
+    /// An export is sent once and never retried automatically.
+    /// </summary>
+    public int HistoryExportTimeoutSeconds { get; set; } = 300;
 }

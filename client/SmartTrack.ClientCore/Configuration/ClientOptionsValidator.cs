@@ -57,6 +57,11 @@ public sealed class ClientOptionsValidator : IValidateOptions<ClientOptions>
             failures.Add("HttpRetryDelayMilliseconds must be between 0 and 5000.");
         }
 
+        if (options.HistoryExportTimeoutSeconds is < 30 or > 1800)
+        {
+            failures.Add("HistoryExportTimeoutSeconds must be between 30 and 1800.");
+        }
+
         if (options.StateDirectory.Length > 0 && !Path.IsPathFullyQualified(options.StateDirectory))
         {
             failures.Add("StateDirectory must be empty or a fully qualified path.");

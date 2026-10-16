@@ -16,6 +16,11 @@ namespace SmartTrack.Client;
 /// Search starts a new list with the filters shown; Refresh reads it again from the newest scan;
 /// Load more appends the next page. There is no automatic refresh. The list's columns change only
 /// when a new list starts (never while paging), and nothing here reacts to row selection.
+///
+/// Export Excel (Phase 1.1G-M3-3B) downloads the backend's workbook for the filters of the last
+/// Search (every matching recorded scan, not the rows shown) to a file the operator chooses. One
+/// export at a time, cancellable, never retried automatically; the chosen file is replaced only by
+/// a complete workbook (HistoryExportClient).
 /// </summary>
 public sealed class HistoryView : OperatorView
 {
@@ -28,11 +33,14 @@ public sealed class HistoryView : OperatorView
 
     private readonly ProductionConsole _console;
     private readonly HistoryBrowser _browser;
+    private readonly HistoryExportClient _exporter;
     private readonly bool _enabled;
 
     private readonly Label _scopeLabel = NewText("", 1400, bold: true);
     private readonly Label _stateLabel = NewText("", 1400, bold: true);
     private readonly Label _columnsLabel = NewText("", 1400);
+    private readonly Label _exportFiltersLabel = NewText("", 1400);
+    private readonly Label _exportStateLabel = NewText("", 1400, bold: true);
     private readonly ComboBox _batchBox = NewCombo();
     private readonly ComboBox _productBox = NewCombo();
     private readonly ComboBox _resultBox = NewCombo();
@@ -49,6 +57,8 @@ public sealed class HistoryView : OperatorView
     private readonly Button _searchButton = NewButton("Search", 100);
     private readonly Button _refreshButton = NewButton("Refresh", 100);
     private readonly Button _moreButton = NewButton("Load more", 140);
+    private readonly Button _exportButton = NewButton("Export Excel...", 140);
+    private readonly Button _cancelExportButton = NewButton("Cancel export", 130);
     private readonly ListView _list;
 
     // The initial columns (above) are kept until the first search: they were scaled by the
@@ -57,10 +67,15 @@ public sealed class HistoryView : OperatorView
     private IReadOnlyList<HistoryColumnView>? _shownColumns;
     private int _shownRows;
 
-    public HistoryView(ProductionConsole console, HistoryBrowser browser, IOptions<ClientOptions> options)
+    // The export in progress (one at a time); cancelled by Cancel export or by closing the window.
+    private CancellationTokenSource? _export;
+
+    public HistoryView(
+        ProductionConsole console, HistoryBrowser browser, HistoryExportClient exporter, IOptions<ClientOptions> options)
     {
         _console = console;
         _browser = browser;
+        _exporter = exporter;
         _enabled = options.Value.FakeScanEnabled;
         // Design widths (96 dpi): the framework scales these first columns with the window.
         _list = NewList([
@@ -85,6 +100,8 @@ public sealed class HistoryView : OperatorView
         _searchButton.Click += async (_, _) => await GuardedAsync(token => _browser.LoadFirstAsync(QueryFromFilters(), token));
         _refreshButton.Click += async (_, _) => await GuardedAsync(_browser.RefreshAsync);
         _moreButton.Click += async (_, _) => await GuardedAsync(_browser.LoadMoreAsync);
+        _exportButton.Click += async (_, _) => await GuardedAsync(ExportAsync);
+        _cancelExportButton.Click += (_, _) => _export?.Cancel();
         _shownSequence = _browser.Sequence;
         _shownColumns = _browser.Columns;
         _console.Changed += Changed;
@@ -96,9 +113,76 @@ public sealed class HistoryView : OperatorView
     {
         _console.Changed -= Changed;
         _browser.Changed -= Changed;
+        // An export in progress stops; its temporary file is removed and the chosen file is untouched.
+        _export?.Cancel();
     }
 
     private void Changed(object? sender, EventArgs e) => OnUi(RenderNow);
+
+    /// <summary>
+    /// Exports the applied search (the browser's query, not the filter boxes as edited since) to a
+    /// chosen file. Runs on the UI thread between awaits; the download itself is asynchronous.
+    /// </summary>
+    private async Task ExportAsync(CancellationToken closing)
+    {
+        if (_export is not null || _browser.Query is not { } query || query.FilterProblem() is not null)
+        {
+            return;
+        }
+
+        string destination;
+        using (var dialog = new SaveFileDialog
+               {
+                   Title = "Export History to Excel",
+                   Filter = "Excel workbook (*.xlsx)|*.xlsx",
+                   DefaultExt = "xlsx",
+                   AddExtension = true,
+                   OverwritePrompt = true,
+                   FileName = $"smarttrack-history-{TimeProvider.System.GetUtcNow():yyyyMMdd'T'HHmmss'Z'}.xlsx",
+               })
+        {
+            if (dialog.ShowDialog(this) != DialogResult.OK || dialog.FileName.Length == 0)
+            {
+                return;
+            }
+
+            destination = dialog.FileName;
+        }
+
+        using var export = CancellationTokenSource.CreateLinkedTokenSource(closing);
+        _export = export;
+        ShowExportState($"Exporting to {Path.GetFileName(destination)}... (up to {_exporter.Timeout.TotalSeconds:0} s; Cancel export stops it)", SystemColors.ControlText);
+        RenderNow();
+        try
+        {
+            var result = await _exporter.ExportAsync(query, destination, export.Token);
+            ShowExportState(
+                result.Saved ? $"{result.Message} File: {destination}" : result.Message,
+                result.Outcome switch
+                {
+                    HistoryExportOutcome.Saved => Color.DarkGreen,
+                    HistoryExportOutcome.Cancelled => SystemColors.ControlText,
+                    _ => Color.DarkRed,
+                });
+        }
+        finally
+        {
+            _export = null;
+            if (!IsDisposed)
+            {
+                RenderNow();
+            }
+        }
+    }
+
+    private void ShowExportState(string text, Color colour)
+    {
+        if (!IsDisposed)
+        {
+            _exportStateLabel.Text = text;
+            _exportStateLabel.ForeColor = colour;
+        }
+    }
 
     private static DateTimePicker NewUtcPicker() => new()
     {
@@ -171,6 +255,14 @@ public sealed class HistoryView : OperatorView
         _refreshButton.Enabled = _enabled && _browser.Query is not null && state != HistoryState.Loading;
         _moreButton.Enabled = _enabled && _browser.CanLoadMore;
         _moreButton.Text = _browser.AtRowLimit ? "Row limit reached" : $"Load more (next {_browser.Query?.PageSize ?? HistoryQuery.DefaultPageSize})";
+        var applied = _browser.Query;
+        _exportFiltersLabel.Text = HistoryPresentation.ExportFilters(
+            applied,
+            applied?.BatchId is { } batchId ? _batchBox.Items.OfType<Choice>().FirstOrDefault(c => c.Id == batchId)?.Text : null,
+            applied?.ProductId is { } productId ? _productBox.Items.OfType<Choice>().FirstOrDefault(c => c.Id == productId)?.Text : null);
+        _exportButton.Enabled = _enabled && _export is null && applied is not null && applied.FilterProblem() is null;
+        _exportButton.Text = _export is null ? "Export Excel..." : "Exporting...";
+        _cancelExportButton.Enabled = _export is not null;
 
         ShowRows();
     }
@@ -283,7 +375,7 @@ public sealed class HistoryView : OperatorView
             Pair("Batch", _batchBox, 150), Pair("Product", _productBox, 200), Pair("Result", _resultBox, 120),
             Pair("Reason", _reasonBox, 150), Bound(_fromEnabled, _fromPicker),
             Bound(_toEnabled, _toPicker), Pair("Barcode (exact)", _barcodeBox, 200), Pair("Page size", _pageSizeBox, 70),
-            Row(_searchButton, _refreshButton),
+            Row(_searchButton, _refreshButton, _exportButton, _cancelExportButton),
         ]);
 
         var labels = new FlowLayoutPanel
@@ -291,7 +383,7 @@ public sealed class HistoryView : OperatorView
             Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown,
             WrapContents = false, Padding = new Padding(6, 0, 6, 2),
         };
-        labels.Controls.AddRange([_scopeLabel, _stateLabel, _columnsLabel]);
+        labels.Controls.AddRange([_scopeLabel, _stateLabel, _columnsLabel, _exportFiltersLabel, _exportStateLabel]);
 
         var bottom = new FlowLayoutPanel
         {

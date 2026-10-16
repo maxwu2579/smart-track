@@ -1,0 +1,240 @@
+"""Excel export of History (Phase 1.1G-M3-3A): the History query's rows as an .xlsx file.
+
+The export is the History read (`app.application.history`) written to a workbook: the same
+filters with the same validation, the same rows in the same order (only scans with a History row;
+History OFF scans never appear), the same scan-time values (Product, Score Threshold of the scan's
+own profile version, the immutable CAMERA and FIXED snapshots) and, with a Batch filter, the
+Batch's CAMERA then FIXED columns pinned when the export is read. Nothing is recomputed and no
+current configuration is substituted.
+
+Bounded (owner decision D12): at most EXPORT_ROW_LIMIT rows. The matching rows are counted first,
+in the same REPEATABLE READ, READ ONLY snapshot as the rows themselves; above the limit the export
+is refused (`ExportTooLargeError`, HTTP 422 `export_too_large`) and no file is produced, never a
+partial one.
+
+Cells (P-22, P-23): every text is a text cell, never a formula, never a number or a date guessed
+by Excel; text that Excel could read as a formula (leading = + - @, TAB, CR or LF) also carries the
+quote prefix; characters XML cannot hold are written with the OOXML `_xHHHH_` escape (and a literal
+`_x` sequence is escaped itself; CR too, which XML would turn into LF); a value longer than an
+Excel cell holds is refused, never truncated; Camera Score and Score Threshold are text with their stored scale
+("85.50"); Camera Count and Expected Count are whole numbers; times are UTC text
+`yyyy-MM-dd HH:mm:ss.fff`. Written with openpyxl in write-only mode (P-24): rows stream from the
+database and to a temporary file, so memory does not grow with the row count.
+"""
+
+import re
+import tempfile
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import IO
+
+from openpyxl import Workbook
+from openpyxl.cell import WriteOnlyCell
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.worksheet._write_only import WriteOnlyWorksheet
+from sqlalchemy import func, select, text
+
+from app.application import history
+from app.application.batches import BatchNotFoundError
+from app.application.history import HistoryColumn, HistoryFilters, HistoryScan, StoredHistoryShapeError
+from app.application.product_configuration import ProductNotFoundError
+from app.domain.scan_event import RejectState
+from app.infrastructure.database import Database
+from app.infrastructure.models import Batch, BatchFieldCatalog, Product
+
+EXPORT_ROW_LIMIT = 100_000
+TIME_FORMAT = "%Y-%m-%d %H:%M:%S.%f"
+MISSING = "—"
+FETCH_SIZE = 1_000
+EXCEL_CELL_MAX = 32_767
+
+CORE_HEADERS = (
+    "Recorded (UTC)", "Captured (UTC)", "Factory", "Product", "Product Name", "Batch", "Barcode", "Camera Score",
+    "Camera Count", "Score Threshold", "Expected Count", "Profile Version", "Result", "Reasons", "Reject Request Status",
+)
+TRAILING_HEADERS_ALL = ("Fields (CAMERA / FIXED)", "Event ID")
+TRAILING_HEADERS_BATCH = ("Other fields (CAMERA / FIXED)", "Event ID")
+
+# Text Excel could start evaluating when a cell is edited, or treat specially.
+_FORMULA_LIKE = re.compile(r"^[=+\-@\t\r\n]")
+_ESCAPE_SEQUENCE = re.compile(r"_x[0-9A-Fa-f]{4}_")
+# Characters XML 1.0 cannot carry, plus CR (an XML reader turns it into LF).
+_NOT_XML_SAFE = re.compile(ILLEGAL_CHARACTERS_RE.pattern + r"|\r")
+
+_REJECT_TEXT = {
+    RejectState.PENDING: "PENDING",
+    RejectState.DISPATCHING: "DISPATCHING",
+    RejectState.DISPATCHED: "DISPATCHED (adapter acknowledged; not a confirmed physical rejection)",
+    RejectState.DISPATCH_FAILED: "DISPATCH_FAILED",
+    RejectState.UNCERTAIN: "UNCERTAIN",
+}
+
+
+class ExportTooLargeError(Exception):
+    """The filters match more rows than an export may hold. No file is produced."""
+
+    def __init__(self, count: int, limit: int) -> None:
+        super().__init__(
+            f"The filters match {count} recorded scans; an export holds at most {limit}. Narrow the filters."
+        )
+        self.count = count
+        self.limit = limit
+
+
+@dataclass(frozen=True)
+class HistoryExport:
+    """A finished export: the file (positioned at its start), its row count and its column set."""
+
+    file: IO[bytes]
+    rows: int
+    columns: tuple[HistoryColumn, ...]
+    column_set_version: int | None
+    generated_at: datetime
+
+
+def excel_text(value: str) -> str:
+    """Text Excel will hold exactly: characters XML cannot carry become `_xHHHH_`, and a literal
+    `_xHHHH_` in the data is escaped itself (`_x005F_xHHHH_`) so that it is not read as an escape."""
+    escaped = _ESCAPE_SEQUENCE.sub(lambda m: "_x005F" + m.group(0), value)
+    escaped = _NOT_XML_SAFE.sub(lambda m: f"_x{ord(m.group(0)):04X}_", escaped)
+    if len(escaped) > EXCEL_CELL_MAX:
+        raise StoredHistoryShapeError(f"a recorded value is longer than an Excel cell holds ({EXCEL_CELL_MAX} characters)")
+    return escaped
+
+
+def text_cell(sheet: WriteOnlyWorksheet, value: str) -> WriteOnlyCell:
+    """A text cell: never a formula (openpyxl would make "=..." one), quote-prefixed when formula-like."""
+    cell = WriteOnlyCell(sheet, value=excel_text(value))
+    cell.data_type = "s"
+    if _FORMULA_LIKE.match(value):
+        cell.quotePrefix = True
+    return cell
+
+
+def number_cell(sheet: WriteOnlyWorksheet, value: int) -> WriteOnlyCell:
+    return WriteOnlyCell(sheet, value=value)
+
+
+def utc_text(moment: datetime) -> str:
+    """P-22: UTC, `yyyy-MM-dd HH:mm:ss.fff` (milliseconds shown; the stored microseconds stay in the database)."""
+    return moment.astimezone(UTC).strftime(TIME_FORMAT)[:-3]
+
+
+def aggregate_text(scan: HistoryScan) -> str:
+    """`CAMERA: a=1; b=2 | FIXED: c=3`, then the incomplete-traceability marker, as in the History view."""
+    parts = []
+    for source in history.SOURCES:
+        values = [f"{f.name}={f.value}" for f in scan.other_fields if f.source == source]
+        if values:
+            parts.append(f"{source}: {'; '.join(values)}")
+    text_value = " | ".join(parts)
+    if scan.camera_field_issues:
+        marker = f"Incomplete traceability: {len(scan.camera_field_issues)} issue(s)"
+        text_value = f"{text_value} {marker}".strip()
+    return text_value
+
+
+def header_row(columns: tuple[HistoryColumn, ...], batch_view: bool) -> list[str]:
+    dynamic = [f"{column.source}: {column.display_name}" for column in columns]
+    return [*CORE_HEADERS, *dynamic, *(TRAILING_HEADERS_BATCH if batch_view else TRAILING_HEADERS_ALL)]
+
+
+def scan_row(sheet: WriteOnlyWorksheet, scan: HistoryScan) -> list[WriteOnlyCell]:
+    cells = [
+        text_cell(sheet, utc_text(scan.recorded_at)),
+        text_cell(sheet, utc_text(scan.captured_at)),
+        text_cell(sheet, scan.factory_code),
+        text_cell(sheet, scan.product_code),
+        text_cell(sheet, scan.product_name),
+        text_cell(sheet, scan.batch_code or ""),
+        text_cell(sheet, scan.barcode),
+        text_cell(sheet, scan.camera_score),
+        number_cell(sheet, scan.camera_count),
+        text_cell(sheet, scan.score_threshold),
+        number_cell(sheet, scan.expected_camera_count),
+        number_cell(sheet, scan.profile_version_number),
+        text_cell(sheet, scan.result.value),
+        text_cell(sheet, "; ".join(reason.value for reason in scan.reasons)),
+        text_cell(sheet, "" if scan.reject_request_state is None else _REJECT_TEXT[scan.reject_request_state]),
+    ]
+    cells.extend(
+        text_cell(sheet, value.value if value.present and value.value is not None else MISSING)
+        for value in scan.column_values
+    )
+    cells.append(text_cell(sheet, aggregate_text(scan)))
+    cells.append(text_cell(sheet, str(scan.source_event_id)))
+    return cells
+
+
+def _describe(filters: HistoryFilters) -> list[tuple[str, str]]:
+    return [
+        ("Batch filter", str(filters.batch_id) if filters.batch_id else "(any Batch)"),
+        ("Product filter", str(filters.product_id) if filters.product_id else "(any Product)"),
+        ("Recorded from (UTC)", utc_text(filters.recorded_from) if filters.recorded_from else "(none)"),
+        ("Recorded to (UTC, exclusive)", utc_text(filters.recorded_to) if filters.recorded_to else "(none)"),
+        ("Barcode (exact)", filters.barcode if filters.barcode is not None else "(none)"),
+        ("Result", filters.result.value if filters.result else "(any)"),
+        ("Reason", filters.reason.value if filters.reason else "(any)"),
+    ]
+
+
+def export_history(database: Database, filters: HistoryFilters, *, limit: int = EXPORT_ROW_LIMIT) -> HistoryExport:
+    """Writes the recorded scans matching `filters` to a temporary .xlsx file. Read only.
+
+    One REPEATABLE READ, READ ONLY transaction: the count, the pinned columns and the rows come
+    from one snapshot. Over `limit` rows: ExportTooLargeError, before anything is written.
+    """
+    filters.validate()
+    generated_at = datetime.now(UTC)
+    workbook = Workbook(write_only=True)
+    sheet = workbook.create_sheet("History")
+    about = workbook.create_sheet("Export")
+    rows = 0
+    with database.session() as session:
+        session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        session.execute(text("SET TRANSACTION READ ONLY"))
+        if filters.product_id is not None and session.get(Product, filters.product_id) is None:
+            raise ProductNotFoundError()
+        columns: tuple[HistoryColumn, ...] = ()
+        pin: int | None = None
+        if filters.batch_id is not None:
+            if session.get(Batch, filters.batch_id) is None:
+                raise BatchNotFoundError()
+            pin = session.execute(
+                select(func.max(BatchFieldCatalog.ordinal)).where(BatchFieldCatalog.batch_id == filters.batch_id)
+            ).scalar_one()
+            columns = history._columns(session, filters.batch_id, pin)
+
+        query = history._query(filters)
+        count = session.execute(select(func.count()).select_from(query.order_by(None).subquery())).scalar_one()
+        if count > limit:
+            raise ExportTooLargeError(count, limit)
+
+        sheet.append([text_cell(sheet, title) for title in header_row(columns, filters.batch_id is not None)])
+        result = session.execute(query.execution_options(stream_results=True, yield_per=FETCH_SIZE))
+        for row in result:
+            rows += 1
+            if rows > limit:  # cannot happen within one snapshot; never write a partial file regardless
+                raise ExportTooLargeError(rows, limit)
+            sheet.append(scan_row(sheet, history._scan(row, columns)))
+
+    about.append([text_cell(about, "Smart Track V2 History export"), text_cell(about, "")])
+    about.append([text_cell(about, "Generated (UTC)"), text_cell(about, utc_text(generated_at))])
+    about.append([text_cell(about, "Rows"), number_cell(about, rows)])
+    about.append([text_cell(about, "Row limit"), number_cell(about, limit)])
+    about.append([
+        text_cell(about, "Pinned field columns"),
+        text_cell(about, "(no Batch filter: values in Fields)" if filters.batch_id is None
+                  else f"{len(columns)} column(s) up to catalogue entry {pin}"),
+    ])
+    for name, value in _describe(filters):
+        about.append([text_cell(about, name), text_cell(about, value)])
+    about.append([
+        text_cell(about, "Note"),
+        text_cell(about, "Only scans recorded with History ON are listed. Values are as recorded with each scan."),
+    ])
+
+    target = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
+    workbook.save(target)
+    target.seek(0)
+    return HistoryExport(file=target, rows=rows, columns=columns, column_set_version=pin, generated_at=generated_at)

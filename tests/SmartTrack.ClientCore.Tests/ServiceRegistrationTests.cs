@@ -36,6 +36,26 @@ public class ServiceRegistrationTests
     }
 
     [Fact]
+    public void The_history_export_client_has_its_own_configured_timeout()
+    {
+        using var provider = Build(
+            ("SmartTrack:Environment", "Test"),
+            ("SmartTrack:ApiBaseUrl", "http://127.0.0.1:8000"),
+            ("SmartTrack:HistoryExportTimeoutSeconds", "240"));
+
+        Assert.Equal(TimeSpan.FromSeconds(240), provider.GetRequiredService<HistoryExportClient>().Timeout);
+        Assert.Equal(10, provider.GetRequiredService<IOptions<ClientOptions>>().Value.HttpTimeoutSeconds);
+    }
+
+    [Fact]
+    public void The_default_history_export_timeout_allows_the_measured_100_000_row_export()
+    {
+        using var provider = Build(("SmartTrack:Environment", "Test"), ("SmartTrack:ApiBaseUrl", "http://127.0.0.1:8000"));
+
+        Assert.True(provider.GetRequiredService<HistoryExportClient>().Timeout >= TimeSpan.FromSeconds(180));
+    }
+
+    [Fact]
     public void Invalid_configuration_fails_when_options_are_resolved()
     {
         using var provider = Build(("SmartTrack:Environment", "Development"));
