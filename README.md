@@ -393,6 +393,18 @@ Read from `client/SmartTrack.Client/appsettings.json`, then `appsettings.{Enviro
 
 Unknown keys under `SmartTrack` and invalid values stop the client at startup with a message. The client holds no database settings, credentials or license data.
 
+Camera source (Phase 2, in development; [`docs/architecture/SMART_TRACK_V2_PHASE_2_CAMERA_ADAPTER.md`](docs/architecture/SMART_TRACK_V2_PHASE_2_CAMERA_ADAPTER.md)), section `Camera`. No settings file contains it: the FakeCamera is used unless it is set explicitly.
+
+| Setting | Notes |
+|---|---|
+| `Camera:Mode` | `Fake` (default) or `SickTcp` (the real SICK InspectorP611 result stream; the Camera is the TCP server) |
+| `Camera:RealDeviceConnectionApproved` | must be `true` as well for `SickTcp`: records the Owner's approval to connect to a real device. Default false |
+| `Camera:Host` / `Camera:Port` | the Camera's literal IP address and TCP port; required for `SickTcp`, no default |
+| `Camera:ConnectTimeoutSeconds` | 1–60, default 5 |
+| `Camera:ReconnectDelayMilliseconds` / `Camera:MaxReconnectDelayMilliseconds` | first pause before reconnecting (100–60000, default 1000), doubled up to the maximum (default 30000, at most 300000) |
+
+Unknown keys under `Camera` and invalid values also stop the client at startup.
+
 ## Logging and errors
 
 ### Backend

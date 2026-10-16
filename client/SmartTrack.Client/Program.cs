@@ -25,6 +25,7 @@ internal static class Program
             host = BuildHost();
             // Resolving the options runs binding and validation before any window opens.
             _ = host.Services.GetRequiredService<IOptions<ClientOptions>>().Value;
+            _ = host.Services.GetRequiredService<IOptions<CameraOptions>>().Value;
         }
         catch (Exception ex) when (ex is OptionsValidationException or InvalidOperationException or InvalidDataException)
         {

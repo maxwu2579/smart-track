@@ -22,6 +22,12 @@ public static class ServiceCollectionExtensions
                 configuration.GetSection(ClientOptions.SectionName),
                 binder => binder.ErrorOnUnknownConfiguration = true);
         services.AddSingleton<IValidateOptions<ClientOptions>, ClientOptionsValidator>();
+        // Phase 2: the Camera source. FakeCamera unless explicitly configured and approved.
+        services.AddOptions<CameraOptions>()
+            .Bind(
+                configuration.GetSection(CameraOptions.SectionName),
+                binder => binder.ErrorOnUnknownConfiguration = true);
+        services.AddSingleton<IValidateOptions<CameraOptions>, CameraOptionsValidator>();
 
         services.AddHttpClient<BackendHealthClient>(Configure);
         services.AddHttpClient<FakeScanApiClient>(Configure);

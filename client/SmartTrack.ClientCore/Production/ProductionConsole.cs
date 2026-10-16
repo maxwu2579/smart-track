@@ -758,6 +758,46 @@ public sealed class ProductionConsole
     }
 
     /// <summary>
+    /// A frame received from the real Camera adapter (Phase 2, development), under the
+    /// context of this moment. The same rules as <see cref="EmitFrame"/>: null when
+    /// production is not running (the frame is not a scan of any Product and is not
+    /// submitted); a frame whose core cannot be read is an input fault, counted and
+    /// never submitted; otherwise a new scan with a new event ID for the Console's own
+    /// Product and Batch, captured at <paramref name="receivedAt"/> (the Camera sends
+    /// no time of its own). Nothing is evaluated here.
+    /// </summary>
+    public ConsoleEmission? EmitCameraResult(CameraLineResult result, DateTimeOffset receivedAt)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        ConsoleEmission emission;
+        lock (_gate)
+        {
+            if (!_running || _product is null || _batch is null || _profile is null)
+            {
+                return null;
+            }
+
+            var emitted = CameraEmissions.From(new FakeTestContext(_product.Id, _batch.Id), result, receivedAt, "Camera");
+            if (emitted.Fault is { } fault)
+            {
+                _counters = _counters with { Fault = _counters.Fault + 1 };
+                emission = new(null, fault);
+            }
+            else
+            {
+                emission = new(new(emitted.Observation!, _session, _product, _batch, _profile), null);
+            }
+        }
+
+        if (emission.Fault is not null)
+        {
+            OnChanged();
+        }
+
+        return emission;
+    }
+
+    /// <summary>
     /// Runs a scan through the one scan flow. Not tied to Start and Stop: a scan
     /// that was emitted is processed to its end, and a RED result of it is
     /// dispatched once as for any scan, also when production was stopped meanwhile.

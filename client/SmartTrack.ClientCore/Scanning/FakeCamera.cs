@@ -72,25 +72,7 @@ public sealed class FakeCamera(TimeProvider timeProvider)
     public CameraEmission EmitFrame(FakeTestContext context, string line)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var parsed = CameraLineParser.ParseText(line);
-        if (parsed.Frame is not { } frame)
-        {
-            var detail = parsed.FaultDetail.Length > 0 ? $" ({parsed.FaultDetail})" : "";
-            return new(null, new InputFault(
-                InputFaultKind.MalformedMessage, Now(),
-                $"FakeCamera: the Camera line could not be used: {parsed.FaultCode}{detail}. No scan was received."));
-        }
-
-        var (fields, issues) = CameraFieldRules.Enforce(frame.Fields, frame.Issues);
-        return new(
-            new ScanObservation(
-                Guid.NewGuid(), context.ProductId, context.BatchId, frame.Barcode, frame.CameraScore,
-                frame.CameraCount, Now())
-            {
-                CameraFields = fields,
-                CameraFieldIssues = issues,
-            },
-            null);
+        return CameraEmissions.From(context, CameraLineParser.ParseText(line), Now(), "FakeCamera");
     }
 
     public InputFault EmitInputFault(InputFaultKind kind) =>
@@ -102,10 +84,47 @@ public sealed class FakeCamera(TimeProvider timeProvider)
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         });
 
-    // UTC, whole microseconds: the precision the backend records and compares.
-    private DateTimeOffset Now()
+    private DateTimeOffset Now() => CameraEmissions.Microseconds(timeProvider.GetUtcNow());
+}
+
+/// <summary>
+/// Turns one parsed Camera frame into a scan or an input fault, the same way for
+/// every Camera source (FakeCamera lines and the real SICK adapter). A frame whose
+/// core cannot be read is an input fault and is never submitted; problems in extra
+/// fields only become issues. Nothing of the frame text is kept (D13).
+/// </summary>
+public static class CameraEmissions
+{
+    public static CameraEmission From(
+        FakeTestContext context, CameraLineResult parsed, DateTimeOffset capturedAt, string source)
     {
-        var now = timeProvider.GetUtcNow().ToUniversalTime();
-        return new DateTimeOffset(now.Ticks - (now.Ticks % 10), TimeSpan.Zero);
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(parsed);
+        var at = Microseconds(capturedAt);
+        if (parsed.Frame is not { } frame)
+        {
+            var detail = parsed.FaultDetail.Length > 0 ? $" ({parsed.FaultDetail})" : "";
+            return new(null, new InputFault(
+                InputFaultKind.MalformedMessage, at,
+                $"{source}: the Camera line could not be used: {parsed.FaultCode}{detail}. No scan was received."));
+        }
+
+        var (fields, issues) = CameraFieldRules.Enforce(frame.Fields, frame.Issues);
+        return new(
+            new ScanObservation(
+                Guid.NewGuid(), context.ProductId, context.BatchId, frame.Barcode, frame.CameraScore,
+                frame.CameraCount, at)
+            {
+                CameraFields = fields,
+                CameraFieldIssues = issues,
+            },
+            null);
+    }
+
+    /// <summary>UTC, whole microseconds: the precision the backend records and compares.</summary>
+    public static DateTimeOffset Microseconds(DateTimeOffset value)
+    {
+        var utc = value.ToUniversalTime();
+        return new DateTimeOffset(utc.Ticks - (utc.Ticks % 10), TimeSpan.Zero);
     }
 }
