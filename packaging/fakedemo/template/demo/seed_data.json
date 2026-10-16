@@ -1,0 +1,27 @@
+{
+  "description": "APPROVED SYNTHETIC DEMO DATA - Smart Track V2 INTERNAL FAKE DEMO - CANDIDATE - NOT PRODUCTION READY. Every value is invented. No customer, product or production data. Reset-DEMO restores exactly this content and nothing else.",
+  "seed_version": 1,
+  "factory": { "code": "DEMO-F01", "name": "演示工厂 Demo Factory (synthetic)" },
+  "products": [
+    { "key": "P100", "code": "DEMO-P100", "name": "演示产品 100 Plus (synthetic)", "min_camera_score": "80", "expected_camera_count": 10 },
+    { "key": "P200", "code": "DEMO-P200", "name": "演示产品 200 Lite (synthetic)", "min_camera_score": "70", "expected_camera_count": 8 }
+  ],
+  "batches": [
+    { "key": "B001", "code": "DEMO-B2026-001", "products": ["P100", "P200"] },
+    { "key": "B002", "code": "DEMO-B2026-002", "products": ["P100"] }
+  ],
+  "fixed_fields": [
+    { "scope": "FACTORY", "target": "FACTORY", "name": "Line", "value": "DEMO-LINE-1" },
+    { "scope": "PRODUCT", "target": "P100", "name": "Spec", "value": "100Plus-STD" },
+    { "scope": "BATCH", "target": "B001", "name": "Shift", "value": "A" }
+  ],
+  "scan_events": [
+    { "id": "5e2d0001-0000-4000-8000-00000000d001", "product": "P100", "batch": "B001", "barcode": "SEED-0001", "score": "92", "count": 10, "minutes_ago": 30, "camera_fields": [["SAP", "00114503"], ["Model", "100 Plus"]], "expect": "PASS", "reasons": [] },
+    { "id": "5e2d0001-0000-4000-8000-00000000d002", "product": "P100", "batch": "B001", "barcode": "SEED-0002", "score": "75", "count": 10, "minutes_ago": 28, "camera_fields": [["SAP", "00114503"], ["Model", "100 Plus"]], "expect": "RED", "reasons": ["LOW_SCORE"] },
+    { "id": "5e2d0001-0000-4000-8000-00000000d003", "product": "P100", "batch": "B001", "barcode": "SEED-0003", "score": "90", "count": 7, "minutes_ago": 26, "camera_fields": [], "expect": "RED", "reasons": ["COUNT_TOO_SHORT"] },
+    { "id": "5e2d0001-0000-4000-8000-00000000d004", "product": "P100", "batch": "B001", "barcode": "SEED-0001", "score": "95", "count": 10, "minutes_ago": 24, "camera_fields": [], "expect": "RED", "reasons": ["DUPLICATE"] },
+    { "id": "5e2d0001-0000-4000-8000-00000000d005", "product": "P100", "batch": "B001", "barcode": "", "score": "0", "count": 0, "minutes_ago": 22, "camera_fields": [], "expect": "NO_READ", "reasons": [] },
+    { "id": "5e2d0001-0000-4000-8000-00000000d006", "product": "P200", "batch": "B001", "barcode": "SEED-0101", "score": "88", "count": 8, "minutes_ago": 20, "camera_fields": [["SAP", "00220001"]], "expect": "PASS", "reasons": [] },
+    { "id": "5e2d0001-0000-4000-8000-00000000d007", "product": "P200", "batch": "B001", "barcode": "SEED-0102", "score": "65", "count": 6, "minutes_ago": 18, "camera_fields": [], "expect": "RED", "reasons": ["LOW_SCORE", "COUNT_TOO_SHORT"] }
+  ]
+}

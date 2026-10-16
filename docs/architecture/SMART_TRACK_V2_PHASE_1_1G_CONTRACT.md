@@ -8,7 +8,7 @@
 
 ## 1. Scope
 
-Phase 1.1G adds dynamic traceability in four milestones: **M1** Camera fields parsing and persistence (ACCEPTED WITH NOTES, commit `0e3a387`), **M2** operator fixed-value fields and their per-scan snapshots (section 10, ACCEPTED WITH NOTES, commit `68df96e`), **M3** Batch-specific History and Excel export (section 11; M3-0 and M3-1 ACCEPTED WITH NOTES, commit `9565293`; M3-2 ACCEPTED WITH NOTES, commit `6f5d71e`; M3-3A backend Excel export and M3-3B Windows Excel export implemented, awaiting review; M3-4 not started), **M4** complete Fake end-to-end and regression acceptance (not started).
+Phase 1.1G adds dynamic traceability in four milestones: **M1** Camera fields parsing and persistence (ACCEPTED WITH NOTES, commit `0e3a387`), **M2** operator fixed-value fields and their per-scan snapshots (section 10, ACCEPTED WITH NOTES, commit `68df96e`), **M3** Batch-specific History and Excel export (section 11; M3-0 and M3-1 ACCEPTED WITH NOTES, commit `9565293`; M3-2 ACCEPTED WITH NOTES, commit `6f5d71e`; M3-3A backend Excel export and M3-3B Windows Excel export ACCEPTED WITH NOTES, commit `7a3a781`; M3-4 final acceptance ACCEPTED WITH NOTES), **M4** complete Fake end-to-end and regression acceptance (ACCEPTED WITH NOTES; section 11.8). Fake mode only; not production-ready.
 
 M1 delivers: a synthetic Camera `Key=Value` line format parsed in the Windows client; mapping of `OCR`, `Score`, `Count` to the existing core scan; accepted extra fields and parser issues transmitted, fingerprinted, stored with History ON and catalogued per Batch; and the live incomplete-traceability feedback on the Fake Console.
 
@@ -138,7 +138,7 @@ M2 was accepted with notes by the owner and committed locally (`68df96e983564600
 1. P2: after changing Scope and choosing a target, Add Fixed Field could stay disabled until another refresh. Corrected in M3-0 (section 11.2).
 2. 150 % DPI: NOT VERIFIED.
 
-## 11. M3: History and Excel export (M3-0/M3-1/M3-2 accepted; M3-3A/M3-3B awaiting review)
+## 11. M3: History and Excel export (M3-0 to M3-4 and M4 accepted with notes)
 
 ### 11.1 Owner decisions (CONFIRMED)
 
@@ -152,7 +152,7 @@ M2 was accepted with notes by the owner and committed locally (`68df96e983564600
 | P-24 | Excel writer: `openpyxl` in write-only mode, added only when the export milestone needs it; memory and time measured before M3-3 acceptance. No custom ZIP/XML writer |
 | R-1.1 | History offers an optional Product filter. It never leaks other records or shows a Product other than the scan's own |
 
-M3-0: documentation and the M2 P2 correction. M3-1: backend History query (section 11.3). M3-0 and M3-1 are accepted with notes (commit `9565293`). M3-2 (Windows History tab, section 11.5) is accepted with notes (commit `6f5d71e`). M3-3A (backend Excel export, section 11.6) and M3-3B (Windows Excel export, section 11.7) are implemented and awaiting review. M3-4 (final acceptance) is not started.
+M3-0: documentation and the M2 P2 correction. M3-1: backend History query (section 11.3). M3-0 and M3-1 are accepted with notes (commit `9565293`). M3-2 (Windows History tab, section 11.5) is accepted with notes (commit `6f5d71e`). M3-3A (backend Excel export, section 11.6) and M3-3B (Windows Excel export, section 11.7) are accepted with notes (commit `7a3a781`). M3-4 (final acceptance) and M4 (Fake end-to-end acceptance) are accepted with notes (section 11.8).
 
 ### 11.2 M3-0: Add Fixed Field refresh (M2 P2)
 
@@ -160,7 +160,7 @@ Cause: on a Scope change the target box kept the previous Scope's target id, whi
 
 A second Fixed Fields defect, found during the M3-0 real-window runs and present in the committed M2 view: selecting a list row could raise an unhandled `ArgumentOutOfRangeException` ("index ('-1') must be a non-negative value", from `ListView.ListViewItemCollection.get_Item` in `FixedFieldsView.FieldPicked`) and show the client's "unexpected error" dialog. Cause: the list's `SelectedIndexChanged` handler rebuilt every row (`Render`) while the ListView was still inside the selection change that raised the event; the ListView then reported a selected item at index -1. Correction: the picked row is applied after the ListView has finished (posted, once per burst of selection events), and the selection is read by index with a bounds check. Reproduced with the committed M2 view and with M3-0 before the correction; not reproduced in three consecutive real-window runs after it (each with ten rapid row selections).
 
-### 11.3 M3-1: History query (implemented, awaiting review)
+### 11.3 M3-1: History query (ACCEPTED WITH NOTES, commit `9565293`)
 
 `GET /api/v1/history/scans` (`app.api.history`, `app.application.history`). Not mounted in production; loopback connections only, checked first (the configuration-route restrictions). Read only: each page is one `REPEATABLE READ`, `READ ONLY` transaction.
 
@@ -213,7 +213,7 @@ A fifth tab, **History** (`client/SmartTrack.Client/HistoryView.cs`), reading on
 
 Tests: `tests/SmartTrack.ClientCore.Tests/HistoryTests.cs` (33: the prototype's scenarios plus request, outcome, retry, Fake-mode-off and log-safety tests), `DecimalScaleTests.cs` (the two fields as strings with their scale, integers and other scales, unrelated numbers unchanged, the UTC date boxes), `HistoryIntegrationTests.cs` (10, real backend and guarded PostgreSQL: Batch view with pinned columns, aggregate view, paging and Refresh, exact Barcode, History OFF absent, scan-time thresholds after a limits change, refusals, the decimal scale round trip, other scales with unchanged evaluation, and old-form/new-form replay). No real-window test was run in this round.
 
-### 11.6 M3-3A: backend Excel export (implemented, awaiting review)
+### 11.6 M3-3A: backend Excel export (ACCEPTED WITH NOTES, commit `7a3a781`)
 
 `GET /api/v1/history/scans/export.xlsx` (`app.api.history`, `app.application.history_export`). Same restrictions as the History query (not mounted in production; loopback only, checked first). Read only.
 
@@ -230,7 +230,7 @@ Tests: `tests/test_history_export.py` (61, no database: formula-like payloads as
 
 **Open (P2, recorded, not blocking M3-3A):** (1) 100 000 rows take about 70 s: the Windows client (M3-3B) needs a long timeout, a busy indicator and no automatic retry for this request; `lxml` (openpyxl's optional accelerator) is the first speed option and needs an Owner decision on the extra native dependency. (2) The export is built in the request thread; an asynchronous job is unnecessary at this limit and is not planned. (3) A future Product/Batch rename route would need scan-time names to be snapshotted, as for fixed fields. (4) When an export fails part-way (a stored row of an unexpected shape, an over-long value: errors that should not occur), openpyxl's temporary sheet file stays until the backend process exits (openpyxl removes it at exit); a refusal over the limit happens before any row is written.
 
-### 11.7 M3-3B: Windows Excel export (implemented, awaiting review)
+### 11.7 M3-3B: Windows Excel export (ACCEPTED WITH NOTES, commit `7a3a781`)
 
 The History tab's **Export Excel...** button downloads `GET /api/v1/history/scans/export.xlsx` (section 11.6) through `HistoryExportClient` (`client/SmartTrack.ClientCore/Api`). The workbook is the backend's, byte for byte: the client checks that it arrived whole and writes it; it reimplements none of the export rules (historical values, dynamic columns, UTC text, decimal scale, cell safety). No backend change.
 
@@ -244,3 +244,33 @@ The History tab's **Export Excel...** button downloads `GET /api/v1/history/scan
 Tests: `HistoryExportTests.cs` (in-memory handlers and a private temporary folder: exact export path, independence from the page size, escaping, the History page path unchanged, one GET with a correlation ID, byte-for-byte save, overwrite of a chosen file, six refusal kinds leaving an existing file unchanged and sent once, unreachable and timeout never retried, cancellation mid-download, connection lost mid-download, short body, wrong media type or non-ZIP body, destination locked, unusable destination, invalid filters and Fake mode off sent nothing, a second concurrent export refused, the call not blocking its caller, logs without query, Barcode or path, the tab's filter text, the timeout bounds), `ServiceRegistrationTests` (own timeout, default at least 180 s), and two real-backend tests in `HistoryIntegrationTests.cs` (an export after reading one page of a three-scan Batch holds all three with `00114503`, `85.50`, `60.50` and the `CAMERA: SAP` column and no formula; exact Barcode; an unknown Batch refused with 404 and the chosen file kept). No real-window test was run in this round.
 
 **Open (P2):** the real-window path (SaveFileDialog, busy state, Cancel) is verified only by build and review until the next controlled UI run; the backend builds the whole workbook before answering, so Cancel during that phase stops the client but not the backend's work (it finishes and is discarded).
+
+**M3-3 acceptance notes (commit `7a3a781`):** backend regression 1582/1582 and .NET regression 707/707 passed. A real Windows export wrote a valid 56-row workbook (Barcode, decimal scale, CAMERA/FIXED columns, UTC times correct). The automated UI acceptance remained INCOMPLETE: the Save dialog placed the workbook on the Desktop instead of the isolated test folder (cause not confirmed). UI overwrite and cancellation remain NOT VERIFIED. Open P2: a 100 000-row export takes about 70 s; client cancellation does not stop the backend's workbook generation; backend temporary-file cleanup after exceptional failures is deferred.
+
+### 11.8 M3-4 and M4: final Fake acceptance (ACCEPTED WITH NOTES)
+
+The Owner accepted M3-4 (final acceptance) and M4 (Fake end-to-end acceptance) with notes on 2026-10-16. This is an acceptance of the internal Fake MVP only: FakeCamera, FakePLC, synthetic data. **Nothing here is production-ready**, and no real Camera or PLC has been connected.
+
+**M3-4 integration test** (`HistoryIntegrationTests.Fake_scan_to_history_and_excel_flow_keeps_decisions_audit_and_dispatch_aligned`): one ClientCore Console session against the real backend and PostgreSQL. FakeCamera lines produce PASS, LOW_SCORE, COUNT_TOO_SHORT, a DUPLICATE+LOW_SCORE+COUNT_TOO_SHORT RED and a NO_READ, with exactly one FakePLC call per RED and none for NO_READ. With History OFF a RED keeps its decision, Reject Request (DISPATCHED) and global Barcode key but writes no History row; with History ON again the same Barcode is a new DUPLICATE RED. Replaying a completed RED is read-only (no FakePLC call, no new row). Exact table counts are checked after each step. The History browser pages through the Batch one row at a time (6 rows, the History-OFF scan absent) with the scan-time threshold and the CAMERA/FIXED columns, and the Excel export of that query holds the same 6 scans, the RED reasons, `CAMERA: SAP` and `FIXED: Line`, and no formula or partial file.
+
+**Test evidence** (kept apart; each result belongs to the revision named):
+
+| Evidence | Result | Revision / date |
+|---|---|---|
+| Backend regression (pytest) | 1582/1582 passed | M3-3, commit `7a3a781` |
+| .NET regression (xUnit) | 707/707 passed | M3-3, commit `7a3a781` (before the M3-4 test existed) |
+| .NET regression including the M3-4 test | 708/708 passed | M3-4, 2026-10-16; reported by the Owner (the result file is not retained in this repository) |
+| M3-4 integration test on its own | 1/1 passed | M3-4, 2026-10-16, guarded integration-test database |
+| Targeted real-window E2E, M3-3 Excel (first attempt) | 9/9 passed, 0 failed | 2026-10-16 03:05 UTC; the run stopped at the Save dialog (the driver could not locate the file-name box), so its later checks did not run |
+| Real-window E2E, M3-4 History | 11/11 passed, 0 failed, then the client crashed (`0xC0000005`) | 2026-10-16 03:33 UTC, 300 % scaling |
+
+**M4 Owner manual session** with the internal Fake DEMO candidate (`SmartTrackV2-FakeDemo-7a3a781-candidate.1`, 2026-10-16, 13:51-13:54 local): Setup created the dedicated Demo database and applied 0001-0008; Start verified the Demo database identity and schema, the Fake-only backend became healthy and ready, and the client started. The logs show a Factory, Product and profile version created, a Batch association, 7 scans recorded, 4 RED scans each dispatched once by FakePLC and 5 History searches. The client closed normally with **exit code 0**, the backend stopped gracefully, every backend log entry was INFO, and **no new Windows Application error, WER report or crash event** was recorded.
+
+**The complete 24-step manual checklist (`packaging/fakedemo/template/OWNER_VERIFICATION_ZH.md`) has NOT passed.** Not yet exercised manually: Excel export from the Demo, Fixed Field editing, FakePLC Failure/Timeout, Stop-DEMO, Reset-DEMO, the refusal checks (second Start, bare client exe), a session of 15 minutes or more. Completing it is required before the `fakedemo-v0.1.0` tag.
+
+**Open, non-blocking for the internal Fake DEMO (recorded, not fixed):**
+
+1. **Known risk:** `SmartTrack.Client.exe` terminated once with `0xC0000005` (access violation in `coreclr.dll`; managed stack `ListView.WndProc` -> `DefWndProc`) during the M3-4 History UI Automation run at 300 % scaling (2026-10-16 03:33 UTC), after UI Automation returned `E_UNEXPECTED` to the driver. Root cause unknown. Not seen in the manual session; **not fixed**.
+2. Automated real-window Excel acceptance incomplete (section 11.7 notes); UI overwrite and cancellation NOT VERIFIED.
+3. 150 % DPI NOT VERIFIED (M2).
+4. The P2 items of sections 11.6 and 11.7.

@@ -366,6 +366,120 @@ public class HistoryIntegrationTests(BackendProcess backend) : IAsyncLifetime
     }
 
     [PostgresFact]
+    public async Task Fake_scan_to_history_and_excel_flow_keeps_decisions_audit_and_dispatch_aligned()
+    {
+        var station = Station();
+        var (_, product, batch) = await ConfiguredAsync(station);
+        Assert.True((await station.Editor.SaveLimitsAsync(product, "60.50", "12", None)).Ok);
+        Assert.True((await station.Console.SelectProductAsync(product, None)).Ok);
+        Assert.True(station.Console.SelectBatch(batch).Ok);
+        Assert.True((await station.FixedFields.CreateAsync("BATCH", batch, "Line", "A", None)).Ok);
+        await StartAsync(station);
+
+        // One ClientCore Console session: FakeCamera -> Backend decisions -> FakePLC.
+        var pass = await LineAsync(station, "OCR=00114503;Score=85.50;Count=12;SAP=00114503");
+        var lowScore = await LineAsync(station, "OCR=SYN-M34-LOW;Score=1;Count=12");
+        var shortCount = await LineAsync(station, "OCR=SYN-M34-SHORT;Score=85.50;Count=11");
+        var multipleRed = await LineAsync(station, "OCR=00114503;Score=1;Count=11");
+        var noRead = await LineAsync(station, "OCR=;Score=0;Count=0");
+
+        Assert.Equal(ScanStatus.Pass, pass.Outcome.Status);
+        Assert.Equal((60.50m, 12), (pass.Outcome.Response!.MinCameraScore, pass.Outcome.Response.ExpectedCameraCount));
+        Assert.Equal([RedReason.LowScore], lowScore.Outcome.Response!.Reasons);
+        Assert.Equal([RedReason.CountTooShort], shortCount.Outcome.Response!.Reasons);
+        Assert.Equal(
+            [RedReason.Duplicate, RedReason.LowScore, RedReason.CountTooShort],
+            multipleRed.Outcome.Response!.Reasons);
+        Assert.Equal(ScanStatus.NoRead, noRead.Outcome.Status);
+        Assert.Equal(DispatchStatus.NotRequired, noRead.Outcome.Dispatch.Status);
+        Assert.Equal(3, station.Plc.InvocationCount);
+
+        // History OFF keeps the required decision/Reject/Barcode state, but no optional row.
+        await backend.PutAsync($"{Fake}/history-setting", new { enabled = false });
+        var historyOffRed = await LineAsync(station, "OCR=SYN-M34-OFF;Score=1;Count=12");
+        var whileOff = await backend.CountsAsync();
+        var offReceipt = await backend.GetAsync($"{Fake}/scan-events/{historyOffRed.Scan.Observation.SourceEventId}");
+        Assert.Equal(ScanStatus.Red, historyOffRed.Outcome.Status);
+        Assert.False(historyOffRed.Outcome.Response!.HistoryRecorded);
+        Assert.Equal("DISPATCHED", offReceipt.GetProperty("reject_request").GetProperty("state").GetString());
+        Assert.Equal((5, 6, 6), (whileOff["scan_history"], whileOff["event_receipts"], whileOff["scan_decisions"]));
+        Assert.Equal(4, whileOff["global_barcodes"]);
+        Assert.Equal(4, whileOff["reject_requests"]);
+        Assert.Equal(4, station.Plc.InvocationCount);
+
+        await backend.PutAsync($"{Fake}/history-setting", new { enabled = true });
+        // History OFF did not release its global key; a new event is a separate DUPLICATE Reject.
+        var duplicateAfterOff = await LineAsync(station, "OCR=SYN-M34-OFF;Score=90;Count=12");
+        Assert.Equal([RedReason.Duplicate], duplicateAfterOff.Outcome.Response!.Reasons);
+        Assert.Equal(DispatchStatus.Dispatched, duplicateAfterOff.Outcome.Dispatch.Status);
+        Assert.Equal(5, station.Plc.InvocationCount);
+
+        // Replaying a completed RED is read-only and cannot call FakePLC or insert history again.
+        var replay = await station.Processor.ProcessAsync(historyOffRed.Scan.Observation, None);
+        Assert.True(replay.Response!.Replayed);
+        Assert.Equal(DispatchStatus.NotDispatchedReplay, replay.Dispatch.Status);
+        Assert.Equal(5, station.Plc.InvocationCount);
+
+        var counts = await backend.CountsAsync();
+        Assert.Equal((7, 7, 6, 5, 4), (
+            counts["event_receipts"], counts["scan_decisions"], counts["scan_history"],
+            counts["reject_requests"], counts["global_barcodes"]));
+
+        foreach (var red in new[] { lowScore, shortCount, multipleRed, historyOffRed, duplicateAfterOff })
+        {
+            var stored = await backend.GetAsync($"{Fake}/scan-events/{red.Scan.Observation.SourceEventId}");
+            Assert.Equal("RED", stored.GetProperty("result").GetString());
+            Assert.Equal("DISPATCHED", stored.GetProperty("reject_request").GetProperty("state").GetString());
+        }
+
+        var browser = Browser(station);
+        await browser.LoadFirstAsync(new HistoryQuery { BatchId = batch, PageSize = 1 }, None);
+        Assert.Single(browser.Rows);
+        Assert.True(browser.HasMore);
+        while (browser.CanLoadMore)
+        {
+            await browser.LoadMoreAsync(None);
+        }
+
+        Assert.Equal(6, browser.Rows.Count);
+        var byEvent = browser.Rows.ToDictionary(row => row.SourceEventId);
+        Assert.DoesNotContain(historyOffRed.Scan.Observation.SourceEventId, byEvent.Keys);
+        var passHistory = byEvent[pass.Scan.Observation.SourceEventId];
+        Assert.Equal(("00114503", "85.50", "60.50", 12),
+            (passHistory.Barcode, passHistory.CameraScore, passHistory.ScoreThreshold, passHistory.ExpectedCameraCount));
+        Assert.Equal(["00114503", "A"], passHistory.ColumnValues.Select(HistoryPresentation.Cell));
+        Assert.Equal(ScanResult.NoRead, byEvent[noRead.Scan.Observation.SourceEventId].Result);
+
+        var folder = Path.Combine(Path.GetTempPath(), "SmartTrackV2-tests", "m34-e2e-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var destination = Path.Combine(folder, "history.xlsx");
+            var exported = await Exporter().ExportAsync(browser.Query!, destination, None);
+
+            Assert.True(exported.Saved, exported.Message);
+            Assert.Equal(6, exported.Rows);
+            var sheet = SheetXml(destination);
+            Assert.Contains("CAMERA: SAP", sheet, StringComparison.Ordinal);
+            Assert.Contains("FIXED: Line", sheet, StringComparison.Ordinal);
+            Assert.Contains("00114503", sheet, StringComparison.Ordinal);
+            Assert.Contains("85.50", sheet, StringComparison.Ordinal);
+            Assert.Contains("60.50", sheet, StringComparison.Ordinal);
+            Assert.Contains("COUNT_TOO_SHORT", sheet, StringComparison.Ordinal);
+            Assert.Contains("LOW_SCORE", sheet, StringComparison.Ordinal);
+            Assert.Contains("DUPLICATE", sheet, StringComparison.Ordinal);
+            Assert.DoesNotContain(historyOffRed.Scan.Observation.SourceEventId.ToString(), sheet, StringComparison.Ordinal);
+            Assert.Contains(duplicateAfterOff.Scan.Observation.SourceEventId.ToString(), sheet, StringComparison.Ordinal);
+            Assert.DoesNotContain("<f>", sheet, StringComparison.Ordinal);
+            Assert.Empty(Directory.GetFiles(folder, "*.partial"));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [PostgresFact]
     public async Task An_excel_export_of_an_unknown_batch_is_refused_and_the_chosen_file_is_kept()
     {
         var station = Station();
