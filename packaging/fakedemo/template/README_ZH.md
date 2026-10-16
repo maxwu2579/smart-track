@@ -20,6 +20,7 @@
 | `demo\` | 演示专用工具：数据库身份校验、启动器、重置、合成数据 `seed_data.json` |
 | `scripts\` | 上述 .cmd 调用的 PowerShell 脚本 |
 | `RELEASE_MANIFEST.json`、`SHA256SUMS.txt` | 发布清单、源提交、所有文件的 SHA-256 |
+| `RELEASE_NOTES.md` | 版本说明：已通过项、未验证项、已知风险 |
 
 包内**不含**：密码、真实设备连接设置、生产配置、现有数据库、客户数据、测试用的破坏性启动脚本。
 

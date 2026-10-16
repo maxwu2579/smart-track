@@ -51,7 +51,7 @@ def listening(port: int) -> bool:
 
 REQUIRED = [
     "Setup-DEMO.cmd", "Start-DEMO.cmd", "Stop-DEMO.cmd", "Reset-DEMO.cmd", "Verify-DEMO.cmd",
-    "README_ZH.md", "KNOWN_LIMITATIONS.md", "OWNER_VERIFICATION_ZH.md", "RELEASE_MANIFEST.json", "SHA256SUMS.txt",
+    "README_ZH.md", "KNOWN_LIMITATIONS.md", "OWNER_VERIFICATION_ZH.md", "RELEASE_NOTES.md", "RELEASE_MANIFEST.json", "SHA256SUMS.txt",
     "client/SmartTrack.Client.exe", "client/SmartTrack.Client.dll", "client/SmartTrack.ClientCore.dll",
     "client/appsettings.json", "client/SmartTrack.Client.runtimeconfig.json",
     "backend/alembic.ini", "backend/requirements.txt", "backend/requirements-demo.lock.txt",
@@ -481,7 +481,9 @@ def check_zip(root: Path, zip_path: Path) -> None:
     import zipfile  # noqa: PLC0415
 
     recorded = Path(str(zip_path) + ".sha256").read_text(encoding="utf-8").split()
-    check("H1 ZIP digest matches its .sha256 file", recorded == [sha256(zip_path), zip_path.name])
+    lf_only = all(b"\r" not in p.read_bytes() for p in (Path(str(zip_path) + ".sha256"), root / "SHA256SUMS.txt"))
+    check("H1 ZIP digest matches its .sha256 file; checksum files use LF (sha256sum -c compatible)",
+          recorded == [sha256(zip_path), zip_path.name] and lf_only)
     package = {p.relative_to(root).as_posix(): sha256(p) for p in root.rglob("*") if p.is_file()}
     with zipfile.ZipFile(zip_path) as archive:
         bad = archive.testzip()

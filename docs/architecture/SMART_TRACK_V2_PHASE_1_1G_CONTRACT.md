@@ -261,12 +261,32 @@ The Owner accepted M3-4 (final acceptance) and M4 (Fake end-to-end acceptance) w
 | .NET regression (xUnit) | 707/707 passed | M3-3, commit `7a3a781` (before the M3-4 test existed) |
 | .NET regression including the M3-4 test | 708/708 passed | M3-4, 2026-10-16; reported by the Owner (the result file is not retained in this repository) |
 | M3-4 integration test on its own | 1/1 passed | M3-4, 2026-10-16, guarded integration-test database |
-| Targeted real-window E2E, M3-3 Excel (first attempt) | 9/9 passed, 0 failed | 2026-10-16 03:05 UTC; the run stopped at the Save dialog (the driver could not locate the file-name box), so its later checks did not run |
+| M3-4 targeted cross-process Fake E2E regression | 9/9 passed | M3-4, 2026-10-16; reported by the independent reviewer (Codex Luna); the result file is not retained in this repository |
+| M3-3 Excel real-window UI Automation | INCOMPLETE | 2026-10-16 03:05 and 03:16 UTC; the first attempt stopped at the Save dialog (the driver could not locate the file-name box), the second saved a valid 56-row workbook to the wrong folder and failed its file check. Not the same run as the M3-4 9/9 regression above |
 | Real-window E2E, M3-4 History | 11/11 passed, 0 failed, then the client crashed (`0xC0000005`) | 2026-10-16 03:33 UTC, 300 % scaling |
 
 **M4 Owner manual session** with the internal Fake DEMO candidate (`SmartTrackV2-FakeDemo-7a3a781-candidate.1`, 2026-10-16, 13:51-13:54 local): Setup created the dedicated Demo database and applied 0001-0008; Start verified the Demo database identity and schema, the Fake-only backend became healthy and ready, and the client started. The logs show a Factory, Product and profile version created, a Batch association, 7 scans recorded, 4 RED scans each dispatched once by FakePLC and 5 History searches. The client closed normally with **exit code 0**, the backend stopped gracefully, every backend log entry was INFO, and **no new Windows Application error, WER report or crash event** was recorded.
 
-**The complete 24-step manual checklist (`packaging/fakedemo/template/OWNER_VERIFICATION_ZH.md`) has NOT passed.** Not yet exercised manually: Excel export from the Demo, Fixed Field editing, FakePLC Failure/Timeout, Stop-DEMO, Reset-DEMO, the refusal checks (second Start, bare client exe), a session of 15 minutes or more. Completing it is required before the `fakedemo-v0.1.0` tag.
+**Second Owner manual session** with the release package `SmartTrackV2-FakeDemo-0.1.0-f9d9872` (2026-10-16, 14:20-14:22 local): package and Demo database identity verified, backend healthy and ready, a History search and an Excel export (14 rows saved), client closed normally (exit code 0), backend stopped gracefully, every backend log entry INFO, no Windows Application error, WER report or crash event.
+
+**Owner manual acceptance** (2026-10-16):
+
+| Scenario | Result | Evidence |
+|---|---|---|
+| Setup and Start | PASS (Owner-confirmed) | Both sessions' Start logs: identity and schema verified, backend healthy and ready |
+| History: Search, Load More, Refresh, page switching | PASS (Owner-confirmed) | History requests in the first session's backend log |
+| Fixed Field editing | PASS (Owner-confirmed) | Not visible in the Demo logs: neither Demo backend session recorded a Fixed Field create or change request |
+| Excel export | PASS (Owner-confirmed) | Second session: export saved, 14 rows |
+| Normal client closure | PASS (Owner-confirmed) | Both sessions: exit code 0, backend stopped gracefully |
+| Duplicate Start protection | PASS (Owner-confirmed) | A refused Start writes no log by design |
+| 15-minute continuous session | NOT VERIFIED | Sessions lasted about 3.5 and 2 minutes |
+| Reset confirmation cases | NOT VERIFIED | No Reset was run (no reset backup exists) |
+| Direct client EXE refusal | NOT VERIFIED | No evidence |
+| FakePLC Failure / Timeout | NOT VERIFIED | Every recorded dispatch was a success |
+
+**The complete 24-step manual checklist (`packaging/fakedemo/template/OWNER_VERIFICATION_ZH.md`) has NOT passed**; the scenarios above marked NOT VERIFIED, Stop-DEMO from a second window and the remaining checklist steps were not confirmed.
+
+**Freeze:** the internal Fake DEMO 0.1.0 is **FROZEN FOR INTERNAL USE, ACCEPTED WITH NOTES, NOT PRODUCTION READY**, as the annotated tag `fakedemo-v0.1.0` on the commit that adds this paragraph; the release package built from that commit records the same commit in its `RELEASE_MANIFEST.json`. This is an internal baseline, not a certification that the `0xC0000005` crash is fixed. Release note: `packaging/fakedemo/template/RELEASE_NOTES.md` (also inside the package).
 
 **Open, non-blocking for the internal Fake DEMO (recorded, not fixed):**
 

@@ -182,7 +182,8 @@ def main() -> int:
     # --- checksums and manifest -----------------------------------------------
     files = sorted(p for p in root.rglob("*") if p.is_file() and p.name not in {"SHA256SUMS.txt", "RELEASE_MANIFEST.json"})
     sums = [f"{sha256(p)}  {p.relative_to(root).as_posix()}" for p in files]
-    (root / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="utf-8")
+    # newline="\n": LF line endings, so the standard `sha256sum -c` can read the checksum files.
+    (root / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="utf-8", newline="\n")
     manifest = {
         "marker": MARKER,
         "label": label,
@@ -223,11 +224,11 @@ def main() -> int:
                       "sha256sums_txt_sha256": sha256(root / "SHA256SUMS.txt"),
                       "total_bytes": sum(p.stat().st_size for p in files)},
     }
-    (root / "RELEASE_MANIFEST.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    (root / "RELEASE_MANIFEST.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
     write_zip(root, zip_path)
     zip_digest = sha256(zip_path)
-    Path(str(zip_path) + ".sha256").write_text(f"{zip_digest}  {zip_path.name}\n", encoding="utf-8")
+    Path(str(zip_path) + ".sha256").write_text(f"{zip_digest}  {zip_path.name}\n", encoding="utf-8", newline="\n")
     print(f"OK {name}: {root} ({len(sums)} files); {zip_path.name} sha256 {zip_digest}")
     return 0
 

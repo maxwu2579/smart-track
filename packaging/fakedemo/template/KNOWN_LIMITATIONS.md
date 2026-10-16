@@ -15,8 +15,11 @@
 - Each build is checked by **non-GUI packaging checks** (files, checksums, configuration, script syntax, guard logic, refusal paths). The build never launches the client.
 - First Owner manual session (2026-10-16, candidate 1 of the same application source): Setup created the Demo database and applied 0001–0008; Start verified the Demo database and started backend and client; 7 scans (4 RED, each dispatched once by FakePLC), configuration changes and History searches worked; the client closed normally (exit code 0) and the backend stopped gracefully; no new error or crash event.
 - **The complete 24-step manual checklist (`OWNER_VERIFICATION_ZH.md`) has NOT passed.**
-- **Not yet confirmed manually:** Excel export from the Demo, Fixed Field editing, FakePLC Failure/Timeout, Stop-DEMO, Reset-DEMO, the refusal checks (duplicate Start, bare exe), and a session of 15 minutes or more (`OWNER_VERIFICATION_ZH.md`).
-- Test evidence: backend 1582/1582 and .NET 707/707 at M3-3 (`7a3a781`); .NET 708/708 including the M3-4 test (Owner-reported); the M3-4 integration test 1/1 on its own; targeted real-window M3-3 Excel E2E 9/9 (stopped at the Save dialog, incomplete). Automated real-window Excel acceptance remained incomplete; UI overwrite and cancellation are NOT VERIFIED.
+- Second Owner manual session (2026-10-16, release package of the same application source): Start verified, a History search and an Excel export (14 rows) worked, the client closed normally (exit code 0), no error or crash event.
+- **Owner-confirmed PASS:** Setup and Start; History Search, Load More, Refresh and page switching; Fixed Field editing (not visible in the Demo logs); Excel export; normal client closure; duplicate Start protection.
+- **NOT VERIFIED:** a 15-minute continuous session; the Reset confirmation cases; the direct client EXE refusal; FakePLC Failure/Timeout; Stop-DEMO from a second window.
+- Test evidence: backend 1582/1582 and .NET 707/707 at M3-3 (`7a3a781`); .NET 708/708 including the M3-4 test (Owner-reported, result file not retained); the M3-4 integration test 1/1 on its own; the M3-4 targeted cross-process Fake E2E regression 9/9 (reported by the independent reviewer). The M3-3 Excel real-window UI Automation is a different run and remained INCOMPLETE; UI overwrite and cancellation are NOT VERIFIED.
+- The client build is not bit-for-bit reproducible across build folders: `SmartTrack.ClientCore.dll` embeds a hash of a source-generated file's path in type names (same source, same behaviour, different bytes). The binaries the Owner tested in the first session came from candidate 1; this package's other client files, the backend and the wheels are byte-identical to it.
 
 ## Scope / 范围
 
