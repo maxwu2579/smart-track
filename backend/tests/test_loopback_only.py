@@ -140,28 +140,34 @@ def test_default_bind_address_is_loopback() -> None:
     assert is_loopback_address(load_settings(_env_file=None, environment="development").host)
 
 
-def test_production_bind_address_is_unchanged_and_serves_no_configuration_route(
-    make_app: Callable[..., FastAPI],
-) -> None:
-    # Production keeps its deployment-specific address, as before. What protects
-    # it is that the unauthenticated router is not mounted at all.
+@pytest.mark.parametrize("host", UNSAFE_HOSTS)
+def test_production_bind_address_must_be_loopback_too(host: str) -> None:
+    # Same-machine deployment (revision 0009): plain HTTP with station credentials
+    # must never be reachable from another computer.
+    with pytest.raises(ConfigurationError, match="host must be a loopback IP address"):
+        load_settings(_env_file=None, environment="production", installation_id="synthetic-installation", host=host)
+
+
+def test_production_configuration_routes_need_a_local_station(make_app: Callable[..., FastAPI]) -> None:
     app = make_app(
         environment="production",
         installation_id="synthetic-installation",
-        host="0.0.0.0",
         database_url=unreachable_database_url(),
     )
 
-    for client in (
-        loopback_client(app),
-        _connection(app, peer=("192.168.1.50", 40000), local="192.168.1.20"),
+    for client, expected in (
+        # Local, without a credential: 401. From the network: 403 before the credential is looked at.
+        (loopback_client(app), 401),
+        (_connection(app, peer=("192.168.1.50", 40000), local="192.168.1.20"), 403),
     ):
         with client:
             statuses = [
-                client.request(method, path, json=body).status_code
+                client.request(method, path, json=body, headers={"Authorization": "Bearer stv2s_" + "A" * 43}).status_code
+                if expected == 403
+                else client.request(method, path, json=body).status_code
                 for method, path, body in CONFIGURATION_ROUTES
             ]
-            assert statuses == [404] * len(CONFIGURATION_ROUTES)
+            assert statuses == [expected] * len(CONFIGURATION_ROUTES)
             assert client.get("/api/v1/health").status_code == 200
 
 

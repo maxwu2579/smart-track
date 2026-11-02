@@ -35,10 +35,13 @@ public sealed class ClientOptionsValidator : IValidateOptions<ClientOptions>
                 failures.Add("ApiBaseUrl must not contain credentials, a query string or a fragment.");
             }
 
+            // Same-machine deployment: plain http only to a literal loopback address (never a host name such
+            // as localhost, whose meaning is decided outside this application).
             if (uri.Scheme != Uri.UriSchemeHttps
-                && string.Equals(options.Environment, "Production", StringComparison.OrdinalIgnoreCase))
+                && string.Equals(options.Environment, "Production", StringComparison.OrdinalIgnoreCase)
+                && !(uri.HostNameType is UriHostNameType.IPv4 or UriHostNameType.IPv6 && uri.IsLoopback))
             {
-                failures.Add("ApiBaseUrl must use https in Production.");
+                failures.Add("ApiBaseUrl must use https in Production, unless it is a loopback address (127.0.0.1 or [::1]) on this computer.");
             }
         }
 
@@ -65,6 +68,16 @@ public sealed class ClientOptionsValidator : IValidateOptions<ClientOptions>
         if (options.StateDirectory.Length > 0 && !Path.IsPathFullyQualified(options.StateDirectory))
         {
             failures.Add("StateDirectory must be empty or a fully qualified path.");
+        }
+
+        if (options.StationCredentialFile.Length > 0 && !Path.IsPathFullyQualified(options.StationCredentialFile))
+        {
+            failures.Add("StationCredentialFile must be empty or a fully qualified path.");
+        }
+
+        if (options.FakeScanEnabled && options.StationApiEnabled)
+        {
+            failures.Add("FakeScanEnabled and StationCredentialFile cannot both be set: choose the internal Fake endpoints or the station API.");
         }
 
         if (options.FakeScanEnabled)

@@ -40,7 +40,7 @@ def test_alembic_ini_holds_no_connection_url() -> None:
 def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     scripts = ScriptDirectory.from_config(alembic_config())
 
-    assert scripts.get_heads() == ["0008"]
+    assert scripts.get_heads() == ["0011"]
     assert scripts.get_bases() == ["0001"]
     assert scripts.get_revision("0001").down_revision is None
     assert scripts.get_revision("0002").down_revision == "0001"
@@ -50,6 +50,9 @@ def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     assert scripts.get_revision("0006").down_revision == "0005"
     assert scripts.get_revision("0007").down_revision == "0006"
     assert scripts.get_revision("0008").down_revision == "0007"
+    assert scripts.get_revision("0009").down_revision == "0008"
+    assert scripts.get_revision("0010").down_revision == "0009"
+    assert scripts.get_revision("0011").down_revision == "0010"
 
 
 def test_only_the_reviewed_tables_are_defined() -> None:
@@ -57,8 +60,9 @@ def test_only_the_reviewed_tables_are_defined() -> None:
     # association (1.1C); the global Barcode store and the event receipts
     # (1.1D); scan decisions, Reject Requests, Scan History and the History
     # setting log (1.1E); the Batch field catalogue (1.1G-M1); operator fixed
-    # fields and their versions (1.1G-M2). No BarcodeRecord, device or export table.
+    # fields and their versions (1.1G-M2), and Factory-scoped export templates (0011).
     assert set(Base.metadata.tables) == {
+        "export_templates",
         "factories",
         "products",
         "barcode_profile_versions",
@@ -73,6 +77,9 @@ def test_only_the_reviewed_tables_are_defined() -> None:
         "batch_field_catalog",
         "custom_fields",
         "custom_field_versions",
+        # Revision 0009: stations and their credential digests.
+        "stations",
+        "station_credentials",
     }
 
 
@@ -116,11 +123,14 @@ def test_offline_upgrade_generates_sql_without_any_database() -> None:
         "batch_field_catalog",
         "custom_fields",
         "custom_field_versions",
+        "stations",
+        "station_credentials",
     ):
         assert f"CREATE TABLE {table} (" in sql
-    # Alembic's bookkeeping table and the fourteen application tables; nothing else.
-    assert sql.count("CREATE TABLE") == 15
-    assert "DROP " not in sql
+    # Alembic's bookkeeping table and the sixteen application tables; nothing else.
+    assert sql.count("CREATE TABLE") == 18
+    assert "DROP TABLE" not in sql
+    assert sql.count("DROP CONSTRAINT") == 3  # 0010 replaces fixed-name checks.
 
 
 def test_profile_limits_are_required_and_have_no_default_in_the_schema() -> None:
@@ -131,10 +141,10 @@ def test_profile_limits_are_required_and_have_no_default_in_the_schema() -> None
     sql = config.output_buffer.getvalue()
     assert "min_camera_score NUMERIC NOT NULL" in sql
     assert "expected_camera_count INTEGER NOT NULL" in sql
-    # The only column defaults are the creation and change timestamps. No
+    # Defaults cover creation/change timestamps and the template's xlsx/version defaults. No
     # result, reason, state or History value is ever defaulted by the schema.
-    assert sql.count(" DEFAULT ") == 14
-    assert sql.count("created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 12
+    assert sql.count(" DEFAULT ") == 20  # 0011 adds format, version and two timestamps.
+    assert sql.count("created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 15
     assert sql.count("changed_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 1
     assert sql.count("first_seen_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 1
 
@@ -196,6 +206,8 @@ def test_barcode_store_schema_is_global_exact_and_minimal() -> None:
         "batch_id",
         "barcode_claim",
         "created_at",
+        # Revision 0009, nullable: no owner is invented for an earlier event.
+        "station_id",
     }
 
 
@@ -266,8 +278,8 @@ def test_scan_slice_revision_adds_four_tables_and_alters_nothing() -> None:
         "enabled",
         "changed_at",
     }
-    # The 1.1D tables did not gain a column.
-    assert len(Base.metadata.tables["event_receipts"].columns) == 8
+    # The 1.1D tables did not gain a column here (revision 0009 adds event_receipts.station_id).
+    assert len(Base.metadata.tables["event_receipts"].columns) == 9
     assert len(Base.metadata.tables["global_barcodes"].columns) == 3
 
 
@@ -450,6 +462,37 @@ def test_offline_downgrade_of_the_history_index_revision_drops_only_those_indexe
         assert f"DROP INDEX {name};" in sql
     assert "DROP TABLE" not in sql
     assert "ALTER TABLE" not in sql
+
+
+def test_station_revision_adds_two_tables_and_one_nullable_column_only() -> None:
+    config = alembic_config()
+
+    command.upgrade(config, "0008:0009", sql=True)
+
+    sql = config.output_buffer.getvalue()
+    assert sql.count("CREATE TABLE") == 2
+    assert "CREATE TABLE stations (" in sql
+    assert "CREATE TABLE station_credentials (" in sql
+    assert "ALTER TABLE event_receipts ADD COLUMN station_id UUID;" in sql
+    assert "CREATE UNIQUE INDEX uq_station_credentials_active_station ON station_credentials (station_id) WHERE revoked_at IS NULL;" in sql
+    # Only digests: no column could hold a credential in clear.
+    assert "secret_sha256 VARCHAR(64) NOT NULL" in sql
+    data = sql.replace("UPDATE alembic_version SET version_num='0009' WHERE alembic_version.version_num = '0008';", "")
+    # Existing rows are not touched: no owner is invented for an earlier event.
+    for forbidden in ("DROP ", "UPDATE ", "INSERT ", "DELETE FROM", "NOT NULL DEFAULT", "SET NOT NULL"):
+        assert forbidden not in data
+
+
+def test_offline_downgrade_of_the_station_revision_touches_nothing_else() -> None:
+    config = alembic_config()
+
+    command.downgrade(config, "0009:0008", sql=True)
+
+    sql = config.output_buffer.getvalue()
+    assert "ALTER TABLE event_receipts DROP COLUMN station_id;" in sql
+    assert sql.count("DROP TABLE") == 2
+    assert "DROP TABLE station_credentials;" in sql
+    assert "DROP TABLE stations;" in sql
 
 
 def test_online_upgrade_refuses_to_run_without_a_database_url() -> None:

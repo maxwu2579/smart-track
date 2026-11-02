@@ -37,7 +37,7 @@ from sqlalchemy.orm import Session
 
 from app.domain.scan_event import DISPATCH_OUTCOMES, RedReason, RejectState
 from app.infrastructure.database import Database
-from app.infrastructure.models import RejectRequest, ScanDecision
+from app.infrastructure.models import EventReceipt, RejectRequest, ScanDecision
 
 WARNINGS_PAGE_SIZE_DEFAULT = 50
 WARNINGS_PAGE_SIZE_MAX = 200
@@ -130,7 +130,21 @@ def _view(session: Session, request: RejectRequest) -> RejectRequestView:
     return view_of(request, decision)
 
 
-def _locked(session: Session, source_event_id: uuid.UUID) -> RejectRequest:
+def _check_owner(session: Session, source_event_id: uuid.UUID, station_id: uuid.UUID | None) -> None:
+    """With a station (revision 0009): only the station that submitted the event may see or change it.
+
+    Another station's request, and a request of an event recorded without a station,
+    are reported as not found: nothing about them is returned or changed.
+    """
+    if station_id is None:
+        return
+    receipt = session.get(EventReceipt, source_event_id)
+    if receipt is None or receipt.station_id != station_id:
+        raise RejectRequestNotFoundError()
+
+
+def _locked(session: Session, source_event_id: uuid.UUID, station_id: uuid.UUID | None = None) -> RejectRequest:
+    _check_owner(session, source_event_id, station_id)
     # The row lock makes simultaneous calls for one request take turns, so each
     # decides on the state the previous one committed.
     request = session.get(RejectRequest, source_event_id, with_for_update=True)
@@ -139,8 +153,11 @@ def _locked(session: Session, source_event_id: uuid.UUID) -> RejectRequest:
     return request
 
 
-def get_reject_request(database: Database, source_event_id: uuid.UUID) -> RejectRequestView:
+def get_reject_request(
+    database: Database, source_event_id: uuid.UUID, *, station_id: uuid.UUID | None = None
+) -> RejectRequestView:
     with database.session() as session:
+        _check_owner(session, source_event_id, station_id)
         request = session.get(RejectRequest, source_event_id)
         if request is None:
             raise RejectRequestNotFoundError()
@@ -198,7 +215,11 @@ def _anchor(
 
 
 def list_warnings(
-    database: Database, *, limit: int = WARNINGS_PAGE_SIZE_DEFAULT, cursor: str | None = None
+    database: Database,
+    *,
+    limit: int = WARNINGS_PAGE_SIZE_DEFAULT,
+    cursor: str | None = None,
+    station_id: uuid.UUID | None = None,
 ) -> WarningsPage:
     """One page of the Reject Requests that are not DISPATCHED. Not a search of scans.
 
@@ -225,6 +246,8 @@ def list_warnings(
       READ COMMITTED and may differ by what was committed between them.
 
     Nothing here dispatches, resends, expires or resolves a request.
+
+    With a station (revision 0009) only that station's requests are listed and counted.
     """
     if isinstance(limit, bool) or not isinstance(limit, int):
         raise InvalidWarningsPageError("limit", "must be a whole number")
@@ -235,6 +258,10 @@ def list_warnings(
     # The format is checked before a connection is taken.
     position = _decode_cursor(cursor) if cursor is not None else None
     is_warning = RejectRequest.state != RejectState.DISPATCHED.value
+    if station_id is not None:
+        is_warning = is_warning & RejectRequest.source_event_id.in_(
+            select(EventReceipt.source_event_id).where(EventReceipt.station_id == station_id)
+        )
     page = (
         select(RejectRequest, ScanDecision)
         .join(ScanDecision, ScanDecision.source_event_id == RejectRequest.source_event_id)
@@ -266,7 +293,11 @@ def list_warnings(
 
 
 def start_dispatch(
-    database: Database, *, source_event_id: uuid.UUID, attempt_id: uuid.UUID
+    database: Database,
+    *,
+    source_event_id: uuid.UUID,
+    attempt_id: uuid.UUID,
+    station_id: uuid.UUID | None = None,
 ) -> tuple[RejectRequestView, bool]:
     """Authorises one dispatch attempt. Returns the request and whether `attempt_id` may call.
 
@@ -276,7 +307,7 @@ def start_dispatch(
     repeats the call with the same attempt ID.
     """
     with database.transaction() as session:
-        request = _locked(session, source_event_id)
+        request = _locked(session, source_event_id, station_id)
         if request.state == RejectState.PENDING:
             request.state = RejectState.DISPATCHING.value
             request.dispatch_attempt_id = attempt_id
@@ -293,13 +324,18 @@ def start_dispatch(
 
 
 def record_dispatch_result(
-    database: Database, *, source_event_id: uuid.UUID, attempt_id: uuid.UUID, outcome: RejectState
+    database: Database,
+    *,
+    source_event_id: uuid.UUID,
+    attempt_id: uuid.UUID,
+    outcome: RejectState,
+    station_id: uuid.UUID | None = None,
 ) -> RejectRequestView:
     """Records what the client reports for its attempt. Safe to repeat with the same outcome."""
     if outcome not in DISPATCH_OUTCOMES:
         raise ValueError("outcome must be DISPATCHED, DISPATCH_FAILED or UNCERTAIN")
     with database.transaction() as session:
-        request = _locked(session, source_event_id)
+        request = _locked(session, source_event_id, station_id)
         if request.state == RejectState.PENDING:
             raise DispatchNotStartedError()
         if request.dispatch_attempt_id != attempt_id:

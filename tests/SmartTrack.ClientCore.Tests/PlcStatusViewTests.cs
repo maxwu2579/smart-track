@@ -23,6 +23,8 @@ public class PlcStatusViewTests
     {
         Mode = PlcOptions.MxComponentMode, RealDeviceWriteApproved = true, LogicalStationNumber = station, RejectDevice = device,
         RejectSignalBehaviour = signalConfirmed ? PlcOptions.SignalOnOnly : PlcOptions.SignalUnconfirmed,
+        // The other write conditions of this round; the window is a test value, not a factory value.
+        FieldInterfaceConfirmed = signalConfirmed, RejectTimeWindowMilliseconds = signalConfirmed ? 60000 : 0,
     };
 
     private static ComMxComponentSessionFactory NotInstalled() => new(new FakeComRegistry());

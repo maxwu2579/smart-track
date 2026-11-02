@@ -1,3 +1,4 @@
+using SmartTrack.Client.Ui;
 using System.Globalization;
 using Microsoft.Extensions.Options;
 using SmartTrack.ClientCore.Api;
@@ -22,6 +23,7 @@ public sealed class ProductProfilesView : OperatorView
     private readonly ConfigurationEditor _editor;
     private readonly ProfileSaveGuard _saveGuard;
     private readonly bool _enabled;
+    private readonly bool _factoriesManaged;
     private IReadOnlyList<ProductResponse>? _shownProducts;
     private int _tableLoad;
     private int _historyLoad;
@@ -54,7 +56,9 @@ public sealed class ProductProfilesView : OperatorView
         _console = console;
         _editor = editor;
         _saveGuard = saveGuard;
-        _enabled = options.Value.FakeScanEnabled;
+        _enabled = options.Value.BusinessApiEnabled;
+        // A station works in its own Factory; Factories are created with the management command.
+        _factoriesManaged = options.Value.StationApiEnabled;
         _productsList = NewList(
             ("Code", 120), ("Name", 180), ("Minimum Score", 110), ("Expected Count", 110), ("Profile version", 110));
         _versionsList = NewList(("Version", 70), ("Minimum Score", 110), ("Expected Count", 110), ("Created (UTC)", 150));
@@ -107,15 +111,15 @@ public sealed class ProductProfilesView : OperatorView
             : _console.Factories.Count == 0 ? "NO FACTORY EXISTS. Create one below; nothing is created automatically."
             : factory is null ? "No Factory is selected. Select one at the top of the window, or create one below."
             : $"Selected Factory: {factory.Code} - {factory.Name}";
-        _factoryLabel.ForeColor = factory is null ? Color.DarkRed : SystemColors.ControlText;
+        _factoryLabel.ForeColor = factory is null ? Theme.BadText : Theme.Ink;
 
         var editable = _enabled && _console.CanEditProfiles && !_busy;
         _readOnlyLabel.Text = !_console.CanEditProfiles
             ? "READ-ONLY: production is running in this window. Stop Production to edit Product Profiles."
             : !_console.CanChangeFactory ? "A Factory cannot be created while the Batch is locked (the new Factory would be selected)."
             : "";
-        _readOnlyLabel.ForeColor = Color.DarkRed;
-        _createFactoryButton.Enabled = editable && _console.CanChangeFactory;
+        _readOnlyLabel.ForeColor = Theme.BadText;
+        _createFactoryButton.Enabled = editable && _console.CanChangeFactory && !_factoriesManaged;
         _factoryCodeBox.Enabled = _factoryNameBox.Enabled = _createFactoryButton.Enabled;
         _createProductButton.Enabled = editable && factory is not null;
         _productCodeBox.Enabled = _productNameBox.Enabled = _createProductButton.Enabled;
@@ -123,7 +127,7 @@ public sealed class ProductProfilesView : OperatorView
         // keeps production from starting for that Product, also after a restart
         // (ClientCore decides; there is nothing here that can lift it).
         var unsettled = PickedProduct is { } picked ? _saveGuard.For(picked) : null;
-        _saveStateLabel.ForeColor = Color.DarkRed;
+        _saveStateLabel.ForeColor = Theme.BadText;
         _saveStateLabel.Text = _saveGuard.Fault ?? unsettled?.State switch
         {
             null => "",
@@ -165,7 +169,7 @@ public sealed class ProductProfilesView : OperatorView
                     return;
                 }
 
-                _feedbackLabel.ForeColor = result.Ok ? Color.DarkGreen : Color.DarkRed;
+                _feedbackLabel.ForeColor = result.Ok ? Theme.GoodText : Theme.BadText;
                 _feedbackLabel.Text = result.Message;
                 if (result.Ok)
                 {
@@ -239,7 +243,7 @@ public sealed class ProductProfilesView : OperatorView
                 rows.Add(new ListViewItem([product.Code, product.Name, .. cells])
                 {
                     Tag = product.Id,
-                    ForeColor = profile.IsConfirmed ? SystemColors.WindowText : Color.DarkRed,
+                    ForeColor = profile.IsConfirmed ? Theme.Ink : Theme.BadText,
                 });
             }
 
@@ -311,55 +315,48 @@ public sealed class ProductProfilesView : OperatorView
 
     private void BuildLayout()
     {
-        const int groupWidth = 360;
+        // R2.1 Profiles: the Products and the versions of the selected one on the left; the limits and the two
+        // create forms on the right. The controls, their states and their actions are the ones above.
+        var products = new Card("Products of the selected Factory") { Margin = new Padding(0, 0, 0, 10) };
+        products.SetBody(_productsList);
+        var versions = new Card("Profile versions of the selected Product (read-only, newest first)");
+        versions.SetBody(_versionsList);
+        var left = new TableLayoutPanel { ColumnCount = 1, RowCount = 2, BackColor = Theme.Bg, Margin = new Padding(0) };
+        left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        left.RowStyles.Add(new RowStyle(SizeType.Percent, 60));
+        left.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
+        products.Dock = versions.Dock = DockStyle.Fill;
+        left.Controls.Add(products, 0, 0);
+        left.Controls.Add(versions, 0, 1);
 
-        var right = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Right, Width = groupWidth + 30, FlowDirection = FlowDirection.TopDown,
-            WrapContents = false, AutoScroll = true, Padding = new Padding(6, 4, 0, 4),
-        };
-        right.Controls.Add(Group(
-            "Create Factory", groupWidth,
-            ("Factory code", _factoryCodeBox), ("Factory name", _factoryNameBox), ("", Row(_createFactoryButton)),
-            ("", NewText("The new Factory is selected after it was created.", groupWidth - 30))));
-        right.Controls.Add(Group(
-            "Create Product (in the selected Factory)", groupWidth,
-            ("Product code", _productCodeBox), ("Product name", _productNameBox), ("", Row(_createProductButton))));
-        right.Controls.Add(Group(
-            "Limits of the Product selected in the list", groupWidth,
-            ("", _selectedProductLabel), ("Minimum Score", _minimumScoreBox), ("Expected Count", _expectedCountBox),
-            ("", Row(_saveLimitsButton)), ("", _saveStateLabel), ("", Row(_readBackButton)),
-            ("", NewText(
-                "Saving adds a new version. Earlier versions are never changed. The Camera Count is the value"
-                + " the camera reports, not the length of the Barcode text.", groupWidth - 30))));
+        var right = new PageColumn();
+        var limits = right.Add(new Section("Limits of the Product selected in the list"));
+        limits.Add(_selectedProductLabel);
+        limits.Add(PageKit.Pair(PageKit.Field("Minimum Score", _minimumScoreBox), PageKit.Field("Expected Count", _expectedCountBox)));
+        ((DarkButton)_saveLimitsButton).Kind = ButtonKind.Primary;
+        limits.Add(PageKit.Buttons(_saveLimitsButton, _readBackButton));
+        limits.Add(PageKit.HideWhenEmpty(_saveStateLabel));
+        var product = right.Add(new Section("Create Product (in the selected Factory)"));
+        product.Add(PageKit.Field("Product code", _productCodeBox));
+        product.Add(PageKit.Field("Product name", _productNameBox));
+        product.Add(PageKit.Buttons(_createProductButton));
+        var factory = right.Add(new Section("Create Factory"));
+        factory.Add(PageKit.Pair(PageKit.Field("Factory code", _factoryCodeBox), PageKit.Field("Factory name", _factoryNameBox)));
+        factory.Add(PageKit.Buttons(_createFactoryButton));
+        right.Finish();
 
-        var versions = new GroupBox
-        {
-            Text = "Profile versions of the selected Product (read-only, newest first)", Dock = DockStyle.Bottom, Height = 150,
-        };
-        versions.Controls.Add(_versionsList);
+        var messages = new MessageStack();
+        messages.Add(PageKit.HideWhenEmpty(_readOnlyLabel));
+        messages.Add(PageKit.HideWhenEmpty(_feedbackLabel));
 
-        var top = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(6, 4, 6, 2),
-        };
-        top.Controls.AddRange([_factoryLabel, _readOnlyLabel, _feedbackLabel, Row(_refreshButton)]);
-
-        var products = new GroupBox { Text = "Products of the selected Factory", Dock = DockStyle.Fill };
-        products.Controls.Add(_productsList);
-
-        var centre = new Panel { Dock = DockStyle.Fill };
-        centre.Controls.Add(products);
-        centre.Controls.Add(versions);
-        centre.Controls.Add(top);
-
-        Controls.Add(centre);
-        Controls.Add(right);
+        Controls.Add(new PageSplit(left, right, 420));
+        Controls.Add(messages);
+        Controls.Add(new PageHeader("Product Profiles", _factoryLabel, _refreshButton));
+        BackColor = Theme.Bg;
 
         if (!_enabled)
         {
-            _feedbackLabel.Text = "Fake scanning is not enabled in this configuration.";
+            _feedbackLabel.Text = "No backend business connection is configured (no station credential).";
         }
     }
 }

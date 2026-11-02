@@ -21,6 +21,8 @@
     <ProjectReference Include="..\..\client\SmartTrack.ClientCore\SmartTrack.ClientCore.csproj" />
     <!-- Built first; started as a separate process by the multi-process tests. -->
     <ProjectReference Include="..\SmartTrack.StateLockProbe\SmartTrack.StateLockProbe.csproj" ReferenceOutputAssembly="false" />
+    <!-- The B1 offline SDK check: its runner, boundary and type library reader are tested here; also started as a process. -->
+    <ProjectReference Include="..\..\tools\SmartTrack.MxSdkCheck\SmartTrack.MxSdkCheck.csproj" />
   </ItemGroup>
 
 </Project>

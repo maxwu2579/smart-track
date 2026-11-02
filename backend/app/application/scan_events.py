@@ -118,39 +118,60 @@ class ProcessedScan:
         return self.history_recorded
 
 
-def process_scan_event(database: Database, event: ScanEvent) -> ProcessedScan:
+def process_scan_event(
+    database: Database,
+    event: ScanEvent,
+    *,
+    station_id: uuid.UUID | None = None,
+    factory_id: uuid.UUID | None = None,
+) -> ProcessedScan:
     """Evaluates and records one scan event in one transaction.
 
     Safe to repeat with the same event ID and content. When the commit outcome
     is unknown the event is looked up once; if that does not settle it,
     DatabaseCommitOutcomeUnknownError is raised and the caller sends the same
     event again. It is never reported as not saved, and never as PASS.
+
+    A station caller passes its station and Factory (see claim_in_transaction).
     """
     try:
         with database.transaction() as session:
-            processed = process_in_transaction(session, event)
+            processed = process_in_transaction(session, event, station_id=station_id, factory_id=factory_id)
     except DatabaseCommitOutcomeUnknownError:
-        reconciled = _reconcile(database, event)
+        reconciled = _reconcile(database, event, station_id)
         if reconciled is None:
             raise
         return reconciled
     return processed
 
 
-def get_scan_event(database: Database, source_event_id: uuid.UUID) -> ProcessedScan:
+def get_scan_event(
+    database: Database, source_event_id: uuid.UUID, *, station_id: uuid.UUID | None = None
+) -> ProcessedScan:
     """The committed outcome of an event.
 
     ScanEventNotFoundError means it is not there now. After an unknown commit
-    outcome that is not proof that the event was never committed.
+    outcome that is not proof that the event was never committed. With a station,
+    only that station's events are found.
     """
     with database.session() as session:
+        if station_id is not None:
+            receipt = session.get(EventReceipt, source_event_id)
+            if receipt is None or receipt.station_id != station_id:
+                raise ScanEventNotFoundError()
         processed = _load(session, source_event_id, replayed=True)
     if processed is None:
         raise ScanEventNotFoundError()
     return processed
 
 
-def process_in_transaction(session: Session, event: ScanEvent) -> ProcessedScan:
+def process_in_transaction(
+    session: Session,
+    event: ScanEvent,
+    *,
+    station_id: uuid.UUID | None = None,
+    factory_id: uuid.UUID | None = None,
+) -> ProcessedScan:
     """Writes receipt, claim, decision, Reject Request and History in the caller's transaction."""
     observation = event.observation
     recorded = claim_in_transaction(
@@ -158,6 +179,8 @@ def process_in_transaction(session: Session, event: ScanEvent) -> ProcessedScan:
         observation,
         fingerprint_version=event.fingerprint_version,
         fingerprint=event.fingerprint(),
+        station_id=station_id,
+        factory_id=factory_id,
     )
     if recorded.replayed:
         processed = _load(session, recorded.source_event_id, replayed=True)
@@ -367,7 +390,7 @@ def _uncatalogued(
     return tuple(str(entry["name"]) for entry in entries if name_key(str(entry["name"])) not in known)
 
 
-def _reconcile(database: Database, event: ScanEvent) -> ProcessedScan | None:
+def _reconcile(database: Database, event: ScanEvent, station_id: uuid.UUID | None = None) -> ProcessedScan | None:
     """After an unknown commit outcome: the committed result, or None if still unknown."""
     source_event_id = event.observation.source_event_id
     try:
@@ -376,7 +399,7 @@ def _reconcile(database: Database, event: ScanEvent) -> ProcessedScan | None:
             if receipt is None:
                 # Not proof that the commit did not happen. The outcome stays unknown.
                 return None
-            if (receipt.fingerprint_version, receipt.fingerprint) != (
+            if receipt.station_id != station_id or (receipt.fingerprint_version, receipt.fingerprint) != (
                 event.fingerprint_version,
                 event.fingerprint(),
             ):

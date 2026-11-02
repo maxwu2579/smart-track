@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SmartTrack.ClientCore;
+using SmartTrack.ClientCore.Api;
 using SmartTrack.ClientCore.Configuration;
 using SmartTrack.ClientCore.Logging;
 using SmartTrack.ClientCore.Production;
@@ -15,14 +16,18 @@ internal static class Program
     private const string Title = "Smart Track V2";
 
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
+        if (args.Contains("--collect-diagnostics", StringComparer.Ordinal))
+        {
+            return CollectDiagnostics(args);
+        }
         ApplicationConfiguration.Initialize();
 
         IHost host;
         try
         {
-            host = BuildHost();
+            host = BuildHost(new ClientLaunch(TestBench: args.Contains("--test-bench", StringComparer.OrdinalIgnoreCase)));
             // Resolving the options runs binding and validation before any window opens.
             _ = host.Services.GetRequiredService<IOptions<ClientOptions>>().Value;
             _ = host.Services.GetRequiredService<IOptions<CameraOptions>>().Value;
@@ -37,6 +42,21 @@ internal static class Program
                 $"Smart Track V2 cannot start because its configuration is invalid.{Environment.NewLine}{Environment.NewLine}{reason}",
                 Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 2;
+        }
+
+        // Same-machine production: the station credential is read once, before any window opens. A missing or
+        // unreadable credential stops the start; the message never contains the credential.
+        try
+        {
+            _ = host.Services.GetRequiredService<StationCredential>();
+        }
+        catch (StationCredentialUnavailableException ex)
+        {
+            host.Dispose();
+            MessageBox.Show(
+                $"Smart Track V2 cannot start.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
+                Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 3;
         }
 
         // One client per state folder, before anything reads it or any window opens.
@@ -54,8 +74,28 @@ internal static class Program
             return 3;
         }
 
+        // One client per computer may own the real PLC Reject output, whatever its state folder. Only when real PLC
+        // writes are selected (the same condition that selects the MX Component driver); held until the end of Main.
+        RealPlcOutputLock? plcOutput = null;
+        if (host.Services.GetRequiredService<IOptions<PlcOptions>>().Value is { UsesRealPlc: true, RealDeviceWriteApproved: true })
+        {
+            try
+            {
+                plcOutput = RealPlcOutputLock.Acquire();
+            }
+            catch (RealPlcOutputUnavailableException ex)
+            {
+                host.Dispose();
+                MessageBox.Show(
+                    $"Smart Track V2 cannot start.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
+                    Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return 3;
+            }
+        }
+
         // Disposing the host disposes the file logger, which flushes queued entries,
         // and releases the ownership of the state folder.
+        using (plcOutput)
         using (host)
         {
             var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("SmartTrack.Client");
@@ -69,15 +109,68 @@ internal static class Program
             };
 
             var environment = host.Services.GetRequiredService<IHostEnvironment>().EnvironmentName;
-            logger.LogInformation("Client starting. Environment={Environment}", environment);
-            Application.Run(host.Services.GetRequiredService<MainForm>());
-            logger.LogInformation("Client stopped");
+            var camera = host.Services.GetRequiredService<CameraFeed>().Active;
+            var plc = host.Services.GetRequiredService<IOptions<PlcOptions>>().Value;
+            logger.LogInformation("Client starting. Version={Version} Bits={Bits} State={State} Environment={Environment} TestEntry={TestEntry} CameraMode={CameraMode} PlcMode={PlcMode} CameraApproved={CameraApproved} PlcWriteApproved={PlcWriteApproved}",
+                typeof(Program).Assembly.GetName().Version, Environment.Is64BitProcess ? 64 : 32,
+                host.Services.GetRequiredService<StateDirectoryLock>().Directory, environment,
+                host.Services.GetRequiredService<ClientLaunch>().TestBench, camera.Mode, plc.Mode,
+                camera.RealDeviceConnectionApproved, plc.RealDeviceWriteApproved);
+            AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            {
+                logger.LogCritical(e.ExceptionObject as Exception, "Unhandled process error");
+                // Fatal shutdown may not drain the asynchronous file writer otherwise.
+                foreach (var provider in host.Services.GetServices<ILoggerProvider>().OfType<FileLoggerProvider>())
+                {
+                    provider.Dispose();
+                }
+            };
+            TaskScheduler.UnobservedTaskException += (_, e) => logger.LogError(e.Exception, "Unobserved background error");
+            try
+            {
+                Application.Run(host.Services.GetRequiredService<MainForm>());
+            }
+            finally
+            {
+                logger.LogInformation("Client stopped. Version={Version} Bits={Bits}", typeof(Program).Assembly.GetName().Version, Environment.Is64BitProcess ? 64 : 32);
+            }
         }
 
         return 0;
     }
 
-    private static IHost BuildHost()
+    private static int CollectDiagnostics(string[] args)
+    {
+        string? Argument(string key)
+        {
+            var index = Array.IndexOf(args, key);
+            return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
+        }
+        try
+        {
+            var state = Path.GetFullPath(Argument("--state-directory") ?? ProfileSaveGuard.DefaultDirectory);
+            var installation = Path.GetFullPath(Argument("--installation-root") ?? Path.Combine(AppContext.BaseDirectory, ".."));
+            var snapshot = DiagnosticsOffline.Read(state, installation);
+            snapshot.Values.TryAdd("Version", typeof(Program).Assembly.GetName().Version?.ToString() ?? "unknown");
+            var result = DiagnosticsCollector.Export(snapshot, DiagnosticsCollector.Directories(state, installation, Argument("--program-data-root")), state,
+                Argument("--output-directory"));
+            if (!args.Contains("--no-dialog", StringComparer.Ordinal))
+            {
+                MessageBox.Show($"Diagnostics exported:\n{result.Path}", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            return 0;
+        }
+        catch
+        {
+            if (!args.Contains("--no-dialog", StringComparer.Ordinal))
+            {
+                MessageBox.Show("Diagnostics could not be exported. Check the desktop and state directory permissions.", Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            return 1;
+        }
+    }
+
+    private static IHost BuildHost(ClientLaunch launch)
     {
         // Loads appsettings.json, appsettings.{Environment}.json and environment variables.
         // The environment comes from DOTNET_ENVIRONMENT and defaults to Production.
@@ -88,9 +181,12 @@ internal static class Program
 
         var fileLogOptions = new FileLoggerOptions();
         builder.Configuration.GetSection(FileLoggerOptions.SectionName).Bind(fileLogOptions);
-        // Logs go to a per-user local folder, outside any cloud-synced directory.
-        fileLogOptions.Directory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SmartTrackV2", "logs");
+        // Logs go to a per-user local folder, outside any cloud-synced directory: the state folder's "logs"
+        // when one is configured (so an acceptance installation keeps its own), otherwise the default.
+        var stateDirectory = builder.Configuration[$"{ClientOptions.SectionName}:{nameof(ClientOptions.StateDirectory)}"];
+        fileLogOptions.Directory = !string.IsNullOrEmpty(stateDirectory) && Path.IsPathFullyQualified(stateDirectory)
+            ? Path.Combine(stateDirectory, "logs")
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SmartTrackV2", "logs");
         var failures = fileLogOptions.Validate();
         if (failures.Count > 0)
         {
@@ -106,12 +202,22 @@ internal static class Program
             new FileLoggerProvider(fileLogOptions, provider.GetRequiredService<FileLogStatus>()));
 
         builder.Services.AddSmartTrackClientCore(builder.Configuration);
+        builder.Services.AddSingleton(launch);
         builder.Services.AddTransient<ProductionConsoleView>();
         builder.Services.AddTransient<ProductProfilesView>();
         builder.Services.AddTransient<BatchesView>();
         builder.Services.AddTransient<FixedFieldsView>();
         builder.Services.AddTransient<HistoryView>();
+        builder.Services.AddTransient<ExportTemplatesView>();
+        builder.Services.AddTransient<CameraSettingsView>();
         builder.Services.AddTransient<MainForm>();
         return builder.Build();
     }
 }
+
+/// <summary>
+/// How the client was started. The separate test entry (<c>SmartTrack.Client.exe --test-bench</c>, or
+/// <c>Start-SmartTrack.ps1 -TestBench</c>) adds the Maintenance and Test Bench (FakeCamera / FakePLC controls) to the
+/// window; the normal start has none. It changes nothing else: device modes, approvals and gates stay as configured.
+/// </summary>
+public sealed record ClientLaunch(bool TestBench);

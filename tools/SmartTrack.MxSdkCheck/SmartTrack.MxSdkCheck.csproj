@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    B1 offline MX Component SDK check. A separate console process: it never starts the production client,
+    never reads the client's configuration and never enables a real write. Deliver the win-x86 build (README.md).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <AssemblyName>SmartTrack.MxSdkCheck</AssemblyName>
+    <RootNamespace>SmartTrack.MxSdkCheck</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\client\SmartTrack.ClientCore\SmartTrack.ClientCore.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SmartTrack.ClientCore.Tests" />
+  </ItemGroup>
+
+</Project>

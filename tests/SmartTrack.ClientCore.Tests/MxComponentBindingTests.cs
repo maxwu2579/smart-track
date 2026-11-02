@@ -54,6 +54,8 @@ public class MxComponentBindingTests
         Mode = PlcOptions.MxComponentMode, RealDeviceWriteApproved = true, LogicalStationNumber = station,
         RejectDevice = device, OperationTimeoutSeconds = timeout,
         RejectSignalBehaviour = signalConfirmed ? PlcOptions.SignalOnOnly : PlcOptions.SignalUnconfirmed,
+        // The other write conditions of this round; the window is a test value, not a factory value.
+        FieldInterfaceConfirmed = signalConfirmed, RejectTimeWindowMilliseconds = signalConfirmed ? 60000 : 0,
     };
 
     private static MxComponentRejectDriver Driver(IMxComponentSessionFactory factory, PlcOptions options) =>
@@ -103,19 +105,23 @@ public class MxComponentBindingTests
     }
 
     [Fact]
-    public void A_matching_registration_is_reported_but_no_session_is_created_until_the_sdk_is_validated()
+    public void A_matching_registration_is_available_but_creating_a_missing_class_is_an_honest_failure()
     {
+        // The registry stand-in claims ActUtlType64 is registered; on this PC it is not, so creating it fails.
         var registry = new FakeComRegistry { Is64BitProcess = true }.With("ActUtlType64.ActUtlType64", sixtyFourBitView: true, "Both");
-        var factory = new ComMxComponentSessionFactory(registry);
+        using var factory = new ComMxComponentSessionFactory(registry);
 
         var status = factory.Probe();
         Assert.True(status.Registered);
         Assert.Equal("ActUtlType64.ActUtlType64", status.ProgId);
         Assert.Equal("Both", status.Registration!.ThreadingModel);
-        Assert.False(factory.IsAvailable(out var reason));
-        Assert.Contains("registered for this 64-bit process (in-process, ThreadingModel Both)", reason);
-        Assert.Contains("call binding is not enabled until it is validated with the installed SDK", reason);
-        Assert.Null(factory.TryCreate(1, out _));
+        Assert.True(factory.IsAvailable(out var reason));
+        Assert.Equal("", reason);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Null(factory.TryCreate(1, out var why));
+            Assert.Contains("ActUtlType64.ActUtlType64 could not be created", why);
+        }
     }
 
     [Fact]
@@ -175,19 +181,30 @@ public class MxComponentBindingTests
     // --- the unconfirmed Reject signal behaviour keeps real writes disabled -------------------
 
     [Fact]
-    public void Startup_accepts_only_an_unconfirmed_signal_behaviour_in_this_build()
+    public void Startup_accepts_an_unconfirmed_on_only_or_pulse_signal_behaviour_and_nothing_else()
     {
         var validator = new PlcOptionsValidator();
 
         Assert.Equal(PlcOptions.SignalUnconfirmed, new PlcOptions().RejectSignalBehaviour);
         Assert.True(validator.Validate(null, Real(signalConfirmed: false)).Succeeded);
-        foreach (var behaviour in new[] { PlcOptions.SignalOnOnly, "OnThenOff", "Pulse", "onlyon", "" })
+        Assert.True(validator.Validate(null, Real(signalConfirmed: true)).Succeeded);
+        foreach (var behaviour in new[] { "OnThenOff", "pulse", "onlyon", "ononly", "" })
         {
             var options = Real();
             options.RejectSignalBehaviour = behaviour;
             var result = validator.Validate(null, options);
             Assert.True(result.Failed, behaviour);
-            Assert.Contains("Plc:RejectSignalBehaviour must be Unconfirmed", result.FailureMessage);
+            Assert.Contains("Plc:RejectSignalBehaviour must be Unconfirmed, OnOnly (write 1) or Pulse (write 1, then 0)", result.FailureMessage);
+        }
+
+        // "10" (Pulse) needs its pulse time; without one it is refused and writes stay disabled.
+        foreach (var (milliseconds, ok) in new[] { (0, false), (19, false), (20, true), (200, true), (5000, true), (5001, false) })
+        {
+            var options = Real();
+            options.RejectSignalBehaviour = PlcOptions.SignalPulse;
+            options.RejectPulseMilliseconds = milliseconds;
+            Assert.Equal(ok, validator.Validate(null, options).Succeeded);
+            Assert.Equal(ok, options.RejectSignalConfirmed);
         }
     }
 

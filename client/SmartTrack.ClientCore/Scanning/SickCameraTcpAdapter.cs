@@ -41,7 +41,15 @@ public sealed record CameraConnectionEvent(CameraConnectionState State, string R
 /// and when its terminator arrived. Only a frame the Camera actually sent becomes
 /// one of these; an empty OCR is a real NO_READ result sent by the Camera.
 /// </summary>
-public sealed record CameraFrameEvent(CameraLineResult Result, DateTimeOffset At) : CameraAdapterEvent(At);
+public sealed record CameraFrameEvent(CameraLineResult Result, DateTimeOffset At) : CameraAdapterEvent(At)
+{
+    /// <summary>
+    /// The same moment on the process's monotonic clock (the adapter's <see cref="TimeProvider.GetTimestamp"/>),
+    /// for timing only. <see cref="CameraAdapterEvent.At"/> stays the recorded time. Metadata only: the protocol
+    /// and the connection are unchanged.
+    /// </summary>
+    public long? Timestamp { get; init; }
+}
 
 /// <summary>Where and how to connect. Built from validated <see cref="CameraOptions"/>.</summary>
 public sealed record SickCameraEndpoint(
@@ -78,6 +86,7 @@ public sealed class SickCameraTcpAdapter : IAsyncDisposable
     private readonly SickCameraEndpoint _endpoint;
     private readonly TimeProvider _time;
     private readonly ILogger _logger;
+    private readonly CameraLineLog? _lineLog;
     private readonly Channel<CameraAdapterEvent> _events = Channel.CreateBounded<CameraAdapterEvent>(
         new BoundedChannelOptions(EventCapacity) { SingleWriter = true, FullMode = BoundedChannelFullMode.Wait });
     private readonly CancellationTokenSource _stop = new();
@@ -85,11 +94,12 @@ public sealed class SickCameraTcpAdapter : IAsyncDisposable
     private Task? _loop;
     private volatile CameraConnectionState _state = CameraConnectionState.Stopped;
 
-    internal SickCameraTcpAdapter(SickCameraEndpoint endpoint, TimeProvider time, ILogger logger)
+    internal SickCameraTcpAdapter(SickCameraEndpoint endpoint, TimeProvider time, ILogger logger, CameraLineLog? lineLog = null)
     {
         _endpoint = endpoint;
         _time = time;
         _logger = logger;
+        _lineLog = lineLog;
     }
 
     /// <summary>
@@ -97,7 +107,8 @@ public sealed class SickCameraTcpAdapter : IAsyncDisposable
     /// selects <see cref="CameraOptions.SickTcpMode"/> and records the Owner's
     /// approval to connect, with a literal device address.
     /// </summary>
-    public static SickCameraTcpAdapter Create(CameraOptions options, TimeProvider time, ILogger<SickCameraTcpAdapter> logger)
+    public static SickCameraTcpAdapter Create(
+        CameraOptions options, TimeProvider time, ILogger<SickCameraTcpAdapter> logger, CameraLineLog? lineLog = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         var validation = new CameraOptionsValidator().Validate(null, options);
@@ -118,7 +129,7 @@ public sealed class SickCameraTcpAdapter : IAsyncDisposable
                 address, options.Port, TimeSpan.FromSeconds(options.ConnectTimeoutSeconds),
                 TimeSpan.FromMilliseconds(options.ReconnectDelayMilliseconds),
                 TimeSpan.FromMilliseconds(options.MaxReconnectDelayMilliseconds)),
-            time, logger);
+            time, logger, lineLog);
     }
 
     public ChannelReader<CameraAdapterEvent> Events => _events.Reader;
@@ -218,7 +229,7 @@ public sealed class SickCameraTcpAdapter : IAsyncDisposable
         }
 
         await PublishStateAsync(CameraConnectionState.Connected, CameraConnectionReasons.Connected).ConfigureAwait(false);
-        var reader = new CameraLineReader();
+        var reader = new CameraLineReader(_lineLog);
         var reason = CameraConnectionReasons.ConnectionLost;
         var buffer = new byte[ReadBufferBytes];
         try
@@ -233,9 +244,10 @@ public sealed class SickCameraTcpAdapter : IAsyncDisposable
                 }
 
                 var at = _time.GetUtcNow();
-                foreach (var result in reader.Feed(buffer.AsSpan(0, read)))
+                var stamp = _time.GetTimestamp();
+                foreach (var result in reader.Feed(buffer.AsSpan(0, read), at))
                 {
-                    await PublishFrameAsync(result, at).ConfigureAwait(false);
+                    await PublishFrameAsync(result, at, stamp).ConfigureAwait(false);
                 }
             }
         }
@@ -249,9 +261,10 @@ public sealed class SickCameraTcpAdapter : IAsyncDisposable
         }
 
         // A frame cut off by the end of the connection is a fault, never a scan.
-        if (reader.Close() is { } unfinished)
+        var closedAt = _time.GetUtcNow();
+        if (reader.Close(closedAt) is { } unfinished)
         {
-            await PublishFrameAsync(unfinished, _time.GetUtcNow()).ConfigureAwait(false);
+            await PublishFrameAsync(unfinished, closedAt, _time.GetTimestamp()).ConfigureAwait(false);
         }
 
         if (reason != CameraConnectionReasons.Stopped)
@@ -262,14 +275,14 @@ public sealed class SickCameraTcpAdapter : IAsyncDisposable
         return true;
     }
 
-    private async ValueTask PublishFrameAsync(CameraLineResult result, DateTimeOffset at)
+    private async ValueTask PublishFrameAsync(CameraLineResult result, DateTimeOffset at, long stamp)
     {
         if (result.IsFault)
         {
             _logger.LogWarning("Camera frame could not be used: {FaultCode}", result.FaultCode);
         }
 
-        await PublishAsync(new CameraFrameEvent(result, at)).ConfigureAwait(false);
+        await PublishAsync(new CameraFrameEvent(result, at) { Timestamp = stamp }).ConfigureAwait(false);
     }
 
     /// <summary>

@@ -20,6 +20,14 @@ public interface IMxComponentSession : IDisposable
     int SetDevice(string device, int value);
 
     int Close();
+
+    /// <summary>
+    /// Writes only if <paramref name="mayStart"/> still allows it at the moment the vendor call would begin,
+    /// evaluated on the thread that makes the call (for the COM binding: inside the STA work item). Throws
+    /// <see cref="RejectWriteNotStartedException"/> otherwise: nothing was written.
+    /// </summary>
+    int SetDeviceIfStillAllowed(string device, int value, Func<bool> mayStart) =>
+        mayStart() ? SetDevice(device, value) : throw new RejectWriteNotStartedException();
 }
 
 /// <summary>Creates sessions for one logical station, or says why MX Component cannot be used.</summary>
@@ -36,19 +44,22 @@ public interface IMxComponentSessionFactory
 /// development; selected only by <c>Plc:Mode=MxComponent</c> with
 /// <c>Plc:RealDeviceWriteApproved=true</c>).
 ///
-/// It writes only with a confirmed <see cref="PlcOptions.RejectSignalBehaviour"/>; in this
-/// build none is accepted (ON only versus ON then OFF is unresolved, P-15), so it writes
-/// nothing. With <c>OnOnly</c>, one call writes ON (1) to the configured Reject device
-/// once, for example <c>M420</c> or <c>M430</c>; it never writes OFF and never pulses.
-/// It never retries; the at-most-once rule per RED request stays with
-/// <see cref="RejectDispatcher"/> and <see cref="DispatchAttemptGuard"/>.
+/// It writes only when every write condition of <see cref="PlcOptions.WriteBlockReason"/> is met
+/// (ON-only semantics, the confirmed field interface, a Reject time window, the Owner's
+/// approval); otherwise it opens nothing and writes nothing. One call writes ON (1) to the
+/// configured Reject device once, for example <c>M420</c>; it never writes OFF and never
+/// pulses. It never retries; the at-most-once rule per RED request stays with
+/// <see cref="RejectDispatcher"/> and <see cref="DispatchAttemptGuard"/>. After an
+/// uncertain write the <see cref="RejectInterlock"/> blocks every further write until an
+/// operator resumes; resuming resends nothing.
 ///
 /// Results (what <see cref="DriverResult"/> means here):
 /// - Acknowledged: MX Component returned 0 for the write. That is the API's
 ///   acknowledgement only, never proof of a physical rejection.
 /// - Failed: known that nothing was written (signal behaviour not confirmed, MX
 ///   Component unavailable or its session could not be created, the station could
-///   not be opened, a previous call is still running, or the driver is closed).
+///   not be opened, a previous call is still running, the interlock is latched, or the
+///   driver is closed).
 /// - Uncertain: the write was attempted and its effect is unknown (an error code,
 ///   an exception or no answer in time). Not resent.
 /// Calls are made one at a time; whoever holds the call gate owns the session.
@@ -65,15 +76,18 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
     private readonly TimeSpan _timeout;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _lifecycle = new();
+    private readonly RejectInterlock _interlock;
     private IMxComponentSession? _session;
     private volatile bool _disposed;
 
     public MxComponentRejectDriver(
-        IOptions<PlcOptions> options, IMxComponentSessionFactory factory, ILogger<MxComponentRejectDriver> logger)
+        IOptions<PlcOptions> options, IMxComponentSessionFactory factory, ILogger<MxComponentRejectDriver> logger,
+        RejectInterlock? interlock = null)
     {
         _options = options.Value;
         _factory = factory;
         _logger = logger;
+        _interlock = interlock ?? new RejectInterlock();
         _timeout = TimeSpan.FromSeconds(_options.OperationTimeoutSeconds);
     }
 
@@ -81,19 +95,123 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
 
     public string DisplayName => $"MX Component ({_options.RejectDevice})";
 
-    public async Task<DriverResult> SendRejectAsync(Guid sourceEventId, Guid attemptId, CancellationToken cancellationToken)
+    /// <summary>The window within which a scan's Reject may still be written (configuration; no default).</summary>
+    public TimeSpan? RejectTimeWindow => _options.RejectTimeWindow;
+
+    public RejectInterlock Interlock => _interlock;
+
+    /// <summary>
+    /// For display only: a PLC call, or the clean-up after an uncertain write, has not ended yet, so
+    /// <see cref="ResumeAfterUncertain"/> would refuse now. A snapshot that may change at once; the resume
+    /// itself still decides. Changes nothing.
+    /// </summary>
+    public bool CallInProgress => _gate.CurrentCount == 0;
+
+    /// <summary>
+    /// Clears the uncertain-write interlock after an operator checked the item. Writes nothing and resends
+    /// nothing. Returns null when cleared, otherwise why not.
+    /// </summary>
+    public string? ResumeAfterUncertain()
     {
-        if (!_options.UsesRealPlc || !_options.RealDeviceWriteApproved || !PlcOptions.IsValidRejectDevice(_options.RejectDevice))
+        // A PLC call that has not returned (including an UNCERTAIN write still running) keeps the gate: no resume until
+        // it ends. Holding the gate meanwhile also keeps new requests out while the block is lifted.
+        if (!_gate.Wait(0))
         {
-            _logger.LogError("Reject not written: the MX Component driver is not enabled and approved. SourceEventId={SourceEventId}", sourceEventId);
+            return "a PLC call has not returned yet; Reject output stays blocked. Try again when it has ended.";
+        }
+
+        try
+        {
+            var problem = _interlock.Resume();
+            if (problem is null)
+            {
+                _logger.LogWarning("Reject output resumed by the operator after an uncertain write. Nothing was resent.");
+            }
+
+            return problem;
+        }
+        finally
+        {
+            ReleaseGate();
+        }
+    }
+
+    /// <summary>
+    /// Opens the logical station when production starts, so the first Reject does not wait for Open. Writes
+    /// nothing. Only when every write condition is met; a failure is logged and the next request tries again.
+    /// </summary>
+    public async Task PrepareAsync(CancellationToken cancellationToken) =>
+        _ = await PrepareWithResultAsync(cancellationToken).ConfigureAwait(false);
+
+    public async Task<PlcPreparationResult> PrepareWithResultAsync(CancellationToken cancellationToken)
+    {
+        PlcPreparationResult Result(bool ok, int? code, string reason) => new(ok, _options.LogicalStationNumber, code, reason);
+        if (_options.WriteBlockReason is not null || _disposed || _interlock.IsLatched)
+        {
+            return Result(false, null, _options.WriteBlockReason ?? (_disposed ? "the PLC driver is closed." : "the Reject interlock is latched."));
+        }
+
+        bool entered;
+        try
+        {
+            entered = await _gate.WaitAsync(_timeout, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return Result(false, null, "cancelled; nothing written.");
+        }
+
+        if (!entered)
+        {
+            return Result(false, null, "the PLC is busy (wait timed out); nothing written.");
+        }
+
+        var keepGate = false;
+        try
+        {
+            if (_disposed || cancellationToken.IsCancellationRequested)
+            {
+                return Result(false, null, "cancelled or the driver is closed; nothing written.");
+            }
+            if (_session is not null) return Result(true, 0, "session already open (no write; not a live link check).");
+            var opened = await OpenStationAsync(_options.LogicalStationNumber, "Reject preparation", null, cancellationToken).ConfigureAwait(false);
+            keepGate = opened.Result == Opening.FailedKeepGate;
+            if (opened.Result == Opening.Ready) _session = opened.Session;
+            return Result(opened.Result == Opening.Ready, opened.OpenCode,
+                opened.Result == Opening.Ready ? "session opened (no write; not a live link check)." : opened.Reason);
+        }
+        finally
+        {
+            if (!keepGate)
+            {
+                ReleaseGate();
+            }
+        }
+    }
+
+    public Task<DriverResult> SendRejectAsync(Guid sourceEventId, Guid attemptId, CancellationToken cancellationToken) =>
+        SendRejectAsync(sourceEventId, attemptId, deadline: null, cancellationToken);
+
+    /// <summary>
+    /// One Reject write for an authorised request, at most once, never after <paramref name="deadline"/>. The
+    /// deadline is checked before and after waiting for the device, after opening the station, and finally on the
+    /// device's own thread immediately before the vendor call. Once the vendor call has begun it cannot be stopped:
+    /// an unclear outcome from then on is UNCERTAIN and latches the interlock.
+    /// </summary>
+    public async Task<DriverResult> SendRejectAsync(
+        Guid sourceEventId, Guid attemptId, RejectDeadline? deadline, CancellationToken cancellationToken)
+    {
+        if (_options.WriteBlockReason is { } blocked)
+        {
+            _logger.LogError("Reject not written: {Reason} SourceEventId={SourceEventId}", blocked, sourceEventId);
             return DriverResult.Failed;
         }
 
-        if (!_options.RejectSignalConfirmed)
+        if (_interlock.IsLatched)
         {
             _logger.LogError(
-                "Reject not written: whether the Reject signal is set ON only or ON then OFF is not confirmed. SourceEventId={SourceEventId}",
-                sourceEventId);
+                "Reject not written: Reject output is blocked after an earlier uncertain write until an operator resumes."
+                + " SourceEventId={SourceEventId}", sourceEventId);
             return DriverResult.Failed;
         }
 
@@ -103,11 +221,18 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
             return DriverResult.Failed;
         }
 
+        if (Expired(deadline, sourceEventId, "before waiting for the device"))
+        {
+            return DriverResult.Failed;
+        }
+
         // A call still running (for example one that did not answer in time) keeps the gate: nothing new is started.
+        // The wait never outlasts the deadline.
+        var wait = deadline is { } d && d.Remaining < _timeout ? d.Remaining : _timeout;
         bool entered;
         try
         {
-            entered = await _gate.WaitAsync(_timeout, cancellationToken).ConfigureAwait(false);
+            entered = wait > TimeSpan.Zero && await _gate.WaitAsync(wait, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -116,7 +241,7 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
 
         if (!entered)
         {
-            _logger.LogWarning("Reject not written: a previous PLC call has not finished. SourceEventId={SourceEventId}", sourceEventId);
+            _logger.LogWarning("Reject not written: a previous PLC call has not finished in time. SourceEventId={SourceEventId}", sourceEventId);
             return DriverResult.Failed;
         }
 
@@ -131,92 +256,116 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
 
             if (_session is null)
             {
-                IMxComponentSession? session;
-                string reason;
-                try
+                var opening = await EnsureSessionAsync(sourceEventId, cancellationToken).ConfigureAwait(false);
+                if (opening != Opening.Ready)
                 {
-                    session = _factory.TryCreate(_options.LogicalStationNumber, out reason);
-                }
-                catch (Exception exception)
-                {
-                    // For example a COM class that is not registered or cannot be loaded: nothing was opened.
-                    session = null;
-                    reason = $"creating the MX Component session raised {exception.GetType().Name}.";
-                }
-
-                if (session is null)
-                {
-                    _logger.LogError("Reject not written: {Reason} SourceEventId={SourceEventId}", reason, sourceEventId);
+                    keepGate = opening == Opening.FailedKeepGate;
                     return DriverResult.Failed;
                 }
-
-                var open = Bounded(session.Open);
-                if (!await CompletesAsync(open, cancellationToken).ConfigureAwait(false))
-                {
-                    // Open did not answer; no write was attempted. The gate is released when it ends.
-                    keepGate = true;
-                    _ = open.ContinueWith(_ => { Discard(session); ReleaseGate(); }, TaskScheduler.Default);
-                    _logger.LogWarning("Reject not written: opening logical station {Station} did not answer in time. SourceEventId={SourceEventId}",
-                        _options.LogicalStationNumber, sourceEventId);
-                    return DriverResult.Failed;
-                }
-
-                var opened = open.IsCompletedSuccessfully ? open.Result : int.MinValue;
-                if (opened != 0)
-                {
-                    Discard(session);
-                    _logger.LogWarning("Reject not written: opening logical station {Station} failed (0x{Code:X8}). SourceEventId={SourceEventId}",
-                        _options.LogicalStationNumber, opened, sourceEventId);
-                    return DriverResult.Failed;
-                }
-
-                _session = session;
             }
 
-            // The write starts under the same lock Dispose uses to mark the driver closed, so a close requested
-            // while Open (or the wait for the gate) was running is always seen here: nothing is written, and the
-            // session is closed once by ReleaseGate now that no call uses it.
-            var current = _session;
+            if (Expired(deadline, sourceEventId, "while waiting for the device or opening the station"))
+            {
+                return DriverResult.Failed;
+            }
+
+            // Write-ahead: recorded as in flight before the device call, so a process that ends during the write
+            // restarts latched. Not recorded = not written.
+            if (_interlock.BeginWrite(sourceEventId) is { } notRecorded)
+            {
+                _logger.LogError("Reject not written: {Reason} SourceEventId={SourceEventId}", notRecorded, sourceEventId);
+                return DriverResult.Failed;
+            }
+
+            // Set above (EnsureSessionAsync returned Ready) or kept from an earlier call; only this gate holder changes it.
+            var current = _session!;
+            var ticket = new WriteTicket();
+            bool MayStart() => ticket.TryStart(() =>
+                !_disposed && !_interlock.IsLatched && !(deadline?.IsExpired ?? false) && !cancellationToken.IsCancellationRequested);
+
             Task<int> write;
             lock (_lifecycle)
             {
+                // Dispose marks the driver closed under the same lock: a close requested meanwhile is always seen here.
                 if (_disposed)
                 {
+                    _interlock.EndWrite(sourceEventId);
                     _logger.LogWarning("Reject not written: the PLC driver was closed before the write started. SourceEventId={SourceEventId}",
                         sourceEventId);
                     return DriverResult.Failed;
                 }
 
-                write = Bounded(() => current.SetDevice(_options.RejectDevice, SignalOn));
+                write = Bounded(() => current.SetDeviceIfStillAllowed(_options.RejectDevice, SignalOn, MayStart));
             }
 
             if (!await CompletesAsync(write, cancellationToken).ConfigureAwait(false))
             {
                 keepGate = true;
-                _ = write.ContinueWith(_ => { ResetSession(current); ReleaseGate(); }, TaskScheduler.Default);
+                if (ticket.TryAbandon())
+                {
+                    // Still queued, not started: it never will (MayStart now refuses). Known: nothing written. The gate is
+                    // kept until the queued item has been refused, so nothing overtakes it.
+                    _ = write.ContinueWith(_ => { _interlock.EndWrite(sourceEventId); ReleaseGate(); }, TaskScheduler.Default);
+                    _logger.LogWarning("Reject not written: the write was still queued when the wait ended; it will not start. SourceEventId={SourceEventId}",
+                        sourceEventId);
+                    return DriverResult.Failed;
+                }
+
+                // Started: the vendor call is running and cannot be stopped. Latched (persisted) first; a late answer only
+                // ends the call (session closed, gate released); it never changes this outcome and never clears the interlock.
+                Latch(sourceEventId, "a Reject write did not answer in time.");
                 _logger.LogWarning("Reject write to {Device} did not answer in time: outcome unknown, not resent. SourceEventId={SourceEventId}",
                     _options.RejectDevice, sourceEventId);
+                _ = write.ContinueWith(_ => { ResetSession(current); ReleaseGate(); }, TaskScheduler.Default);
                 return DriverResult.Uncertain;
             }
 
-            if (!write.IsCompletedSuccessfully)
+            if (write.Exception?.InnerException is RejectWriteNotStartedException)
             {
-                ResetSession(current);
-                _logger.LogWarning("Reject write to {Device} raised {ExceptionType}: outcome unknown, not resent. SourceEventId={SourceEventId}",
-                    _options.RejectDevice, write.Exception?.InnerException?.GetType().Name, sourceEventId);
-                return DriverResult.Uncertain;
+                _interlock.EndWrite(sourceEventId);
+                _logger.LogWarning("Reject not written: refused on the device thread just before the call (deadline, interlock,"
+                    + " closing or cancellation). SourceEventId={SourceEventId}", sourceEventId);
+                return DriverResult.Failed;
             }
 
-            if (write.Result != 0)
+            if (!write.IsCompletedSuccessfully || write.Result != 0)
             {
-                ResetSession(current);
-                _logger.LogWarning("Reject write to {Device} returned 0x{Code:X8}: outcome unknown, not resent. SourceEventId={SourceEventId}",
-                    _options.RejectDevice, write.Result, sourceEventId);
+                var failure = write.IsCompletedSuccessfully
+                    ? $"returned error code 0x{write.Result:X8}"
+                    : $"raised {write.Exception?.InnerException?.GetType().Name}";
+
+                // The outcome is decided and the interlock persisted before any clean-up.
+                Latch(sourceEventId, $"a Reject write {failure}.");
+                _logger.LogWarning("Reject write to {Device} {Failure}: outcome unknown, not resent. SourceEventId={SourceEventId}",
+                    _options.RejectDevice, failure, sourceEventId);
+
+                // Closing and releasing the session may block. It runs off this path, so UNCERTAIN is returned (and
+                // reported) now, and it keeps the call gate until it ends: no new write and no resume meanwhile, and the
+                // session is never released concurrently. Nothing is written by it and nothing is retried.
+                keepGate = true;
+                _ = Task.Factory.StartNew(
+                    () => { ResetSession(current); ReleaseGate(); },
+                    CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                 return DriverResult.Uncertain;
             }
 
-            _logger.LogInformation("Reject signal {Device} set ON (MX Component acknowledged the write; not a confirmed physical rejection). SourceEventId={SourceEventId}",
-                _options.RejectDevice, sourceEventId);
+            if (_options.UsesPulse)
+            {
+                // "10": the 1 was acknowledged, so the Reject was sent. Now the 0, after the pulse time. The in-flight record
+                // stays until the 0 is acknowledged, so a process that ends meanwhile restarts latched.
+                var (problem, off) = await ReleasePulseAsync(current, _options.RejectDevice, _options.RejectPulseMilliseconds).ConfigureAwait(false);
+                if (problem is not null)
+                {
+                    LatchStuck(sourceEventId, _options.RejectDevice, problem);
+                    keepGate = true;
+                    _ = off.ContinueWith(_ => { ResetSession(current); ReleaseGate(); }, TaskScheduler.Default);
+                    return DriverResult.Acknowledged;
+                }
+            }
+
+            _interlock.EndWrite(sourceEventId);
+            _logger.LogInformation("Reject signal {Device} set ({Signal}; MX Component acknowledged Code=0x00000000; not a confirmed physical rejection). SourceEventId={SourceEventId}",
+                _options.RejectDevice, _options.UsesPulse ? $"1, then 0 after {_options.RejectPulseMilliseconds} ms" : "1", sourceEventId);
             return DriverResult.Acknowledged;
         }
         finally
@@ -226,6 +375,347 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
                 ReleaseGate();
             }
         }
+    }
+
+    /// <summary>
+    /// The "0" of a "10" signal: waits <paramref name="pulseMilliseconds"/> after an acknowledged 1, then writes 0 once on
+    /// the same session. Under the gate. Not cancellable by the caller (a 1 left without its 0 is worse than a late 0) and
+    /// never retried. Returns null with the completed call when the 0 was acknowledged; otherwise why not, with the call
+    /// (it may still be running: the caller keeps the gate until it ends).
+    /// </summary>
+    private async Task<(string? Problem, Task<int> Off)> ReleasePulseAsync(IMxComponentSession session, string device, int pulseMilliseconds)
+    {
+        await Task.Delay(pulseMilliseconds).ConfigureAwait(false);
+        var off = Bounded(() => session.SetDevice(device, 0));
+        if (!await CompletesAsync(off, CancellationToken.None).ConfigureAwait(false))
+        {
+            return ("the 0 did not answer in time", off);
+        }
+
+        return off.IsCompletedSuccessfully && off.Result == 0
+            ? (null, off)
+            : (off.IsCompletedSuccessfully ? $"the 0 returned error code 0x{off.Result:X8}" : $"the 0 raised {off.Exception?.InnerException?.GetType().Name}", off);
+    }
+
+    // After a "10" whose 0 was not acknowledged: the signal may still be 1, so no further write is made until an operator checks.
+    private void LatchStuck(Guid id, string device, string problem)
+    {
+        _interlock.Latch(id,
+            $"Reject output BLOCKED: {problem} after the 1 on {device}; {device} may still be 1. Check the machine, resume on the"
+            + $" Console, then write 0 to {device} with PLC Test (0) if it is still 1.");
+        _logger.LogError("Signal {Device}: {Problem} after an acknowledged 1; it may still be 1. Output blocked until an operator resumes. Id={Id}",
+            device, problem, id);
+    }
+
+    /// <summary>
+    /// One manual PLC test (Settings › PLC › Test): "1" = <c>SetDevice(device, 1)</c>, "0" = <c>SetDevice(device, 0)</c>
+    /// (for example to bring back a signal left at 1), "10" = 1, then after the pulse time 0; each call at most once, on
+    /// the logical station of <paramref name="request"/>, through the same device gate, STA session factory, write
+    /// permission and Reject interlock as a production Reject. Never retried, never waits for a busy gate (a running
+    /// PLC call refuses the test). The production session, if one is open, is closed first, so
+    /// this process holds one station connection at a time; the test's own session is closed when the test ends.
+    /// An outcome that is not known (error code, exception, no answer, cancellation after the call began) latches the
+    /// persistent interlock exactly as an uncertain Reject does. Never touches a scan, a Reject Request or the backend.
+    /// </summary>
+    public async Task<PlcTestWriteResult> SendManualTestAsync(PlcManualTestRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        PlcTestWriteResult NotCalled(string reason, int? openCode = null) => new(PlcTestWriteOutcome.NotCalled, openCode, null, reason);
+
+        if (_options.ManualTestBlockReason is { } blocked)
+        {
+            return new(PlcTestWriteOutcome.Blocked, null, null, blocked);
+        }
+
+        if (_interlock.IsLatched)
+        {
+            return new(PlcTestWriteOutcome.Blocked, null, null, "the Reject interlock is latched after an uncertain write; resume it on the Console first.");
+        }
+
+        if (_disposed)
+        {
+            return new(PlcTestWriteOutcome.Blocked, null, null, "the PLC driver is closed.");
+        }
+
+        // No waiting: a production call, its clean-up or an earlier test still holding the gate refuses the test.
+        if (!_gate.Wait(0))
+        {
+            return new(PlcTestWriteOutcome.Blocked, null, null, "a PLC call (or its clean-up) has not ended yet.");
+        }
+
+        var keepGate = false;
+        IMxComponentSession? test = null;
+        try
+        {
+            if (_disposed)
+            {
+                return new(PlcTestWriteOutcome.Blocked, null, null, "the PLC driver is closed.");
+            }
+
+            if (_session is { } production)
+            {
+                // Production is stopped (checked by the caller); its open station is closed so only the test's is open.
+                // Writes nothing. The next production start opens it again (PrepareAsync).
+                _session = null;
+                var closing = Bounded(() => { Discard(production); return 0; });
+                if (!await CompletesAsync(closing, cancellationToken).ConfigureAwait(false))
+                {
+                    keepGate = true;
+                    _ = closing.ContinueWith(_ => ReleaseGate(), TaskScheduler.Default);
+                    return NotCalled("closing the production station did not finish in time (or the wait was cancelled); SetDevice was not called.");
+                }
+            }
+
+            var (opening, session, openCode, reason) = await OpenStationAsync(
+                request.LogicalStationNumber, "PLC test", request.Id, cancellationToken).ConfigureAwait(false);
+            if (opening != Opening.Ready)
+            {
+                keepGate = opening == Opening.FailedKeepGate;
+                return NotCalled(reason, openCode);
+            }
+
+            test = session!;
+            if (_interlock.BeginWrite(request.Id) is { } notRecorded)
+            {
+                return NotCalled($"the in-flight record could not be written ({notRecorded}); SetDevice was not called.", 0);
+            }
+
+            var ticket = new WriteTicket();
+            bool MayStart() => ticket.TryStart(() => !_disposed && !_interlock.IsLatched && !cancellationToken.IsCancellationRequested);
+
+            Task<int> write;
+            lock (_lifecycle)
+            {
+                if (_disposed)
+                {
+                    _interlock.EndWrite(request.Id);
+                    return NotCalled("the PLC driver was closed before the write started; SetDevice was not called.", 0);
+                }
+
+                var current = test;
+                write = Bounded(() => current.SetDeviceIfStillAllowed(request.Device, request.Value, MayStart));
+            }
+
+            var owned = test;
+            test = null; // From here each path below closes the test session itself.
+            keepGate = true;
+            if (!await CompletesAsync(write, cancellationToken).ConfigureAwait(false))
+            {
+                if (ticket.TryAbandon())
+                {
+                    // Still queued: it never starts (MayStart refuses from now on). The gate is kept until it has been refused.
+                    _ = write.ContinueWith(_ => { _interlock.EndWrite(request.Id); Discard(owned); ReleaseGate(); }, TaskScheduler.Default);
+                    _logger.LogWarning("PLC test: the wait ended while the write was still queued; it will not start. TestId={TestId}", request.Id);
+                    return new(PlcTestWriteOutcome.Abandoned, 0, null,
+                        "the wait ended (time-out, cancellation or the window closing) while the write was still queued; the queued call was withdrawn and will never run.");
+                }
+
+                LatchTest(request, "did not answer in time (or the wait was cancelled after it began)");
+                _ = write.ContinueWith(_ => { Discard(owned); ReleaseGate(); }, TaskScheduler.Default);
+                return new(PlcTestWriteOutcome.Uncertain, 0, null,
+                    "SetDevice began but did not answer in time (or the wait was cancelled); the PLC may have received it.");
+            }
+
+            if (write.Exception?.InnerException is RejectWriteNotStartedException)
+            {
+                _interlock.EndWrite(request.Id);
+                _ = Task.Factory.StartNew(() => { Discard(owned); ReleaseGate(); },
+                    CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                return new(PlcTestWriteOutcome.Abandoned, 0, null,
+                    "refused on the device thread just before the call (cancelled, closing or the interlock latched); SetDevice did not run.");
+            }
+
+            if (!write.IsCompletedSuccessfully || write.Result != 0)
+            {
+                int? code = write.IsCompletedSuccessfully ? write.Result : null;
+                var failure = code is { } c ? $"returned error code 0x{c:X8}" : $"raised {write.Exception?.InnerException?.GetType().Name}";
+                LatchTest(request, failure);
+                _ = Task.Factory.StartNew(() => { Discard(owned); ReleaseGate(); },
+                    CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                return new(PlcTestWriteOutcome.Uncertain, 0, code, $"SetDevice {failure}; its effect is unknown.");
+            }
+
+            if (request.Kind == PlcTestKind.Pulse)
+            {
+                // "10": the 1 was acknowledged; the 0 follows after the pulse time, once, whatever the caller does meanwhile.
+                var (problem, off) = await ReleasePulseAsync(owned, request.Device, request.PulseMilliseconds).ConfigureAwait(false);
+                if (problem is not null)
+                {
+                    LatchStuck(request.Id, request.Device, problem);
+                    _ = off.ContinueWith(_ => { Discard(owned); ReleaseGate(); }, TaskScheduler.Default);
+                    return new(PlcTestWriteOutcome.Uncertain, 0, 0,
+                        $"the 1 was acknowledged, but {problem}; {request.Device} may still be 1.");
+                }
+            }
+
+            _interlock.EndWrite(request.Id);
+            _logger.LogInformation("PLC test: {Signal} to {Device} on logical station {Station} acknowledged. TestId={TestId}",
+                request.Describe, request.Device, request.LogicalStationNumber, request.Id);
+            _ = Task.Factory.StartNew(() => { Discard(owned); ReleaseGate(); },
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            return new(PlcTestWriteOutcome.Acknowledged, 0, 0,
+                request.Kind == PlcTestKind.Pulse ? "MX Component acknowledged the 1 and the 0 (return code 0)." : "MX Component acknowledged the write (return code 0).");
+        }
+        finally
+        {
+            if (test is not null)
+            {
+                Discard(test);
+            }
+
+            if (!keepGate)
+            {
+                ReleaseGate();
+            }
+        }
+    }
+
+    private void LatchTest(PlcManualTestRequest request, string failure)
+    {
+        _interlock.Latch(request.Id,
+            $"Reject output BLOCKED: a manual PLC test write SetDevice({request.Device}, {request.Value}) on logical station {request.LogicalStationNumber}"
+            + $" {failure}; its outcome is unknown. Check the machine, then resume.");
+        _logger.LogError("PLC test write to {Device} {Failure}: outcome unknown, not resent; Reject output blocked until an operator resumes."
+            + " TestId={TestId}", request.Device, failure, request.Id);
+    }
+
+    private bool Expired(RejectDeadline? deadline, Guid sourceEventId, string when)
+    {
+        if (deadline is not { IsExpired: true } passed)
+        {
+            return false;
+        }
+
+        _logger.LogWarning("Reject not written: the Reject time window passed {When} ({Overdue} ms late). SourceEventId={SourceEventId}",
+            when, (long)passed.Overdue.TotalMilliseconds, sourceEventId);
+        return true;
+    }
+
+    /// <summary>
+    /// One write's permission to begin. Exactly one of "started" (on the device thread, if every condition still
+    /// holds) and "abandoned" (by the waiting caller, or by a failed condition) wins.
+    /// </summary>
+    private sealed class WriteTicket
+    {
+        private const int Pending = 0, Started = 1, Abandoned = 2;
+        private int _state;
+
+        public bool TryStart(Func<bool> stillAllowed)
+        {
+            if (Volatile.Read(ref _state) != Pending)
+            {
+                return false;
+            }
+
+            if (!stillAllowed())
+            {
+                Interlocked.CompareExchange(ref _state, Abandoned, Pending);
+                return false;
+            }
+
+            return Interlocked.CompareExchange(ref _state, Started, Pending) == Pending;
+        }
+
+        public bool TryAbandon() => Interlocked.CompareExchange(ref _state, Abandoned, Pending) is Pending or Abandoned;
+    }
+
+    private enum Opening
+    {
+        Ready,
+        Failed,
+
+        /// <summary>Creating or opening did not answer: the call that is still running keeps the gate.</summary>
+        FailedKeepGate,
+    }
+
+    // Under the gate. Creates the session and opens the station, both off the caller's thread (never the UI
+    // thread) and bounded; no write. On a failure nothing is kept; on no answer, the late answer discards it.
+    private async Task<Opening> EnsureSessionAsync(Guid? sourceEventId, CancellationToken cancellationToken)
+    {
+        var (opening, session, _, _) = await OpenStationAsync(_options.LogicalStationNumber, "Reject", sourceEventId, cancellationToken)
+            .ConfigureAwait(false);
+        if (opening == Opening.Ready)
+        {
+            _session = session;
+        }
+
+        return opening;
+    }
+
+    // Under the gate. Creates a session for one logical station and opens it; no write. Returns the session only when
+    // it is open (Ready); the Open return code when Open answered; the reason otherwise. Nothing is kept on a failure.
+    private async Task<(Opening Result, IMxComponentSession? Session, int? OpenCode, string Reason)> OpenStationAsync(
+        int station, string what, Guid? sourceEventId, CancellationToken cancellationToken)
+    {
+        var create = Task.Factory.StartNew(
+            () =>
+            {
+                try
+                {
+                    var created = _factory.TryCreate(station, out var why);
+                    return (Session: created, Reason: why);
+                }
+                catch (Exception exception)
+                {
+                    // For example a COM class that is not registered or cannot be loaded: nothing was opened.
+                    return (Session: (IMxComponentSession?)null, Reason: $"creating the MX Component session raised {exception.GetType().Name}.");
+                }
+            },
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        if (!await CompletesAsync(create, cancellationToken).ConfigureAwait(false))
+        {
+            _ = create.ContinueWith(t => { if (t.Result.Session is { } late) { Discard(late); } ReleaseGate(); }, TaskScheduler.Default);
+            _logger.LogWarning("{What} not written: creating the MX Component session did not answer in time. SourceEventId={SourceEventId}",
+                what, sourceEventId);
+            return (Opening.FailedKeepGate, null, null,
+                "creating the MX Component session did not answer in time (or the wait was cancelled); SetDevice was not called.");
+        }
+
+        var (session, reason) = create.Result;
+        if (session is null)
+        {
+            _logger.LogError("{What} not written: {Reason} SourceEventId={SourceEventId}", what, reason, sourceEventId);
+            return (Opening.Failed, null, null, reason);
+        }
+
+        var open = Bounded(session.Open);
+        if (!await CompletesAsync(open, cancellationToken).ConfigureAwait(false))
+        {
+            // Open did not answer; no write was attempted. The gate is released when it ends.
+            _ = open.ContinueWith(_ => { Discard(session); ReleaseGate(); }, TaskScheduler.Default);
+            _logger.LogWarning("{What} not written: opening logical station {Station} did not answer in time. SourceEventId={SourceEventId}",
+                what, station, sourceEventId);
+            return (Opening.FailedKeepGate, null, null,
+                $"opening logical station {station} did not answer in time (or the wait was cancelled); SetDevice was not called.");
+        }
+
+        if (!open.IsCompletedSuccessfully)
+        {
+            Discard(session);
+            var raised = open.Exception?.InnerException?.GetType().Name;
+            _logger.LogWarning("{What} not written: opening logical station {Station} raised {Exception}. SourceEventId={SourceEventId}",
+                what, station, raised, sourceEventId);
+            return (Opening.Failed, null, null, $"opening logical station {station} raised {raised}; SetDevice was not called.");
+        }
+
+        var opened = open.Result;
+        if (opened != 0)
+        {
+            Discard(session);
+            _logger.LogWarning("{What} not written: opening logical station {Station} failed (0x{Code:X8}). SourceEventId={SourceEventId}",
+                what, station, opened, sourceEventId);
+            return (Opening.Failed, null, opened, $"opening logical station {station} failed; SetDevice was not called.");
+        }
+
+        _logger.LogInformation("MX Component logical station {Station} opened Code=0x00000000 (no write).", station);
+        return (Opening.Ready, session, 0, "");
+    }
+
+    private void Latch(Guid sourceEventId, string reason)
+    {
+        _interlock.Latch(sourceEventId, $"Reject output BLOCKED: {reason} Check the product and the machine, then resume.");
+        _logger.LogError("Reject output blocked after an uncertain write; no further Reject is written until an operator resumes."
+            + " SourceEventId={SourceEventId}", sourceEventId);
     }
 
     // A blocking vendor call on its own thread, so a call that never returns cannot hold the caller.
@@ -289,7 +779,14 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
             // Closing a broken station must not hide the outcome already decided.
         }
 
-        session.Dispose();
+        try
+        {
+            session.Dispose();
+        }
+        catch (Exception)
+        {
+            // A release that fails must not keep the call gate held or change any outcome; nothing is written here.
+        }
     }
 
     /// <summary>

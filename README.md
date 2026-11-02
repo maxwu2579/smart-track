@@ -1,5 +1,9 @@
 # Smart Track V2
 
+现场故障排查：[现场出问题时如何发送诊断包](docs/operations/现场出问题时如何发送诊断包.md)。
+
+**2026-10-29 update:** MX Component 5.002C is installed on the development PC. On 2026-10-28 the separate x86 MX bench connected to an actual FX5U, read D registers and wrote M1=1; the owner/engineer observed the Y0 indicator illuminate. This does **not** validate the formal client's Test, production RED→PLC chain, production M420, or real camera. See [maintenance and field-test notes](docs/operations/MAINTENANCE_AND_FIELD_TEST.md). Older phase descriptions below are historical evidence, not a current hardware acceptance statement.
+
 Barcode tracking system: **C# / .NET 10 / WinForms client → HTTPS JSON API → Python / FastAPI backend → PostgreSQL**.
 
 Status: Phase 0 (M0 foundation, with the M0.1 hardening and the M0.2 logging foundation) is complete, and the Phase 1 internal MVP is implemented in **Fake mode only** (FakeCamera, FakePLC, synthetic data): the PostgreSQL infrastructure (1.1A), Factory, Product and versioned Product Barcode Profile (1.1B), Batch records with their Product associations (1.1C), the global Barcode store with event receipts (1.1D), the Fake scanning slice with scan decisions, Reject Requests, FakePLC dispatch and the History setting (1.1E, commit `ca602fe`), the operator screens (1.1F, commit `89a6404`), and dynamic traceability (1.1G): extra Camera fields (M1, `0e3a387`), operator fixed fields (M2, `68df96e`), the History query and Windows History tab (M3-0 to M3-2, `9565293`, `6f5d71e`) and the Excel export (M3-3, `7a3a781`), each ACCEPTED WITH NOTES. The 1.1G closure (M3-4 final acceptance and M4 Fake end-to-end acceptance, [contract section 11.8](docs/architecture/SMART_TRACK_V2_PHASE_1_1G_CONTRACT.md)) is ACCEPTED WITH NOTES; the complete manual Demo checklist has not passed. The internal Fake DEMO 0.1.0 is frozen for internal use as tag `fakedemo-v0.1.0` (accepted with notes, not production-ready). An internal Fake DEMO package is built from this repository (see [Internal Fake DEMO package](#internal-fake-demo-package)). No real Camera or PLC is connected and nothing is approved for production.
@@ -78,7 +82,12 @@ It listens on `http://127.0.0.1:8000` by default.
 - Health (liveness, never touches the database): `GET http://127.0.0.1:8000/api/v1/health`
 - Readiness (the database answers): `GET http://127.0.0.1:8000/api/v1/health/ready` — `503` when the database is not configured or not reachable
 - Interactive API docs (not served in production): `http://127.0.0.1:8000/docs`
-- History Excel export (Phase 1.1G-M3-3A; not in production, loopback only): `GET http://127.0.0.1:8000/api/v1/history/scans/export.xlsx` with the History filters (`batch_id`, `product_id`, `recorded_from`, `recorded_to`, `barcode`, `result`, `reason`); at most 100 000 rows, otherwise `422 export_too_large` and no file. Values as recorded with each scan; text cells only, never formulas
+- History export: `GET /api/v1/history/scans/export.xlsx` with the History filters (`batch_id`, `product_id`, `recorded_from`, `recorded_to`, `barcode`, `result`, `reason`). Omitting `template_id` keeps the built-in, immutable **Standard** Excel export unchanged. At most 100 000 rows; otherwise `422 export_too_large` and no file. Production requires the station credential and enforces its Factory scope; all endpoints are loopback-only.
+- Optional Factory export templates: Settings → **EXPORT TEMPLATES** configures ordered columns, editable headers, repeated sources, a fixed UTC offset (default `UTC+08:00`) and Excel/CSV format. Core columns and recorded `fixed:<name_key>` / `camera:<name_key>` values are supported; missing fields remain blank. Editing templates is allowed while production runs and never changes recorded scans or their classification. Template edits and deletes require `expected_version`; conflicts reload without overwriting.
+- History → **Template** → **Export...** uses the applied search, remembering the selection per Factory on this computer. Excel templates use `export.xlsx?template_id=<UUID>`; CSV templates require `export.csv?template_id=<UUID>`. A format mismatch returns `422 export_template_format_mismatch`. A missing template is refused and the list refreshed; it never silently exports Standard instead. Template times use their fixed offset, with seconds; numeric count/version cells stay numeric in Excel.
+- CSV is UTF-8 with BOM, every field quoted and CRLF record separators. Formula-like text (including headers) is prefixed with an apostrophe. Excel may reinterpret long numbers or leading zeros when opening CSV; the CSV itself retains the original text. Both formats are fully generated before download, with no automatic retry and no partial destination replacement.
+- `X-SmartTrack-Export-Blanks` is percent-encoded JSON, for example `{"columns":[{"header":"BRAND","blank":120}],"more":0}` (encoded on the wire). It reports up to ten nonzero missing-column counts, descending, for fixed/camera fields and Batch only. History shows this advisory after a successful save. Template Excel's `Export` worksheet includes all eligible columns' blank counts, template/version/time zone and the number of scans with incomplete traceability; Standard has no new metadata or blank header.
+- Template API: `GET/POST /api/v1/factories/{factory_id}/export-templates`, `GET/PUT/DELETE /api/v1/export-templates/{template_id}` and `GET /api/v1/factories/{factory_id}/export-template-sources`. Delete takes `?expected_version=n`. Production scopes both template IDs and Factory IDs. Database migration `0011` creates only `export_templates`; existing history and template-free exports are preserved.
 
 Stop it with Ctrl+C.
 
@@ -405,16 +414,26 @@ Camera source (Phase 2, in development; [`docs/architecture/SMART_TRACK_V2_PHASE
 
 Unknown keys under `Camera` and invalid values also stop the client at startup.
 
+**Camera Settings tab** (in development): the operator can choose the Camera source (Fake Camera or SICK TCP) and enter the Camera's literal IP address and TCP port. **Save and apply** checks the values, writes them to `camera-settings.json` in the client state folder (`SmartTrack:StateDirectory`, by default `%LOCALAPPDATA%\SmartTrackV2\state`), and applies them at once; they are loaded again at the next start. Rules:
+
+- Only while production is stopped (not running, starting or stopping) and no Camera connection exists. Saving never connects: a SICK TCP connection opens when production starts.
+- The file holds the mode, address and port only. `Camera:RealDeviceConnectionApproved` is never saved and cannot be given in the window: it comes from the startup configuration alone. SICK TCP selected without that approval is shown as **BLOCKED**: nothing connects, the FakeCamera input is off and Start Production is unavailable. A settings file that cannot be read, or holds anything else, is ignored and also blocks the Camera until the settings are saved again.
+- `Camera:Mode`, `Camera:Host` and `Camera:Port` set explicitly in the startup configuration (settings file or environment variable, for example `Camera__Port`) take precedence over the saved values; the tab marks them. Existing launch configurations therefore behave as before.
+
 Reject device (Phase 2, in development; [`docs/architecture/SMART_TRACK_V2_PHASE_2_PLC_ADAPTER.md`](docs/architecture/SMART_TRACK_V2_PHASE_2_PLC_ADAPTER.md)), section `Plc`. No settings file contains it: the FakePLC is used unless it is set explicitly.
 
 | Setting | Notes |
 |---|---|
-| `Plc:Mode` | `Fake` (default) or `MxComponent` (Mitsubishi MX Component, ActUtlType; this build only checks its COM registration and has no call binding, so every real request is refused before anything is written) |
-| `Plc:RealDeviceWriteApproved` | must be `true` as well for `MxComponent`: records the Owner's approval to write to a real PLC. Default false |
+| `Plc:Mode` | `Fake` (default) or `MxComponent` (Mitsubishi MX Component V4, ActUtlType, through the logical station saved in its Communication Settings Utility; late-bound on one dedicated STA thread; **not yet verified against an installed SDK**, see the [PLC adapter contract](docs/architecture/SMART_TRACK_V2_PHASE_2_PLC_ADAPTER.md)) |
+| `Plc:RealDeviceWriteApproved` | the approval to write to a real PLC. The production launcher always supplies it; acceptance needs `Start-SmartTrack.ps1 -ApproveRealPlcWrite`. Default false: `MxComponent` stays selected and writes nothing (every Reject is `DISPATCH_FAILED`, the reason is shown; never a FakePLC, never a simulated success). With it, only one client per computer may run (the real PLC output lock, taken at startup whatever the state folder; a second one exits with code 3) |
 | `Plc:LogicalStationNumber` | the MX Component logical station (0–1023); required for `MxComponent` |
 | `Plc:RejectDevice` | one internal relay bit, `M<number>` (for example `M420`, `M430`); required for `MxComponent` |
-| `Plc:RejectSignalBehaviour` | `Unconfirmed` (default, the only value accepted in this build): no real Reject write is made until the PLC engineer confirms ON only, or ON then OFF |
-| `Plc:OperationTimeoutSeconds` | 1–30, default 5; a call that does not answer in time is UNCERTAIN and not resent |
+| `Plc:RejectSignalBehaviour` | `Unconfirmed` (default: nothing is written), `OnOnly` (`SetDevice(<device>, 1)` once per authorised Reject; the PLC must reset the bit) or `Pulse` (1, then 0 after `Plc:RejectPulseMilliseconds`, 20–5000 ms). Which one M420 needs is decided by the site test; whether the PLC resets M420 itself is not confirmed |
+| `Plc:FieldInterfaceConfirmed` | default false: no real write. The PLC engineer's readiness confirmation for controlled real writes on this machine (the PLC program implements the agreed interface and the PLC side is ready). Set with `Manage-SmartTrack.ps1 plc-engineering` together with the engineer's name. An engineering confirmation, not an acceptance result: the real-device acceptance is decided by the Owner after the controlled site test and is never recorded by the software |
+
+**PLC field settings in the window (same-machine release).** System & PLC saves the driver mode (`Fake` / `MxComponent`), the logical station and the Reject M bit for this installation (`plc-settings.json` in the client state folder, including the Reject signal OnOnly or Pulse). They are editable only while production is stopped and apply at the next start; explicit startup values win. A saved `MxComponent` stays `MxComponent`: without the startup approval (always supplied by the production launcher) or another write condition it writes nothing and the page shows why; only an explicit `Fake` selection uses the FakePLC. Saving never connects to a PLC, writes to a device or gives an approval. The Camera approval is supplied the same way (production always; acceptance with `-ApproveRealCameraConnection`). **PLC Test** on the same page writes 1 or 0 once (the operator's choice) to an operator-entered M bit on the entered logical station (saved or not), after a confirmation, through the production MX Component driver: only with every test gate met and production fully stopped; never retried; an unknown outcome latches the Reject interlock; it saves nothing and creates no scan or History. Details: [PLC adapter contract, section 1.2](docs/architecture/SMART_TRACK_V2_PHASE_2_PLC_ADAPTER.md).
+| `Plc:RejectTimeWindowMilliseconds` | no default (unset: no real write); 1–600000; the factory's value, set with `Manage-SmartTrack.ps1 plc-engineering`. The longest time from scan capture to the Reject write, measured on the monotonic clock and checked up to the device call itself; an older Reject is never written, and a scan without a capture time is never written. Not provided by the factory yet; the utility's 30 s timeout is not this window |
+| `Plc:OperationTimeoutSeconds` | 1–30, default 5; how long the client waits for one MX Component call. A write that does not answer in time is UNCERTAIN and not resent; it latches the Reject interlock (no further Reject is written until an operator resumes in the Console; kept across restarts in `plc-reject-interlock.json`) |
 
 Unknown keys under `Plc` and invalid values also stop the client at startup.
 
@@ -487,6 +506,7 @@ A local Git repository exists in this directory with no remote. `.gitignore` exc
 - Fake scanning slice, client half (Phase 1.1E, Gate B): FakeCamera, HTTP transport with bounded same-content retries, FakePLC, a dispatcher with a once-only driver-call guard, the Reject warning list with paging, and the WinForms Fake scanning station
 - Operator screens in Fake mode (Phase 1.1F): Product Profiles, Batches and the Production Console
 - Dynamic traceability (Phase 1.1G): extra Camera fields (revision `0006`), operator fixed fields with per-scan snapshots (revision `0007`), the History query with its indexes (revision `0008`), the Windows History tab and the Excel export
+- Fixed-field names allow NFC Chinese characters (Owner decision 2026-10-30; migration 0010). Camera-field naming remains unchanged.
 - pytest and xUnit suites, including client tests against the real backend and PostgreSQL
 - The internal Fake DEMO packaging (`packaging/fakedemo`): build script, Setup/Start/Stop/Reset/Verify tools, Demo database safeguards and packaging checks
 
@@ -527,3 +547,28 @@ The proposed revised roadmap is MVP-first. It is defined in [`docs/architecture/
 | 3 — AI and Mobile | Local AI Server, summary and anomaly reports, read-only mobile monitoring | Not started |
 
 Phase 1 uses fake devices and synthetic data only. Authentication, permissions and customer licensing were previously planned first (as "M1"); they now follow the internal MVP and remain mandatory before any customer production deployment. Cloud services are not part of the internal MVP and must never be required for local duplicate detection.
+
+
+### Optional local image preview
+
+Set `Camera__ImagePreview__Folder` (or `Camera:ImagePreview:Folder` in startup configuration) to an existing dedicated local folder; blank disables preview. The Camera settings page shows this startup-only value read-only; changing Host/Port does not change it. Local Camera settings do not override the preview folder. Restart to change the preview folder.
+
+In the default Latest mode, Console displays only the latest JPG/JPEG/PNG/BMP image, without linking it to a scan result or adding it to History/Excel. Successfully read images and older supported images are deleted; failed deletes are retried. Unreadable images are skipped/deleted after 60 seconds of unsuccessful observation. Use a dedicated input folder: its supported image files are disposable. Roots, protected locations, program/state folders and their parents, linked folders and network drives are refused. Only the folder's own files are processed. The real camera's image transport is not configured by this feature.
+
+In the separate `--test-bench` entry, `Write test image` and `Auto: one image per second` generate disposable sample PNG images in the configured folder. Preview errors appear only in its own status line and do not affect scan decisions, Reject dispatch or counters.
+
+
+### Optional SICK Nova live view
+
+Settings > Camera includes **LIVE VIEW (SICK NOVA)**. Nothing loads until **Show live view**; **Hide live view**, leaving Camera (including another Settings tab), or closing the window destroys the browser. `Camera__LiveView__Url` / `Camera:LiveView:Url` optionally specifies HTTP/HTTPS; otherwise the URL is `http://<effective Camera Host>/`, using the normal startup-over-local-settings Host precedence. Without a valid Host/URL the button is disabled.
+
+WebView2 Runtime is required; an unavailable Runtime is shown only in the live view status. The WebView2 user data directory is `<SmartTrack state directory>/webview2`, explicitly configured outside the program folder. The viewer uses an InPrivate profile, disables password/autofill saving, developer tools, context menus, new windows and downloads, and restricts navigation/resources to the configured host and port. It is not linked to scan results or evidence, and Smart Track does not export or save images from it. **View only: changes made inside Nova apply directly to the camera.** Folder-based Console image preview remains a separate feature.
+
+
+### Optional image-number matching
+
+`Camera:ImagePreview:Match` (`Camera__ImagePreview__Match`) defaults to `Latest`, retaining the unlinked latest-image preview. Set it to `ImageNumber` for display-only matching. `NumberField` defaults to `Img` (case-sensitive Camera field name); `MatchTimeoutMilliseconds` defaults to `3000`, valid from `500` to `10000`. These are startup-only settings alongside `Folder`.
+
+In Nova, append `;Img=<ImageNumber>` using the global ImageNumber result in Result String. Configure Image Collection to send JPG/PNG/BMP via FTP with a filename ending in the same ImageNumber (for example `nova_im_1053.jpg`). Smart Track does not provide the FTP service. It reads the receiving folder locally, deletes processed images, and keeps at most 30 unmatched images / 60 MB for 30 seconds. A newer result clears the previous image and wait. Missing/invalid numbers and timeouts remain blank; another image is never substituted. Repeated buffered numbers use the most recent arrival. The match relies on these identifiers; it does not prove physical product identity across a camera restart or counter reuse.
+
+The separate Test Bench entry includes `Emit scan with image`, `Emit scan, image later (1 s)` and `Emit scan without image`, using the existing Camera line with the configured number field. `Write test image` uses numbered filenames in matching mode and shows the next number. Scans follow the existing Fake scan pipeline; the preview matcher never changes decisions, dispatch or counts and never sends image bytes to the backend, History or Excel.

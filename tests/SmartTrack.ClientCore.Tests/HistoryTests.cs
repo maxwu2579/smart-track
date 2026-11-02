@@ -192,7 +192,7 @@ public class HistoryTests
         var result = await FakeStation.Over(handler, enabled: false).Api.GetHistoryAsync(new HistoryQuery(), null, None);
 
         Assert.Equal(ApiOutcome.Refused, result.Outcome);
-        Assert.Equal("fake_scan_disabled", result.ErrorCode);
+        Assert.Equal("business_api_not_configured", result.ErrorCode);
         Assert.Empty(handler.Requests);
     }
 

@@ -1,3 +1,4 @@
+using SmartTrack.Client.Ui;
 using System.Globalization;
 using Microsoft.Extensions.Options;
 using SmartTrack.ClientCore.Api;
@@ -33,8 +34,6 @@ public sealed class BatchesView : OperatorView
     private readonly Button _useButton = NewButton("Use on Console", 130);
     private readonly Label _detailsLabel = NewText("Select a Batch in the list.", 330);
     private readonly ListView _membersList;
-    private readonly ComboBox _productBox = NewCombo();
-    private readonly Button _associateButton = NewButton("Associate Product", 140);
 
     public BatchesView(
         FakeScanApiClient api, ProductionConsole console, ConfigurationEditor editor, IOptions<ClientOptions> options)
@@ -42,8 +41,8 @@ public sealed class BatchesView : OperatorView
         _api = api;
         _console = console;
         _editor = editor;
-        _enabled = options.Value.FakeScanEnabled;
-        _batchesList = NewList(("Code", 160), ("Created (UTC)", 150), ("Batch ID", 270));
+        _enabled = options.Value.BusinessApiEnabled;
+        _batchesList = NewList(("Code", 200), ("Created (UTC)", 170));
         _membersList = NewList(("Product code", 130), ("Product name", 200));
 
         SuspendLayout();
@@ -54,16 +53,7 @@ public sealed class BatchesView : OperatorView
         _createBatchButton.Click += async (_, _) => await RunAsync(
             token => _editor.CreateBatchAsync(_batchCodeBox.Text, token), () => _batchCodeBox.Text = "");
         _useButton.Click += (_, _) => UseOnConsole();
-        _associateButton.Click += async (_, _) => await AssociateAsync();
         _batchesList.SelectedIndexChanged += async (_, _) => await BatchPickedAsync();
-        _productBox.SelectedIndexChanged += (_, _) =>
-        {
-            // Choosing a Product is what makes "Associate Product" available.
-            if (!_rendering)
-            {
-                Render();
-            }
-        };
         _console.Changed += Console_Changed;
         Render();
     }
@@ -86,7 +76,7 @@ public sealed class BatchesView : OperatorView
                 : _console.Factories.Count == 0 ? "NO FACTORY EXISTS. Create one in Product Profiles."
                 : factory is null ? "No Factory is selected. Select one at the top of the window."
                 : $"Selected Factory: {factory.Code} - {factory.Name}";
-            _factoryLabel.ForeColor = factory is null ? Color.DarkRed : SystemColors.ControlText;
+            _factoryLabel.ForeColor = factory is null ? Theme.BadText : Theme.Ink;
 
             var selected = _console.Batch;
             _consoleLabel.Text = selected is null
@@ -108,7 +98,6 @@ public sealed class BatchesView : OperatorView
                     [
                         batch.Code,
                         batch.CreatedAt?.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? "",
-                        batch.Id.ToString(),
                     ])
                     {
                         Tag = batch.Id,
@@ -119,11 +108,8 @@ public sealed class BatchesView : OperatorView
                 _batchesList.EndUpdate();
             }
 
-            Fill(_productBox, _console.Products.Select(p => new Choice(p.Id, $"{p.Code} - {p.Name}")), (_productBox.SelectedItem as Choice)?.Id);
             _createBatchButton.Enabled = _batchCodeBox.Enabled = _enabled && factory is not null && !_busy;
             _useButton.Enabled = _enabled && PickedBatch is not null && _console.CanChangeBatch;
-            _associateButton.Enabled = _enabled && PickedBatch is not null && _productBox.SelectedItem is not null && !_busy;
-            _productBox.Enabled = _enabled && PickedBatch is not null;
         }
         finally
         {
@@ -133,7 +119,7 @@ public sealed class BatchesView : OperatorView
 
     private void Show(ConsoleResult result)
     {
-        _feedbackLabel.ForeColor = result.Ok ? Color.DarkGreen : Color.DarkRed;
+        _feedbackLabel.ForeColor = result.Ok ? Theme.GoodText : Theme.BadText;
         _feedbackLabel.Text = result.Message;
     }
 
@@ -182,22 +168,17 @@ public sealed class BatchesView : OperatorView
 
         // The Console decides: it refuses while its Batch selection is locked.
         var result = _console.SelectBatch(batchId);
-        Show(result.Ok
-            ? ConsoleResult.Done("Selected on the Console. It is not locked: Lock Batch there before starting.")
-            : result);
+        // Selected: the Console opens, where the Batch is locked and production started.
+        Show(result.Ok ? ConsoleResult.Done() : result);
         Render();
-    }
-
-    private async Task AssociateAsync()
-    {
-        if (PickedBatch is not { } batchId || _productBox.SelectedItem is not Choice product)
+        if (result.Ok)
         {
-            return;
+            OpenConsoleRequested?.Invoke(this, EventArgs.Empty);
         }
-
-        await RunAsync(token => _editor.AssociateAsync(batchId, product.Id, token), null);
-        await BatchPickedAsync();
     }
+
+    /// <summary>Raised after "Use on Console" selected the Batch there.</summary>
+    public event EventHandler? OpenConsoleRequested;
 
     private async Task BatchPickedAsync()
     {
@@ -237,50 +218,45 @@ public sealed class BatchesView : OperatorView
 
             _detailsLabel.Text =
                 $"Batch {batch.Code}, created {batch.CreatedAt?.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)} UTC."
-                + $" {members.Value.Items.Count} associated Product(s). A Batch can hold several Products."
-                + " The association is a record; it does not restrict scanning.";
+                + $" {members.Value.Items.Count} associated Product(s).";
         });
     }
 
     private void BuildLayout()
     {
-        const int groupWidth = 360;
+        // R2.1 Batches: the Batches on the left; the selected Batch with its Products, the association and the
+        // create form on the right. The controls, their states and their actions are the ones above.
+        var batches = new Card("Batches of the selected Factory");
+        batches.SetBody(_batchesList);
 
-        var members = new GroupBox { Text = "Products associated with the selected Batch", Width = groupWidth, Height = 170 };
-        members.Controls.Add(_membersList);
-        var right = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Right, Width = groupWidth + 30, FlowDirection = FlowDirection.TopDown,
-            WrapContents = false, AutoScroll = true, Padding = new Padding(6, 4, 0, 4),
-        };
-        right.Controls.Add(Group(
-            "Create Batch (in the selected Factory)", groupWidth, ("Batch code", _batchCodeBox), ("", Row(_createBatchButton))));
-        right.Controls.Add(Group(
-            "Selected Batch", groupWidth, ("", _detailsLabel), ("", Row(_useButton)),
-            ("", NewText("\"Use on Console\" selects the Batch there. It does not lock it and does not start production.", groupWidth - 30))));
-        right.Controls.Add(members);
-        right.Controls.Add(Group(
-            "Associate a Product with the selected Batch", groupWidth, ("Product", _productBox), ("", Row(_associateButton))));
+        var right = new PageColumn();
+        var selected = right.Add(new Section("Selected Batch"));
+        selected.Add(_detailsLabel);
+        _membersList.Dock = DockStyle.None;
+        _membersList.Height = 150;
+        // Associated when production starts with the Console's Product; listed here, not edited.
+        selected.Add(PageKit.Caption("Products in this Batch"));
+        selected.Add(_membersList);
+        ((DarkButton)_useButton).Kind = ButtonKind.Primary;
+        selected.Add(PageKit.Buttons(_useButton));
+        var create = right.Add(new Section("Create Batch (in the selected Factory)"));
+        create.Add(PageKit.Field("Batch code", _batchCodeBox));
+        create.Add(PageKit.Buttons(_createBatchButton));
+        right.Finish();
 
-        var top = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(6, 4, 6, 2),
-        };
-        top.Controls.AddRange([_factoryLabel, _consoleLabel, _feedbackLabel]);
+        var messages = new MessageStack();
+        _consoleLabel.ForeColor = Theme.InfoText;
+        messages.Add(_consoleLabel);
+        messages.Add(PageKit.HideWhenEmpty(_feedbackLabel));
 
-        var batches = new GroupBox { Text = "Batches of the selected Factory", Dock = DockStyle.Fill };
-        batches.Controls.Add(_batchesList);
-        var centre = new Panel { Dock = DockStyle.Fill };
-        centre.Controls.Add(batches);
-        centre.Controls.Add(top);
-
-        Controls.Add(centre);
-        Controls.Add(right);
+        Controls.Add(new PageSplit(batches, right, 420));
+        Controls.Add(messages);
+        Controls.Add(new PageHeader("Batches", _factoryLabel));
+        BackColor = Theme.Bg;
 
         if (!_enabled)
         {
-            _feedbackLabel.Text = "Fake scanning is not enabled in this configuration.";
+            _feedbackLabel.Text = "No backend business connection is configured (no station credential).";
         }
     }
 }

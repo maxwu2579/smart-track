@@ -48,6 +48,30 @@ from app.domain.scan_observation import BARCODE_MAX_LENGTH, BarcodeClaim
 from app.infrastructure.orm_base import Base
 
 
+class ExportTemplate(Base):
+    __tablename__ = "export_templates"
+    __table_args__ = (
+        UniqueConstraint("factory_id", "name_key", name="uq_export_templates_factory_name"),
+        CheckConstraint("file_format IN ('xlsx', 'csv')", name="file_format"),
+        CheckConstraint("utc_offset_minutes BETWEEN -720 AND 840 AND utc_offset_minutes % 15 = 0", name="offset"),
+        CheckConstraint("version_number >= 1", name="version"),
+        CheckConstraint("char_length(name) BETWEEN 1 AND 64 AND name = btrim(name) AND name IS NFC NORMALIZED AND name !~ '[[:cntrl:]]'", name="name"),
+        CheckConstraint('name_key = lower(name COLLATE "C") AND name_key <> \'standard\'', name="name_key"),
+        CheckConstraint("jsonb_typeof(columns) = 'array' AND jsonb_array_length(columns) BETWEEN 1 AND 64", name="columns"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    factory_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("factories.id", ondelete="RESTRICT"))
+    name: Mapped[str] = mapped_column(String(64))
+    name_key: Mapped[str] = mapped_column(String(64, collation="C"))
+    utc_offset_minutes: Mapped[int] = mapped_column(Integer)
+    file_format: Mapped[str] = mapped_column(String(4), server_default="xlsx")
+    columns: Mapped[list[dict[str, str]]] = mapped_column(JSONB)
+    version_number: Mapped[int] = mapped_column(Integer, server_default=text("1"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Factory(Base):
     __tablename__ = "factories"
     __table_args__ = (
@@ -204,6 +228,13 @@ class EventReceipt(Base):
     )
     barcode_claim: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Revision 0009: the authenticated station that submitted the event. Null for every
+    # event recorded before stations existed and for the internal Fake endpoints: an
+    # owner is never invented. Only that station may read the event or dispatch its
+    # Reject Request through the station endpoints.
+    station_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("stations.id", ondelete="RESTRICT")
+    )
 
 
 class GlobalBarcode(Base):
@@ -510,3 +541,54 @@ class CustomFieldVersion(Base):
     value: Mapped[str] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(Boolean)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# --- Stations (revision 0009) ---------------------------------------------------------
+
+
+class Station(Base):
+    """A scanning station (workstation) of one Factory: the only caller of the station API.
+
+    Created and disabled by the management command only. Never deleted: recorded
+    events keep pointing at it.
+    """
+
+    __tablename__ = "stations"
+    __table_args__ = (
+        UniqueConstraint("factory_id", "code", name="uq_stations_factory_id_code"),
+        CheckConstraint("char_length(code) >= 1", name="code_not_empty"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    factory_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("factories.id", ondelete="RESTRICT"))
+    code: Mapped[str] = mapped_column(String(CODE_MAX_LENGTH))
+    name: Mapped[str] = mapped_column(String(NAME_MAX_LENGTH))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Set once by the management command; a disabled station authenticates nothing.
+    disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class StationCredential(Base):
+    """A station's bearer credential. Only its SHA-256 digest is stored, never the secret.
+
+    At most one credential per station is active (not revoked). Issuing a new one
+    revokes the previous one in the same transaction. Never deleted.
+    """
+
+    __tablename__ = "station_credentials"
+    __table_args__ = (
+        UniqueConstraint("secret_sha256", name="uq_station_credentials_secret_sha256"),
+        CheckConstraint("secret_sha256 ~ '^[0-9a-f]{64}$'", name="secret_sha256_hex"),
+        Index(
+            "uq_station_credentials_active_station",
+            "station_id",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    station_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("stations.id", ondelete="RESTRICT"))
+    secret_sha256: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

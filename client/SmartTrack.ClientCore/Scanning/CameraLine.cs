@@ -471,15 +471,22 @@ public static class CameraLineParser
 /// Splits a byte stream into Camera frames (LF or CR LF terminated). A frame longer
 /// than 4096 bytes before its terminator is one FAULT, with or without a
 /// terminator: without one, bytes are discarded up to the next LF. A frame still
-/// open when the connection closes is a FAULT. Nothing of a frame is kept or
-/// logged (D13).
+/// open when the connection closes is a FAULT. Raw frame bytes are retained only
+/// by the in-memory current-session diagnostic ring (the D13 exception); they are
+/// not persisted or sent to the application logger.
 /// </summary>
 public sealed class CameraLineReader
 {
     private readonly List<byte> _buffer = [];
+    private readonly CameraLineLog? _lineLog;
     private bool _discarding;
 
-    public IReadOnlyList<CameraLineResult> Feed(ReadOnlySpan<byte> bytes)
+    public CameraLineReader(CameraLineLog? lineLog = null)
+    {
+        _lineLog = lineLog;
+    }
+
+    public IReadOnlyList<CameraLineResult> Feed(ReadOnlySpan<byte> bytes, DateTimeOffset? at = null)
     {
         var results = new List<CameraLineResult>();
         foreach (var b in bytes)
@@ -493,7 +500,10 @@ public sealed class CameraLineReader
                 else
                 {
                     var length = _buffer.Count > 0 && _buffer[^1] == (byte)'\r' ? _buffer.Count - 1 : _buffer.Count;
-                    results.Add(CameraLineParser.Parse(_buffer.ToArray().AsSpan(0, length)));
+                    var rawBytes = _buffer.ToArray();
+                    var result = CameraLineParser.Parse(rawBytes.AsSpan(0, length));
+                    _lineLog?.Add(at ?? DateTimeOffset.UtcNow, rawBytes, result);
+                    results.Add(result);
                 }
 
                 _buffer.Clear();
@@ -510,7 +520,9 @@ public sealed class CameraLineReader
             if (_buffer.Count > CameraFieldRules.MaxFrameBytes + 1
                 || (_buffer.Count == CameraFieldRules.MaxFrameBytes + 1 && b != (byte)'\r'))
             {
-                results.Add(CameraLineResult.Fault(CameraFrameFaults.FrameTooLong));
+                var result = CameraLineResult.Fault(CameraFrameFaults.FrameTooLong);
+                _lineLog?.Add(at ?? DateTimeOffset.UtcNow, _buffer.ToArray(), result);
+                results.Add(result);
                 _buffer.Clear();
                 _discarding = true;
             }
@@ -520,11 +532,19 @@ public sealed class CameraLineReader
     }
 
     /// <summary>The connection closed. A frame without its terminator is a FAULT.</summary>
-    public CameraLineResult? Close()
+    public CameraLineResult? Close(DateTimeOffset? at = null)
     {
         var open = _buffer.Count > 0 && !_discarding;
+        var rawBytes = open ? _buffer.ToArray() : [];
         _buffer.Clear();
         _discarding = false;
-        return open ? CameraLineResult.Fault(CameraFrameFaults.FrameNotTerminated) : null;
+        if (!open)
+        {
+            return null;
+        }
+
+        var result = CameraLineResult.Fault(CameraFrameFaults.FrameNotTerminated);
+        _lineLog?.Add(at ?? DateTimeOffset.UtcNow, rawBytes, result);
+        return result;
     }
 }

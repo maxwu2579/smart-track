@@ -114,6 +114,9 @@ class HistoryFilters:
     barcode: str | None = None
     result: ScanResult | None = None
     reason: RedReason | None = None
+    # Not a user filter: the Factory a station caller is bound to (revision 0009).
+    # None outside the station API. Part of the cursor digest.
+    factory_id: uuid.UUID | None = None
 
     def validate(self) -> None:
         for field, value in (("recorded_from", self.recorded_from), ("recorded_to", self.recorded_to)):
@@ -153,6 +156,7 @@ class HistoryFilters:
             f"barcode={'' if self.barcode is None else str(len(self.barcode)) + ':' + self.barcode}",
             f"result={self.result.value if self.result else ''}",
             f"reason={self.reason.value if self.reason else ''}",
+            f"factory={self.factory_id or ''}",
         )
         return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:32]
 
@@ -482,6 +486,8 @@ def _query(filters: HistoryFilters) -> Select[Any]:
         conditions.append(ScanDecision.result == filters.result.value)
     if filters.reason is not None:
         conditions.append(dict(_REASON_COLUMNS)[filters.reason].is_(True))
+    if filters.factory_id is not None:
+        conditions.append(Product.factory_id == filters.factory_id)
     return query.where(and_(*conditions)) if conditions else query
 
 

@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr, field_validator
 
-from app.api.dependencies import get_database, require_loopback_connection
+from app.api.dependencies import get_database, get_factory_scope, require_loopback_connection
 from app.api.errors import ErrorDetail, ErrorResponse, error_response
 from app.application import product_configuration as use_cases
 from app.domain.product_configuration import InvalidConfigurationValueError
@@ -117,8 +117,11 @@ def create_factory(body: FactoryCreate, database: Database = Depends(get_databas
 
 
 @router.get("/factories", response_model=list[FactoryResponse], responses=_UNAVAILABLE)
-def list_factories(database: Database = Depends(get_database)) -> Any:
-    return use_cases.list_factories(database)
+def list_factories(
+    database: Database = Depends(get_database),
+    factory_scope: uuid.UUID | None = Depends(get_factory_scope),
+) -> Any:
+    return use_cases.list_factories(database, factory_id=factory_scope)
 
 
 @router.get(

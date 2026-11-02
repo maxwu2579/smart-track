@@ -79,6 +79,8 @@ def run_migrations_online() -> None:
     except SQLAlchemyError as exc:
         logger.error("Migration failed", exc_info=exc)
         sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
+        if sqlstate == "P0010":
+            raise CommandError("Cannot downgrade 0010: fixed field names do not satisfy the 0009 ASCII rule.") from None
         raise CommandError(
             f"The migration failed with a database error ({type(exc).__name__},"
             f" SQLSTATE {sqlstate or 'none'}). Whether it was applied must be checked with"

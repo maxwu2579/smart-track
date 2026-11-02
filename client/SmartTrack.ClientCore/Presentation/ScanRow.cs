@@ -241,6 +241,8 @@ public sealed record ScanRow(
                 + unrecorded,
             DispatchStatus.DispatchFailed => $"DISPATCH_FAILED - {plc} reported a failure. Not resent." + unrecorded,
             DispatchStatus.Uncertain => $"UNCERTAIN - {plc} outcome unknown. Not resent." + unrecorded,
+            DispatchStatus.NotDispatchedTooLate =>
+                $"PENDING - NOT dispatched: the scan is older than the Reject time window. {plc} NOT called. Never sent later.",
             _ => dispatch.Status.ToString(),
         };
     }

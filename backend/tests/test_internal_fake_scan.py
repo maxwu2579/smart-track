@@ -158,7 +158,6 @@ def test_production_application_never_mounts_the_routes(make_app: Callable[..., 
         _env_file=None,
         environment="production",
         installation_id="synthetic-installation",
-        host="0.0.0.0",
         database_url=unreachable_database_url(),
     )
     forced = settings.model_copy(update={"internal_fake_scan_enabled": True})
@@ -373,9 +372,10 @@ def test_there_is_no_update_delete_or_listing(api: TestClient) -> None:
         "/api/v1/internal/fake/barcodes",
         "/api/v1/internal/fake/global-barcodes",
         "/api/v1/barcodes",
-        "/api/v1/scan-events",
     ):
         assert api.get(path).status_code == 404
+    # The station API (revision 0009) submits scan events; it has no listing either.
+    assert api.get("/api/v1/scan-events").status_code == 405
 
 
 # --- database not usable ----------------------------------------------------
@@ -578,6 +578,7 @@ def _stored_receipt(observation: ScanObservation, version: int = FINGERPRINT_VER
         fingerprint=observation.fingerprint(),
         product_id=observation.product_id,
         profile_version_id=uuid.UUID(PROFILE_ID),
+        station_id=None,
         batch_id=observation.batch_id,
         barcode_claim="FIRST_OCCURRENCE",
         created_at=datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),

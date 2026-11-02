@@ -1,3 +1,5 @@
+using SmartTrack.Client.Ui;
+
 namespace SmartTrack.Client;
 
 /// <summary>
@@ -103,27 +105,27 @@ public abstract class OperatorView : UserControl
 
     // --- controls -------------------------------------------------------------
 
-    protected static ComboBox NewCombo() => new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
+    // The R2.1 dark controls: touch height (44 px at 96 dpi) and the dark style; the same control types as before.
+    protected static ComboBox NewCombo() => new DarkCombo { Dock = DockStyle.Fill, Font = Theme.Body(10.5f) };
 
-    protected static TextBox NewBox(string text = "") => new() { Dock = DockStyle.Fill, Text = text };
+    protected static TextBox NewBox(string text = "") => new() { Dock = DockStyle.Fill, Text = text, Font = Theme.Body(10.5f) };
 
     protected static Button NewButton(string text, int width = 0) =>
-        new() { Text = text, Height = 28, Width = width == 0 ? 120 : width, UseVisualStyleBackColor = true };
+        new DarkButton(text, ButtonKind.Neutral, 10f) { AutoSize = true, TouchHeight = 44 };
 
     /// <summary>Wrapping text: as wide as its cell allows, as tall as it needs.</summary>
     protected static Label NewText(string text, int maxWidth = 334, bool bold = false)
     {
         var label = new Label
         {
-            Text = text, AutoSize = true, MaximumSize = new Size(maxWidth, 0), Margin = new Padding(3, 3, 3, 3),
+            Text = text, AutoSize = true, MaximumSize = new Size(maxWidth, 0), Margin = new Padding(0, 2, 0, 6),
+            ForeColor = Theme.Ink, Font = Theme.Body(10f, bold ? FontStyle.Bold : FontStyle.Regular), UseMnemonic = false,
         };
-        if (bold)
-        {
-            label.Font = new Font(label.Font, FontStyle.Bold);
-        }
-
         return label;
     }
+
+    /// <summary>Lets the column widths of a list built elsewhere scale with the font, like those of <see cref="NewList"/>.</summary>
+    protected void ScaleColumnsOf(ListView list) => _lists.Add(list);
 
     protected ListView NewList(params (string Title, int Width)[] columns)
     {
@@ -143,6 +145,7 @@ public abstract class OperatorView : UserControl
             list.Columns.Add(title, width);
         }
 
+        PageKit.Darken(list);
         _lists.Add(list);
         return list;
     }

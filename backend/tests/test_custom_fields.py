@@ -24,14 +24,14 @@ from tests.conftest import loopback_client
 from tests.database_support import unreachable_database_url
 
 
-@pytest.mark.parametrize("name", ["Brand", "brand", "Customer", "Line", "Country", "SAP", "Model.No-2_x", "a" * 64])
+@pytest.mark.parametrize("name", ["Brand", "brand", "Customer", "Line", "Country", "SAP", "Model.No-2_x", "a" * 32, "客户", "订单号_1", "客户.名称", "A", "㐀"])
 def test_valid_names_are_kept_exactly(name: str) -> None:
     assert validate_fixed_name(name) == name
 
 
 @pytest.mark.parametrize(
     "name",
-    ["", " Brand", "Brand ", "1Brand", "_Brand", "Br and", "Br=and", "Ä", "İndex", "a" * 65, None, 7],
+    ["", " Brand", "Brand ", "1Brand", "_Brand", "Br and", "Br=and", "Ä", "İndex", "a" * 33, "1客户", "_x", "客 户", "客户\u3000", "Ｃustomer", "客户，名", "😀", "a\u0001", None, 7],
 )
 def test_invalid_names_are_refused_without_quoting_them(name: object) -> None:
     with pytest.raises(InvalidConfigurationValueError) as excinfo:
@@ -46,6 +46,20 @@ def test_invalid_names_are_refused_without_quoting_them(name: object) -> None:
 def test_reserved_names_are_refused_in_any_ascii_case(name: str) -> None:
     with pytest.raises(InvalidConfigurationValueError, match="reserved"):
         validate_fixed_name(name)
+
+
+def test_fixed_name_is_normalized_before_validation_and_keying() -> None:
+    # U+212A has a canonical NFC mapping to ASCII K.
+    from app.domain.camera_fields import name_key
+    normalized = validate_fixed_name("\u212Austomer")
+    assert normalized == "Kustomer"
+    assert name_key(normalized) == name_key(validate_fixed_name("kustomer"))
+
+
+def test_camera_name_rule_remains_ascii() -> None:
+    from app.domain.camera_fields import is_valid_name
+    assert not is_valid_name("客户")
+    assert is_valid_name("A" * 64)
 
 
 def test_the_reserved_list_is_the_design_list() -> None:

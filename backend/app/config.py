@@ -62,10 +62,10 @@ class Settings(BaseSettings):
     environment: Literal["development", "test", "production"]
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
-    # Bind address. In development and test it must be a loopback IP address,
-    # because those environments serve endpoints that have no authentication
-    # yet (see _check_supported). Production values are deployment-specific and
-    # are never defaulted here.
+    # Bind address. Always a loopback IP address: development and test serve
+    # endpoints that have no authentication, and production (same-machine
+    # deployment) serves plain HTTP with station credentials, which must never
+    # cross the network (see _check_supported).
     host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
 
@@ -90,6 +90,12 @@ class Settings(BaseSettings):
     # in production (see _check_supported). Every Barcode it records occupies
     # a permanent key, so it belongs with a development or test database only.
     internal_fake_scan_enabled: bool = False
+
+    # Whether the station API accepts synthetic scans (scan_source FAKE: FakeCamera
+    # or test bench). Off unless asked for. Set only for a Fake acceptance
+    # installation with its own database; a production database never receives a
+    # synthetic scan. It does not mount any Fake endpoint.
+    synthetic_scans_allowed: bool = False
 
     # Local PostgreSQL URL, credentials included, so it is a secret. There is no
     # default and no fallback database: when unset, anything that needs the
@@ -136,12 +142,13 @@ class Settings(BaseSettings):
                 "internal_fake_scan_enabled cannot be true when environment is production:"
                 " the internal fake scan mode has no authentication"
             )
-        if self.environment != "production" and not is_loopback_address(self.host):
+        if not is_loopback_address(self.host):
             # Development and test mount configuration endpoints without
-            # authentication; they must not be reachable from another machine.
+            # authentication; production serves plain HTTP for stations on this
+            # computer only. Neither may be reachable from another machine.
             raise ValueError(
-                "host must be a loopback IP address (127.0.0.1 or ::1) when environment is"
-                " development or test: unauthenticated endpoints are served there"
+                "host must be a loopback IP address (127.0.0.1 or ::1): unauthenticated endpoints"
+                " (development, test) and plain-HTTP station credentials (production) must not leave this computer"
             )
         return self
 

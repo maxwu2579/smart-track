@@ -1,3 +1,8 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32;
 
@@ -78,8 +83,8 @@ public sealed record MxComponentComStatus(bool Registered, string? ProgId, ComCl
 public static class MxComponentComProbe
 {
     /// <summary>
-    /// The ProgIDs looked for. Unconfirmed until checked against the installed SDK (P-16): a wrong
-    /// name only makes MX Component look not installed, never enables a write.
+    /// The ProgIDs looked for, in order. Unconfirmed until checked against the installed MX Component V4
+    /// (P-16, stage B): a wrong name only makes MX Component look not installed, never enables a write.
     /// </summary>
     public static readonly IReadOnlyList<string> ProgIds = ["ActUtlType.ActUtlType", "ActUtlType64.ActUtlType64"];
 
@@ -128,31 +133,279 @@ public static class MxComponentComProbe
 }
 
 /// <summary>
-/// The MX Component session factory of this build: it reports, from the COM registration only,
-/// whether MX Component is installed for this process, and creates no session. The call binding
-/// (creating the ActUtlType object and calling it) is added only after it is validated with the
-/// installed SDK (P-16): its ProgID, apartment threading and return codes are not verifiable on a
-/// PC without MX Component, so none is guessed. Every request is therefore refused before anything
-/// is opened or written.
+/// One dedicated single-threaded apartment (STA) thread that owns COM objects: it creates,
+/// calls and releases them, strictly one work item at a time and in order. A caller blocks
+/// on its own thread (never this one) until its item has run. A caller that stops waiting
+/// does not cancel the item: the item keeps the thread until it returns, and nothing else
+/// runs meanwhile, so a COM object is never used concurrently or released under a call.
 /// </summary>
-public sealed class ComMxComponentSessionFactory(IComRegistrationSource registrations) : IMxComponentSessionFactory
+public sealed class StaComWorker : IDisposable
 {
+    private readonly BlockingCollection<Action> _queue = new();
+    private readonly Thread _thread;
+
+    public StaComWorker(string name)
+    {
+        _thread = new Thread(Run) { IsBackground = true, Name = name };
+        if (OperatingSystem.IsWindows())
+        {
+            _thread.SetApartmentState(ApartmentState.STA);
+        }
+
+        _thread.Start();
+    }
+
+    public int ManagedThreadId => _thread.ManagedThreadId;
+
+    /// <summary>Items queued and not yet started (for diagnostics and tests).</summary>
+    public int QueuedItems => _queue.Count;
+
+    /// <summary>Queues work for the STA thread; the task completes when it has run there.</summary>
+    public Task<T> InvokeAsync<T>(Func<T> work)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            _queue.Add(() =>
+            {
+                try
+                {
+                    done.SetResult(work());
+                }
+                catch (Exception exception)
+                {
+                    done.SetException(exception);
+                }
+            });
+        }
+        catch (InvalidOperationException)
+        {
+            done.SetException(new ObjectDisposedException(nameof(StaComWorker)));
+        }
+
+        return done.Task;
+    }
+
+    /// <summary>Runs work on the STA thread and waits for it. Inline when already on that thread.</summary>
+    public T Invoke<T>(Func<T> work) =>
+        Thread.CurrentThread == _thread ? work() : InvokeAsync(work).GetAwaiter().GetResult();
+
+    private void Run()
+    {
+        // A managed blocking wait on an STA thread pumps COM messages, so in-apartment calls are served.
+        foreach (var item in _queue.GetConsumingEnumerable())
+        {
+            item();
+        }
+    }
+
+    /// <summary>Accepts no new work; work already queued still runs, then the thread ends.</summary>
+    public void Dispose() => _queue.CompleteAdding();
+}
+
+/// <summary>
+/// A COM object created from a ProgID and used only on its <see cref="StaComWorker"/>: late-bound
+/// (IDispatch) property sets and method calls, and its release. The raw object never leaves the
+/// STA thread. Generic COM mechanics; nothing vendor-specific.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public sealed class StaComObject : IDisposable
+{
+    private readonly StaComWorker _sta;
+    private object? _instance;
+
+    private StaComObject(StaComWorker sta, object instance)
+    {
+        _sta = sta;
+        _instance = instance;
+    }
+
+    /// <summary>Creates the object on the STA thread. Throws when the ProgID is not registered or creation fails.</summary>
+    public static StaComObject Create(StaComWorker sta, string progId)
+    {
+        ArgumentNullException.ThrowIfNull(sta);
+        return sta.Invoke(() =>
+        {
+            var type = Type.GetTypeFromProgID(progId, throwOnError: false)
+                ?? throw new COMException($"The COM class {progId} is not registered for this process.");
+            var instance = Activator.CreateInstance(type)
+                ?? throw new COMException($"The COM class {progId} could not be created.");
+            return new StaComObject(sta, instance);
+        });
+    }
+
+    /// <summary>The thread the object lives on (for checks).</summary>
+    public int OwnerThreadId => _sta.ManagedThreadId;
+
+    public object? Call(string member, params object?[] arguments) =>
+        _sta.Invoke(() => Dispatch(member, BindingFlags.InvokeMethod, arguments));
+
+    public object? Get(string member) => _sta.Invoke(() => Dispatch(member, BindingFlags.GetProperty, []));
+
+    public void Set(string member, object? value) => _sta.Invoke(() => Dispatch(member, BindingFlags.SetProperty, [value]));
+
+    private object? Dispatch(string member, BindingFlags kind, object?[] arguments)
+    {
+        var instance = _instance ?? throw new ObjectDisposedException(nameof(StaComObject));
+        try
+        {
+            return instance.GetType().InvokeMember(member, kind, binder: null, instance, arguments, CultureInfo.InvariantCulture);
+        }
+        catch (TargetInvocationException wrapped) when (wrapped.InnerException is not null)
+        {
+            // The COM exception itself (for example an HRESULT from the control), not the reflection wrapper.
+            ExceptionDispatchInfo.Capture(wrapped.InnerException).Throw();
+            throw;
+        }
+    }
+
+    /// <summary>Releases the object on its STA thread. Calls nothing on it. Idempotent.</summary>
+    public void Dispose() => _sta.Invoke(() =>
+    {
+        if (_instance is { } instance)
+        {
+            _instance = null;
+            Marshal.FinalReleaseComObject(instance);
+        }
+
+        return 0;
+    });
+}
+
+/// <summary>The vendor control's calls. Called only on the STA thread that owns the control.</summary>
+public interface IMxComponentControl
+{
+    int Open();
+
+    int SetDevice(string device, int value);
+
+    int Close();
+
+    /// <summary>Releases the control. Calls nothing on the PLC.</summary>
+    void Release();
+}
+
+/// <summary>
+/// An <see cref="IMxComponentSession"/> whose every call is one work item on a <see cref="StaComWorker"/>.
+/// The Reject write checks, inside that same work item and immediately before the vendor call, whether it
+/// may still start (deadline, interlock, driver closed, cancellation, request abandoned): a write that was
+/// queued behind another item and lost its permission meanwhile never reaches the control. Once the vendor
+/// call has begun nothing can stop or undo it. Vendor-neutral, so the queueing can be tested without MX Component.
+/// </summary>
+public sealed class StaMxComponentSession(StaComWorker sta, IMxComponentControl control) : IMxComponentSession
+{
+    public int Open() => sta.Invoke(control.Open);
+
+    public int SetDevice(string device, int value) => sta.Invoke(() => control.SetDevice(device, value));
+
+    public int SetDeviceIfStillAllowed(string device, int value, Func<bool> mayStart) =>
+        sta.Invoke(() => mayStart() ? control.SetDevice(device, value) : throw new RejectWriteNotStartedException());
+
+    public int Close() => sta.Invoke(control.Close);
+
+    public void Dispose() => sta.Invoke(() =>
+    {
+        control.Release();
+        return 0;
+    });
+}
+
+/// <summary>
+/// MX Component's ActUtlType control. Member names from the MX Component Version 4 manual: property
+/// <c>ActLogicalStationNumber</c>, methods <c>Open()</c>, <c>SetDevice(device, value)</c> and <c>Close()</c>,
+/// each returning 0 on success and an error code otherwise. **Not checked against an installed type library,
+/// and its threading, message-loop and lifetime requirements are unknown (P-16, stage B).** Release never
+/// calls SetDevice.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public sealed class ActUtlTypeControl : IMxComponentControl
+{
+    private readonly StaComObject _control;
+
+    private ActUtlTypeControl(StaComObject control) => _control = control;
+
+    /// <summary>Creates the control on the STA thread and sets its logical station. Throws when that fails.</summary>
+    public static ActUtlTypeControl Create(StaComWorker sta, string progId, int logicalStationNumber)
+    {
+        var control = StaComObject.Create(sta, progId);
+        try
+        {
+            control.Set("ActLogicalStationNumber", logicalStationNumber);
+        }
+        catch
+        {
+            control.Dispose();
+            throw;
+        }
+
+        return new ActUtlTypeControl(control);
+    }
+
+    public int Open() => Code(_control.Call("Open"));
+
+    public int SetDevice(string device, int value) => Code(_control.Call("SetDevice", device, value));
+
+    public int Close() => Code(_control.Call("Close"));
+
+    public void Release() => _control.Dispose();
+
+    private static int Code(object? result) => result switch
+    {
+        int code => code,
+        null => throw new InvalidDataException("MX Component returned no value."),
+        _ => Convert.ToInt32(result, CultureInfo.InvariantCulture),
+    };
+}
+
+/// <summary>
+/// The MX Component session factory: finds ActUtlType in the COM registration for this process's
+/// bitness (<see cref="MxComponentComProbe"/>) and creates sessions on one dedicated STA thread.
+/// Availability means "registered for this process", nothing more: it is not a validated binding
+/// and never enables a write (see <see cref="Configuration.PlcOptions.WriteBlockReason"/>). When the
+/// class is missing, registered for the other bitness, or cannot be created, it says so and creates
+/// nothing; it never pretends to be connected.
+/// </summary>
+public sealed class ComMxComponentSessionFactory(IComRegistrationSource registrations) : IMxComponentSessionFactory, IDisposable
+{
+    private readonly Lazy<StaComWorker> _sta = new(() => new StaComWorker("MX Component STA"));
+
     public MxComponentComStatus Probe() => MxComponentComProbe.Probe(registrations);
 
     public bool IsAvailable(out string unavailableReason)
     {
-        unavailableReason = Explain(Probe());
-        return false;
+        var status = Probe();
+        unavailableReason = status.Registered ? "" : status.Reason;
+        return status.Registered;
     }
 
     public IMxComponentSession? TryCreate(int logicalStationNumber, out string unavailableReason)
     {
-        unavailableReason = Explain(Probe());
-        return null;
+        var status = Probe();
+        if (!status.Registered || status.ProgId is null || !OperatingSystem.IsWindows())
+        {
+            unavailableReason = status.Reason;
+            return null;
+        }
+
+        try
+        {
+            unavailableReason = "";
+            return new StaMxComponentSession(_sta.Value, ActUtlTypeControl.Create(_sta.Value, status.ProgId, logicalStationNumber));
+        }
+        catch (Exception exception)
+        {
+            // Nothing was opened: an object that cannot be created or configured is not a session.
+            unavailableReason = $"MX Component unavailable: {status.ProgId} could not be created ({exception.GetType().Name}).";
+            return null;
+        }
     }
 
-    private static string Explain(MxComponentComStatus status) => status.Registered
-        ? $"MX Component unavailable: {status.Reason[..^1]}, but its call binding is not enabled until it is validated"
-          + " with the installed SDK (P-16)."
-        : status.Reason;
+    public void Dispose()
+    {
+        if (_sta.IsValueCreated)
+        {
+            _sta.Value.Dispose();
+        }
+    }
 }

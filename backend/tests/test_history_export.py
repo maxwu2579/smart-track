@@ -309,9 +309,9 @@ def test_the_export_refuses_a_connection_that_is_not_loopback(unreachable_app: F
     assert TestClient(unreachable_app).get(EXPORT).status_code == 403
 
 
-def test_the_export_is_not_offered_in_production(make_app: Callable[..., FastAPI]) -> None:
+def test_the_export_requires_a_station_credential_in_production(make_app: Callable[..., FastAPI]) -> None:
     app = make_app(environment="production", installation_id="synthetic-install-01", database_url=unreachable_database_url())
-    assert loopback_client(app).get(EXPORT).status_code == 404
+    assert loopback_client(app).get(EXPORT).status_code == 401
 
 
 def test_the_export_is_read_with_get_only(unreachable_app: FastAPI) -> None:

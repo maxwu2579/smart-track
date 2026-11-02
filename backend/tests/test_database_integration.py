@@ -280,6 +280,8 @@ TABLES_1_1E = {"scan_decisions", "reject_requests", "scan_history", "history_set
 TABLES_1_1G_M1 = {"batch_field_catalog"}
 TABLES_1_1G_M2 = {"custom_fields", "custom_field_versions"}
 ALL_TABLES = TABLES_1_1B | TABLES_1_1C | TABLES_1_1D | TABLES_1_1E | TABLES_1_1G_M1 | TABLES_1_1G_M2
+# Revision 0009 (stations). ALL_TABLES keeps meaning "every table up to 0008".
+TABLES_0009 = {"stations", "station_credentials"}
 
 
 def test_migrations_apply_and_revert(database: Database) -> None:
@@ -298,7 +300,7 @@ def test_migrations_apply_and_revert(database: Database) -> None:
             return list(session.execute(text("SELECT version_num FROM alembic_version")).scalars())
 
     before = default_schema_tables()
-    if before & ({"alembic_version"} | ALL_TABLES):
+    if before & ({"alembic_version"} | ALL_TABLES | TABLES_0009):
         pytest.fail(
             "Refusing to run: the test database already holds migration history or"
             " application tables. It is not a clean test database.",
@@ -307,8 +309,8 @@ def test_migrations_apply_and_revert(database: Database) -> None:
 
     try:
         command.upgrade(alembic_config(settings), "head")
-        assert applied_revisions() == ["0008"]
-        assert default_schema_tables() - before == {"alembic_version"} | ALL_TABLES
+        assert applied_revisions() == ["0009"]
+        assert default_schema_tables() - before == {"alembic_version"} | ALL_TABLES | TABLES_0009
 
         # The models and the migration describe the same schema.
         with database.engine.connect() as connection:
@@ -329,6 +331,20 @@ def test_migrations_apply_and_revert(database: Database) -> None:
                 )
 
         assert len(history_indexes()) == 4
+
+        # One step back: the station tables and event_receipts.station_id are gone (0009).
+        command.downgrade(alembic_config(settings), "0008")
+        assert applied_revisions() == ["0008"]
+        assert default_schema_tables() - before == {"alembic_version"} | ALL_TABLES
+        with database.session() as session:
+            assert "station_id" not in set(
+                session.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns"
+                        " WHERE table_schema = current_schema() AND table_name = 'event_receipts'"
+                    )
+                ).scalars()
+            )
 
         # One step back: only the History query indexes are gone (1.1G-M3-1); every table stays.
         command.downgrade(alembic_config(settings), "0007")
@@ -405,7 +421,7 @@ def test_migrations_apply_and_revert(database: Database) -> None:
 
         # And forward again, from the baseline.
         command.upgrade(alembic_config(settings), "head")
-        assert default_schema_tables() - before == {"alembic_version"} | ALL_TABLES
+        assert default_schema_tables() - before == {"alembic_version"} | ALL_TABLES | TABLES_0009
 
         command.downgrade(alembic_config(settings), "base")
         assert applied_revisions() == []

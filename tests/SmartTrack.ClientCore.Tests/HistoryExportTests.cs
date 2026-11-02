@@ -425,7 +425,7 @@ public sealed class HistoryExportTests : IDisposable
         Assert.Equal(HistoryExportOutcome.Refused, (await client.ExportAsync(reversed, Destination(), CancellationToken.None)).Outcome);
         Assert.Equal(HistoryExportOutcome.Refused, (await client.ExportAsync(Applied with { Barcode = "" }, Destination(), CancellationToken.None)).Outcome);
         var (off, offHandler, _, _) = Client((_, _) => Task.FromResult(Xlsx(Workbook)), enabled: false);
-        Assert.Equal("fake_scan_disabled", (await off.ExportAsync(Applied, Destination(), CancellationToken.None)).ErrorCode);
+        Assert.Equal("business_api_not_configured", (await off.ExportAsync(Applied, Destination(), CancellationToken.None)).ErrorCode);
         Assert.Empty(handler.Requests);
         Assert.Empty(offHandler.Requests);
         Assert.False(File.Exists(Destination()));

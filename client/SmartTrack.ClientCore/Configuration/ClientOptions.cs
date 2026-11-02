@@ -16,11 +16,27 @@ public sealed class ClientOptions
     public int HttpTimeoutSeconds { get; set; } = 10;
 
     /// <summary>
-    /// Turns on the Fake scanning station (FakeCamera, FakePLC and the internal Fake
-    /// backend endpoints). Off unless asked for; refused in Production, and only
-    /// with a backend on this machine.
+    /// Development and test only: the business requests go to the backend's internal, unauthenticated Fake
+    /// endpoints. Off unless asked for; refused in Production, and only with a backend on this machine.
+    /// It says nothing about the devices: the Camera and PLC modes are separate settings.
     /// </summary>
     public bool FakeScanEnabled { get; set; }
+
+    /// <summary>
+    /// The station credential file (same-machine production): a DPAPI blob for the current Windows user,
+    /// written by the installation's management command. Set: the business requests go to the station API
+    /// with this credential. Empty: no station API. Never the credential itself.
+    /// </summary>
+    public string StationCredentialFile { get; set; } = "";
+
+    /// <summary>True when the business requests use the station API (a station credential file is configured).</summary>
+    public bool StationApiEnabled => StationCredentialFile.Length > 0;
+
+    /// <summary>
+    /// True when the client has a business API at all: the station API, or the internal Fake endpoints in
+    /// development and test. False: the operator areas are inactive.
+    /// </summary>
+    public bool BusinessApiEnabled => StationApiEnabled || FakeScanEnabled;
 
     /// <summary>
     /// How many times a request whose outcome is unknown is sent again, with the

@@ -360,7 +360,7 @@ def test_unknown_commit_outcome_is_not_reported_as_a_failure_to_save(
 # --- HTTP: no unauthenticated configuration in production ------------------
 
 
-def test_configuration_endpoints_are_not_offered_in_production(
+def test_configuration_endpoints_require_a_station_credential_in_production(
     make_app: Callable[..., FastAPI],
 ) -> None:
     app = make_app(
@@ -369,7 +369,8 @@ def test_configuration_endpoints_are_not_offered_in_production(
         database_url=unreachable_database_url(),
     )
 
-    # A local connection, so the only thing refusing it is the missing router.
+    # A local connection without a station credential (revision 0009): refused before
+    # anything is read.
     with loopback_client(app) as client:
         responses = [
             client.get("/api/v1/factories"),
@@ -382,5 +383,5 @@ def test_configuration_endpoints_are_not_offered_in_production(
         ]
         health = client.get("/api/v1/health")
 
-    assert [response.status_code for response in responses] == [404] * len(responses)
+    assert [response.status_code for response in responses] == [401] * len(responses)
     assert health.status_code == 200

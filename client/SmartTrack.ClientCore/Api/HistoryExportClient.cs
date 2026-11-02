@@ -32,6 +32,7 @@ public sealed record HistoryExportResult(
     long Bytes = 0)
 {
     public bool Saved => Outcome == HistoryExportOutcome.Saved;
+    public string? BlankWarning { get; init; }
 }
 
 /// <summary>
@@ -73,7 +74,7 @@ public sealed class HistoryExportClient(
     public TimeSpan Timeout => TimeSpan.FromSeconds(_options.HistoryExportTimeoutSeconds);
 
     public async Task<HistoryExportResult> ExportAsync(
-        HistoryQuery query, string destination, CancellationToken cancellationToken)
+        HistoryQuery query, string destination, CancellationToken cancellationToken, Guid? templateId = null, string fileFormat = "xlsx")
     {
         ArgumentNullException.ThrowIfNull(query);
         ArgumentException.ThrowIfNullOrEmpty(destination);
@@ -84,7 +85,11 @@ public sealed class HistoryExportClient(
 
         try
         {
-            return await ExportOnceAsync(query, destination, cancellationToken);
+            if (fileFormat is not ("xlsx" or "csv") || fileFormat == "csv" && templateId is null)
+            {
+                return new(HistoryExportOutcome.Refused, "Choose a valid export template and format.");
+            }
+            return await ExportOnceAsync(query, destination, cancellationToken, templateId, fileFormat);
         }
         finally
         {
@@ -93,11 +98,13 @@ public sealed class HistoryExportClient(
     }
 
     private async Task<HistoryExportResult> ExportOnceAsync(
-        HistoryQuery query, string destination, CancellationToken cancellationToken)
+        HistoryQuery query, string destination, CancellationToken cancellationToken, Guid? templateId, string fileFormat)
     {
-        if (!_options.FakeScanEnabled)
+        if (!_options.BusinessApiEnabled)
         {
-            return new(HistoryExportOutcome.Refused, "Fake scanning is not enabled.", ErrorCode: "fake_scan_disabled");
+            return new(
+                HistoryExportOutcome.Refused, "No backend business connection is configured (no station credential).",
+                ErrorCode: "business_api_not_configured");
         }
 
         // The page size is the History tab's, not the export's: it is never sent.
@@ -116,22 +123,26 @@ public sealed class HistoryExportClient(
         var temporary = Path.Combine(directory, $"~smarttrack-export-{Guid.NewGuid():N}.partial");
         var correlationId = Guid.NewGuid().ToString();
         var watch = Stopwatch.StartNew();
+        var csv = fileFormat == "csv";
+        byte[] signature = csv ? [0xEF, 0xBB, 0xBF] : ZipSignature;
+        var expectedMediaType = csv ? "text/csv" : MediaType;
+        var fileDescription = csv ? "UTF-8 CSV file" : "Excel workbook";
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(Timeout);
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, query.ExportPath());
+            using var request = new HttpRequestMessage(HttpMethod.Get, query.ExportPath(templateId, fileFormat));
             request.Headers.Add(BackendHealthClient.CorrelationIdHeader, correlationId);
             using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             var status = (int)response.StatusCode;
             if (!response.IsSuccessStatusCode)
             {
-                return await RefusalAsync(response, status, correlationId, timeout.Token);
+                return await RefusalAsync(response, status, correlationId, timeout.Token, templateId is not null);
             }
 
-            if (!string.Equals(response.Content.Headers.ContentType?.MediaType, MediaType, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(response.Content.Headers.ContentType?.MediaType, expectedMediaType, StringComparison.OrdinalIgnoreCase))
             {
-                return Unexpected(status, correlationId, "Backend answered with something other than an Excel workbook. No file was saved.");
+                return Unexpected(status, correlationId, $"Backend answered with something other than an {fileDescription}. No file was saved.");
             }
 
             var expected = response.Content.Headers.ContentLength;
@@ -140,7 +151,7 @@ public sealed class HistoryExportClient(
                 ? parsed
                 : null;
             long written;
-            var start = new byte[ZipSignature.Length];
+            var start = new byte[signature.Length];
             await using (var body = await response.Content.ReadAsStreamAsync(timeout.Token))
             await using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous))
             {
@@ -151,12 +162,12 @@ public sealed class HistoryExportClient(
 
             if (expected is { } length && length != written)
             {
-                return Unexpected(status, correlationId, "The workbook did not arrive complete. No file was saved.");
+                return Unexpected(status, correlationId, "The export did not arrive complete. No file was saved.");
             }
 
-            if (written < ZipSignature.Length || !start.AsSpan().SequenceEqual(ZipSignature))
+            if (written < signature.Length || !start.AsSpan().SequenceEqual(signature))
             {
-                return Unexpected(status, correlationId, "The answer is not an Excel workbook. No file was saved.");
+                return Unexpected(status, correlationId, $"The answer is not an {fileDescription}. No file was saved.");
             }
 
             // One move: the destination is either the previous file or the complete workbook.
@@ -165,10 +176,12 @@ public sealed class HistoryExportClient(
             logger.LogInformation(
                 "History export saved. Route={Route} Status={Status} Rows={Rows} Bytes={Bytes} ElapsedMs={ElapsedMs} CorrelationId={CorrelationId}",
                 Route, status, rows, written, watch.ElapsedMilliseconds, correlationId);
+            var blankWarning = response.Headers.TryGetValues("X-SmartTrack-Export-Blanks", out var blankHeaders)
+                ? ExportBlankNotice.Parse(blankHeaders.FirstOrDefault()) : null;
             return new(
                 HistoryExportOutcome.Saved,
-                $"Saved {(rows is { } n ? n.ToString("N0", CultureInfo.InvariantCulture) + " recorded scan(s)" : "the export")} ({written:N0} bytes).",
-                status, null, rows, written);
+                $"Saved {(rows is { } n ? n.ToString("N0", CultureInfo.InvariantCulture) + " recorded scan(s)" : "the export")} ({written:N0} bytes)." + (blankWarning is null ? "" : " " + blankWarning),
+                status, null, rows, written) { BlankWarning = blankWarning };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -197,7 +210,7 @@ public sealed class HistoryExportClient(
                 ex.GetType().Name, Route, watch.ElapsedMilliseconds, correlationId);
             return new(
                 HistoryExportOutcome.Failed,
-                $"The workbook could not be saved ({ex.GetType().Name}). The chosen file was not changed.");
+                $"The export could not be saved ({ex.GetType().Name}). The chosen file was not changed.");
         }
         finally
         {
@@ -225,7 +238,7 @@ public sealed class HistoryExportClient(
     }
 
     private async Task<HistoryExportResult> RefusalAsync(
-        HttpResponseMessage response, int status, string correlationId, CancellationToken cancellationToken)
+        HttpResponseMessage response, int status, string correlationId, CancellationToken cancellationToken, bool hasTemplate)
     {
         var error = await ReadErrorAsync(response, cancellationToken);
         logger.LogWarning(
@@ -235,6 +248,8 @@ public sealed class HistoryExportClient(
         // never the rejected value.
         var (outcome, message) = (status, error?.ErrorCode) switch
         {
+            (404, _) when hasTemplate => (HistoryExportOutcome.Refused, "This template no longer exists. Refresh templates and export again. No file was saved."),
+            (422, "export_template_format_mismatch") => (HistoryExportOutcome.Refused, "The template format changed. Refresh templates and export again. No file was saved."),
             (422, "export_too_large") =>
                 (HistoryExportOutcome.Refused, $"Too many recorded scans for one export. {error!.Message} No file was saved."),
             (422, _) => (HistoryExportOutcome.Refused, "The backend refused the filters" + Details(error) + ". No file was saved."),

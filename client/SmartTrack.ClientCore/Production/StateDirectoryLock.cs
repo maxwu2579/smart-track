@@ -28,11 +28,9 @@ public sealed class StateDirectoryUnavailableException(string message) : Invalid
 /// </summary>
 public sealed class StateDirectoryLock : IDisposable
 {
-    private static readonly HashSet<string> OwnedInThisProcess = new(StringComparer.Ordinal);
-
     private readonly Mutex _mutex;
     private readonly string _identity;
-    private bool _disposed;
+    private int _disposed;
 
     private StateDirectoryLock(string directory, string identity, Mutex mutex)
     {
@@ -86,11 +84,58 @@ public sealed class StateDirectoryLock : IDisposable
                 $"The client state folder is not a usable path ({ex.GetType().Name}). The client cannot start.");
         }
 
+        var mutex = NamedOwnership.TryAcquire(name, out var inUse, out var failure);
+        if (mutex is null)
+        {
+            throw new StateDirectoryUnavailableException(inUse
+                ? InUse
+                // Typically: held by another Windows user. Not knowing is not "free".
+                : $"Ownership of the client state folder cannot be established ({failure}). Another"
+                  + " Smart Track V2 client may be using it. The client cannot start.");
+        }
+
+        return new StateDirectoryLock(canonical, name, mutex);
+    }
+
+    private const string InUse =
+        "Another Smart Track V2 client is already running with the same state folder. Only one client may use it"
+        + " at a time, so that saves of Product limits that are not settled cannot be overlooked. Close the other"
+        + " client first.";
+
+    public void Dispose()
+    {
+        // Once, also when disposed concurrently.
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            NamedOwnership.Release(_identity, _mutex);
+        }
+    }
+}
+
+/// <summary>
+/// The single-owner protection behind <see cref="StateDirectoryLock"/> and <see cref="RealPlcOutputLock"/>:
+/// a Windows named mutex taken without waiting, plus a set that refuses a second owner inside the same process
+/// (where the mutex would simply be acquired again). A mutex left by a process that ended without releasing it
+/// (a crash) passes to the next owner. Released when disposed or when the process ends.
+/// </summary>
+internal static class NamedOwnership
+{
+    private static readonly HashSet<string> OwnedInThisProcess = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The owned mutex, or null: <paramref name="inUse"/> when another owner holds it, otherwise
+    /// <paramref name="failure"/> names why ownership cannot be established. Never waits.
+    /// </summary>
+    public static Mutex? TryAcquire(string name, out bool inUse, out string? failure)
+    {
+        inUse = false;
+        failure = null;
         lock (OwnedInThisProcess)
         {
             if (OwnedInThisProcess.Contains(name))
             {
-                throw new StateDirectoryUnavailableException(InUse);
+                inUse = true;
+                return null;
             }
 
             Mutex mutex;
@@ -100,10 +145,8 @@ public sealed class StateDirectoryLock : IDisposable
             }
             catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException)
             {
-                // Typically: held by another Windows user. Not knowing is not "free".
-                throw new StateDirectoryUnavailableException(
-                    $"Ownership of the client state folder cannot be established ({ex.GetType().Name}). Another"
-                    + " Smart Track V2 client may be using it. The client cannot start.");
+                failure = ex.GetType().Name;
+                return null;
             }
 
             bool owned;
@@ -120,33 +163,23 @@ public sealed class StateDirectoryLock : IDisposable
             if (!owned)
             {
                 mutex.Dispose();
-                throw new StateDirectoryUnavailableException(InUse);
+                inUse = true;
+                return null;
             }
 
             OwnedInThisProcess.Add(name);
-            return new StateDirectoryLock(canonical, name, mutex);
+            return mutex;
         }
     }
 
-    private const string InUse =
-        "Another Smart Track V2 client is already running with the same state folder. Only one client may use it"
-        + " at a time, so that saves of Product limits that are not settled cannot be overlooked. Close the other"
-        + " client first.";
-
-    public void Dispose()
+    public static void Release(string name, Mutex mutex)
     {
         lock (OwnedInThisProcess)
         {
-            if (_disposed)
-            {
-                return;
-            }
-
-            _disposed = true;
-            OwnedInThisProcess.Remove(_identity);
+            OwnedInThisProcess.Remove(name);
             try
             {
-                _mutex.ReleaseMutex();
+                mutex.ReleaseMutex();
             }
             catch (ApplicationException)
             {
@@ -154,7 +187,53 @@ public sealed class StateDirectoryLock : IDisposable
                 // handle below abandons it, and the next owner takes it over.
             }
 
-            _mutex.Dispose();
+            mutex.Dispose();
+        }
+    }
+}
+
+/// <summary>The real PLC output is owned by another Smart Track V2 client on this computer.</summary>
+public sealed class RealPlcOutputUnavailableException(string message) : InvalidOperationException(message);
+
+/// <summary>
+/// Exclusive ownership of the real Reject output (MX Component) on this computer by one client process.
+///
+/// The state folder lock protects one folder; two clients with different folders (another Windows user, or a
+/// configured <c>SmartTrack:StateDirectory</c>) would each have their own Reject interlock and could both write
+/// to the PLC. This lock is taken at startup by every client configured for real PLC writes, whatever its folder,
+/// so at most one of them runs. Same protection as the state folder lock (<see cref="NamedOwnership"/>): a Global
+/// named mutex, never waited for, released at exit or when the process ends. The interlock record is not a lock.
+///
+/// Scope: one computer. Not a protection across computers, and not a check that two logical stations of the
+/// MX Component utility point at different PLCs (the lock is per computer, not per station).
+/// </summary>
+public sealed class RealPlcOutputLock : IDisposable
+{
+    public const string MutexName = @"Global\SmartTrackV2.RealPlcOutput";
+
+    private readonly Mutex _mutex;
+    private int _disposed;
+
+    private RealPlcOutputLock(Mutex mutex) => _mutex = mutex;
+
+    /// <summary>Takes ownership or throws <see cref="RealPlcOutputUnavailableException"/>. Never waits.</summary>
+    public static RealPlcOutputLock Acquire()
+    {
+        var mutex = NamedOwnership.TryAcquire(MutexName, out var inUse, out var failure);
+        return mutex is not null
+            ? new RealPlcOutputLock(mutex)
+            : throw new RealPlcOutputUnavailableException(inUse
+                ? "Another Smart Track V2 client on this computer already owns the real PLC Reject output. Only one client"
+                  + " may write to the PLC; close the other client first."
+                : $"Ownership of the real PLC Reject output cannot be established ({failure}). Another Smart Track V2"
+                  + " client may be using it. The client cannot start with real PLC writes.");
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            NamedOwnership.Release(MutexName, _mutex);
         }
     }
 }

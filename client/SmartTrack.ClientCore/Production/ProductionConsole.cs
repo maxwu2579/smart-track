@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using SmartTrack.ClientCore.Api;
 using SmartTrack.ClientCore.Scanning;
 
@@ -100,13 +101,17 @@ public sealed class ProductionConsole
     private readonly ScanProcessor processor;
     private readonly ProfileSaveGuard saveGuard;
 
+    private readonly Microsoft.Extensions.Logging.ILogger<ProductionConsole> _logger;
+
     public ProductionConsole(
-        FakeScanApiClient api, FakeCamera camera, ScanProcessor processor, ProfileSaveGuard saveGuard)
+        FakeScanApiClient api, FakeCamera camera, ScanProcessor processor, ProfileSaveGuard saveGuard,
+        Microsoft.Extensions.Logging.ILogger<ProductionConsole>? logger = null)
     {
         this.api = api;
         this.camera = camera;
         this.processor = processor;
         this.saveGuard = saveGuard;
+        _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<ProductionConsole>.Instance;
         // What blocks Start can change without anything else changing here.
         saveGuard.Changed += (_, _) => OnChanged();
     }
@@ -126,6 +131,10 @@ public sealed class ProductionConsole
     private bool _running;
     private bool _starting;
     private int _session;
+    // Scans in ProcessAsync (submission and, for a RED, its one dispatch), also after Stop. A manual PLC test waits for 0.
+    private int _processing;
+    // A manual PLC test holds the stopped state: Start is refused until it ends.
+    private bool _plcTest;
     private ConsoleCounters _counters = ConsoleCounters.Zero;
     private string? _limitsNotice;
     // Incremented by every change of the Factory or Product selection. An answer
@@ -202,6 +211,7 @@ public sealed class ProductionConsole
             {
                 return _running ? "Production is running."
                     : _starting ? "Start is in progress."
+                    : _plcTest ? "A manual PLC test is running (Settings › PLC)."
                     : _factory is null ? "Select a Factory."
                     : _product is null ? "Select a Product."
                     : SaveBlocker() is { } save ? save
@@ -211,6 +221,59 @@ public sealed class ProductionConsole
                     : null;
             }
         }
+    }
+
+    /// <summary>
+    /// Why a manual PLC test may not run now, or null: production must be fully stopped (not running, not starting)
+    /// and no scan may still be in its flow (a RED emitted before Stop still dispatches).
+    /// </summary>
+    public string? PlcTestBlocker
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return PlcTestBlockerLocked();
+            }
+        }
+    }
+
+    private string? PlcTestBlockerLocked() =>
+        _running ? "production is running; Stop Production first."
+        : _starting ? "production is starting."
+        : _processing > 0 ? $"{_processing} scan(s) are still being processed (a Reject may still be dispatched); wait until they finish."
+        : _plcTest ? "a PLC test is running."
+        : null;
+
+    /// <summary>
+    /// Reserves the stopped state for one manual PLC test: true when production is fully stopped and no scan is in its
+    /// flow; Start is then refused until <see cref="EndPlcTest"/>. Otherwise false with the reason.
+    /// </summary>
+    public bool TryBeginPlcTest(out string? reason)
+    {
+        lock (_gate)
+        {
+            reason = PlcTestBlockerLocked();
+            if (reason is not null)
+            {
+                return false;
+            }
+
+            _plcTest = true;
+        }
+
+        OnChanged();
+        return true;
+    }
+
+    public void EndPlcTest()
+    {
+        lock (_gate)
+        {
+            _plcTest = false;
+        }
+
+        OnChanged();
     }
 
     // --- Factory ----------------------------------------------------------------
@@ -591,6 +654,15 @@ public sealed class ProductionConsole
     /// </summary>
     public async Task<ConsoleResult> StartAsync(CancellationToken cancellationToken)
     {
+        var result = await StartCoreAsync(cancellationToken);
+        _logger.Log(result.Ok ? Microsoft.Extensions.Logging.LogLevel.Information : Microsoft.Extensions.Logging.LogLevel.Warning,
+            "Production Start {Outcome}. Session={Session} Product={Product} Batch={Batch} Reason={Reason}",
+            result.Ok ? "accepted" : "refused", Session, Product?.Code, Batch?.Code, result.Message);
+        return result;
+    }
+
+    private async Task<ConsoleResult> StartCoreAsync(CancellationToken cancellationToken)
+    {
         FactoryResponse factory;
         ProductResponse product;
         BatchResponse batch;
@@ -606,6 +678,11 @@ public sealed class ProductionConsole
             if (_starting)
             {
                 return ConsoleResult.Refused("Start is already in progress.");
+            }
+
+            if (_plcTest)
+            {
+                return ConsoleResult.Refused("Production not started: a manual PLC test is running (Settings › PLC).");
             }
 
             if (_factory is null)
@@ -692,6 +769,8 @@ public sealed class ProductionConsole
             }
 
             _running = false;
+            _logger.LogInformation("Production Stop. Session={Session} Product={Product} Batch={Batch}",
+                _session, _product?.Code, _batch?.Code);
         }
 
         return Notify(ConsoleResult.Done(
@@ -751,6 +830,7 @@ public sealed class ProductionConsole
 
         if (emission.Fault is not null)
         {
+            _logger.LogWarning("Camera input FAULT Kind={Kind}", emission.Fault.Kind);
             OnChanged();
         }
 
@@ -766,7 +846,11 @@ public sealed class ProductionConsole
     /// Product and Batch, captured at <paramref name="receivedAt"/> (the Camera sends
     /// no time of its own). Nothing is evaluated here.
     /// </summary>
-    public ConsoleEmission? EmitCameraResult(CameraLineResult result, DateTimeOffset receivedAt)
+    /// <param name="receivedTimestamp">
+    /// The frame's receipt on the monotonic clock, as stamped by the adapter; null when unknown (then the scan has
+    /// no monotonic capture stamp, and a Reject driver with a time window is never called for it).
+    /// </param>
+    public ConsoleEmission? EmitCameraResult(CameraLineResult result, DateTimeOffset receivedAt, long? receivedTimestamp = null)
     {
         ArgumentNullException.ThrowIfNull(result);
         ConsoleEmission emission;
@@ -777,7 +861,9 @@ public sealed class ProductionConsole
                 return null;
             }
 
-            var emitted = CameraEmissions.From(new FakeTestContext(_product.Id, _batch.Id), result, receivedAt, "Camera");
+            // The real camera (SICK adapter): the only source that is not synthetic.
+            var emitted = CameraEmissions.From(
+                new FakeTestContext(_product.Id, _batch.Id), result, receivedAt, "Camera", receivedTimestamp, synthetic: false);
             if (emitted.Fault is { } fault)
             {
                 _counters = _counters with { Fault = _counters.Fault + 1 };
@@ -805,6 +891,28 @@ public sealed class ProductionConsole
     public async Task<ConsoleScanResult> ProcessAsync(ConsoleScan scan, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scan);
+        lock (_gate)
+        {
+            _processing++;
+        }
+
+        try
+        {
+            return await ProcessCoreAsync(scan, cancellationToken);
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _processing--;
+            }
+
+            OnChanged();
+        }
+    }
+
+    private async Task<ConsoleScanResult> ProcessCoreAsync(ConsoleScan scan, CancellationToken cancellationToken)
+    {
         var outcome = await processor.ProcessAsync(scan.Observation, cancellationToken);
 
         bool earlier;
@@ -848,7 +956,7 @@ public sealed class ProductionConsole
             await RefreshProfileAsync(cancellationToken);
         }
 
-        OnChanged();
+        // Changed is raised by ProcessAsync once the scan has left the flow.
         return new(scan, outcome, earlier, notice);
     }
 
@@ -973,7 +1081,7 @@ public sealed class ProductionConsole
         {
             // The limits last displayed are kept on screen as "not confirmed"; none is invented.
             (_profileState, _profileMessage) =
-                (ProfileState.Unknown, $"The limits could not be read. {profile.Message} Use Refresh limits to try again.");
+                (ProfileState.Unknown, $"The limits could not be read. {profile.Message} Use Refresh beside Limits to try again.");
         }
     }
 

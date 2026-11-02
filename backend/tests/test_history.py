@@ -520,9 +520,9 @@ def test_history_refuses_a_connection_that_is_not_loopback(unreachable_app: Fast
     assert response.status_code == 403
 
 
-def test_history_is_not_offered_in_production(make_app: Callable[..., FastAPI]) -> None:
+def test_history_requires_a_station_credential_in_production(make_app: Callable[..., FastAPI]) -> None:
     app = make_app(
         environment="production", installation_id="synthetic-install-01", database_url=unreachable_database_url()
     )
     response = loopback_client(app).get("/api/v1/history/scans")
-    assert response.status_code == 404
+    assert response.status_code == 401

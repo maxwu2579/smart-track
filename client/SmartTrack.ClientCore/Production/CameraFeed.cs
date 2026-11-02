@@ -19,6 +19,19 @@ public enum CameraFeedState
 
     /// <summary>The real Camera feed could not be started or stopped working; see the text.</summary>
     Error,
+
+    /// <summary>
+    /// SICK TCP is selected but cannot be used: the real-device approval is missing
+    /// or the saved Camera settings cannot be read. Nothing connects, the
+    /// FakeCamera input is off and production cannot start.
+    /// </summary>
+    Blocked,
+}
+
+/// <summary>The outcome of saving and applying Camera settings from the window.</summary>
+public sealed record CameraSettingsResult(bool Ok, string Message, IReadOnlyList<string> Problems)
+{
+    public static CameraSettingsResult Refused(string message) => new(false, message, []);
 }
 
 public sealed record CameraFeedStatus(CameraFeedState State, string Text, DateTimeOffset At);
@@ -28,8 +41,14 @@ public sealed record CameraFeedStatus(CameraFeedState State, string Text, DateTi
 /// development). One per process; it owns at most one adapter and one reading
 /// loop at a time.
 ///
-/// - Only when <c>Camera:Mode=SickTcp</c> and <c>Camera:RealDeviceConnectionApproved=true</c>;
-///   otherwise it does nothing and the FakeCamera stays in use.
+/// - Only when the effective mode is <c>SickTcp</c> and the startup configuration
+///   records <c>Camera:RealDeviceConnectionApproved=true</c>. With the FakeCamera it
+///   does nothing; with SICK TCP selected but not usable it is Blocked (no
+///   connection, no FakeCamera input, no production start).
+/// - The effective mode and endpoint come from <see cref="CameraSourceConfiguration"/>
+///   (startup configuration plus the settings saved from the window). They change
+///   only through <see cref="SaveAndApply"/>, only while production is stopped and
+///   no connection exists; the adapter reads them when production starts.
 /// - <see cref="StartAsync"/> after production started; <see cref="StopAsync"/> after
 ///   it stopped; disposing (client exit) stops it as well.
 /// - Frames are handled strictly in the order received, one at a time, through the
@@ -46,11 +65,12 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
 {
     private static readonly TimeSpan DisposeWait = TimeSpan.FromSeconds(10);
 
-    private readonly CameraOptions _options;
+    private readonly CameraSourceConfiguration _configuration;
     private readonly ProductionConsole _console;
     private readonly TimeProvider _time;
     private readonly ILogger<CameraFeed> _logger;
     private readonly ILogger<SickCameraTcpAdapter> _adapterLogger;
+    private readonly CameraLineLog? _lineLog;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly CancellationTokenSource _exit = new();
     private SickCameraTcpAdapter? _adapter;
@@ -58,24 +78,191 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
     private CameraFeedStatus _status;
     private bool _disposed;
 
+    // The configuration in effect. Replaced only by SaveAndApply, under the lifecycle lock.
+    private volatile CameraOptions _options;
+    private volatile string? _problem;
+
+    /// <summary>The startup configuration alone (no saved settings).</summary>
     public CameraFeed(
         IOptions<CameraOptions> options, ProductionConsole console, TimeProvider time,
-        ILogger<CameraFeed> logger, ILogger<SickCameraTcpAdapter> adapterLogger)
+        ILogger<CameraFeed> logger, ILogger<SickCameraTcpAdapter> adapterLogger, CameraLineLog? lineLog = null)
+        : this(CameraSourceConfiguration.Fixed(options.Value), console, time, logger, adapterLogger, lineLog)
     {
-        _options = options.Value;
+    }
+
+    public CameraFeed(
+        CameraSourceConfiguration configuration, ProductionConsole console, TimeProvider time,
+        ILogger<CameraFeed> logger, ILogger<SickCameraTcpAdapter> adapterLogger, CameraLineLog? lineLog = null)
+    {
+        _configuration = configuration;
         _console = console;
         _time = time;
         _logger = logger;
         _adapterLogger = adapterLogger;
-        _status = UsesRealCamera
-            ? new(CameraFeedState.Stopped, $"Camera {Endpoint}: not connected (connects when production starts).", time.GetUtcNow())
-            : new(CameraFeedState.Fake, "Camera: FakeCamera (synthetic input). No device is connected.", time.GetUtcNow());
+        _lineLog = lineLog;
+        _options = configuration.Resolve();
+        _problem = configuration.Problem;
+        _status = IdleStatus();
+        if (_status.State == CameraFeedState.Blocked)
+        {
+            _logger.LogWarning("Camera BLOCKED: {Reason}", _status.Text);
+        }
     }
 
-    /// <summary>True only for <c>SickTcp</c> with the Owner's recorded approval.</summary>
-    public bool UsesRealCamera => _options.UsesRealCamera && _options.RealDeviceConnectionApproved;
+    public CameraSourceConfiguration Configuration => _configuration;
+
+    /// <summary>A copy of the Camera configuration in effect (what Start Production would use).</summary>
+    public CameraOptions Active
+    {
+        get
+        {
+            var o = _options;
+            return new CameraOptions
+            {
+                Mode = o.Mode, Host = o.Host, Port = o.Port, RealDeviceConnectionApproved = o.RealDeviceConnectionApproved,
+                ConnectTimeoutSeconds = o.ConnectTimeoutSeconds, ReconnectDelayMilliseconds = o.ReconnectDelayMilliseconds,
+                MaxReconnectDelayMilliseconds = o.MaxReconnectDelayMilliseconds,
+            };
+        }
+    }
+
+    /// <summary>True when the effective mode is SICK TCP, or the settings cannot be read, whether or not it can be used.</summary>
+    public bool RequestsRealCamera => _options.UsesRealCamera || _problem is not null;
+
+    /// <summary>True only for <c>SickTcp</c> with the Owner's recorded approval and usable settings.</summary>
+    public bool UsesRealCamera => _problem is null && _options.UsesRealCamera && _options.RealDeviceConnectionApproved;
+
+    /// <summary>The FakeCamera input is available only when the FakeCamera is the effective source.</summary>
+    public bool AllowsFakeInput => _problem is null && !_options.UsesRealCamera;
+
+    /// <summary>Why production cannot start because of the Camera source, or null.</summary>
+    public string? StartBlocker =>
+        _problem is { } problem ? $"the Camera settings cannot be used. {problem}"
+        : _options.UsesRealCamera && !_options.RealDeviceConnectionApproved
+            ? "SICK TCP is selected but this client has no real-device connection approval (Camera:RealDeviceConnectionApproved)."
+              + " Select Fake Camera in Camera Settings, or start the client with the Owner's approval."
+            : null;
+
+    /// <summary>
+    /// True when the Camera settings may be saved and applied now: production is
+    /// neither running nor starting, no Camera connection exists and no Start or
+    /// Stop of the Camera is under way.
+    /// </summary>
+    public bool CanApply => !_disposed && !_console.IsRunning && !_console.IsStarting
+                            && _lifecycle.CurrentCount == 1 && _adapter is null;
+
+    /// <summary>
+    /// Reserves the camera lifecycle for a short connection test. A probe cannot
+    /// overlap production start/stop or another camera connection.
+    /// </summary>
+    public bool TryBeginConnectionTest(out IDisposable? lease)
+    {
+        lease = null;
+        if (!_lifecycle.Wait(0))
+        {
+            return false;
+        }
+
+        if (_disposed || _console.IsRunning || _console.IsStarting || _adapter is not null)
+        {
+            _lifecycle.Release();
+            return false;
+        }
+
+        lease = new LifecycleLease(_lifecycle);
+        return true;
+    }
+
+    private sealed class LifecycleLease(SemaphoreSlim lifecycle) : IDisposable
+    {
+        private SemaphoreSlim? _lifecycle = lifecycle;
+
+        public void Dispose()
+        {
+            Interlocked.Exchange(ref _lifecycle, null)?.Release();
+        }
+    }
 
     public string Endpoint => $"{_options.Host}:{_options.Port}";
+
+    private CameraFeedStatus IdleStatus()
+    {
+        var now = _time.GetUtcNow();
+        if (_problem is { } problem)
+        {
+            return new(CameraFeedState.Blocked, $"Camera settings: BLOCKED - {problem} Nothing connects; FakeCamera input is off.", now);
+        }
+
+        if (_options.UsesRealCamera && !_options.RealDeviceConnectionApproved)
+        {
+            return new(CameraFeedState.Blocked,
+                $"Camera {Endpoint}: BLOCKED - SICK TCP is selected but this client has no real-device connection approval."
+                + " Nothing connects; FakeCamera input is off.", now);
+        }
+
+        return _options.UsesRealCamera
+            ? new(CameraFeedState.Stopped, $"Camera {Endpoint}: not connected (connects when production starts).", now)
+            : new(CameraFeedState.Fake, "Camera: FakeCamera (synthetic input). No device is connected.", now);
+    }
+
+    /// <summary>
+    /// Checks, saves and applies Camera settings entered in the window. Refused
+    /// (nothing saved, nothing changed) while production is running, starting or
+    /// stopping, or while a Camera connection exists. Applying never connects:
+    /// the adapter is created only when production starts. The real-device
+    /// approval is not part of the settings and is never changed here.
+    /// </summary>
+    public CameraSettingsResult SaveAndApply(string? mode, string? host, string? port)
+    {
+        var problems = CameraConnectionSettings.Validate(mode, host, port, out var settings);
+        if (problems.Count > 0)
+        {
+            return new CameraSettingsResult(false, "Not saved: correct the Camera settings.", problems);
+        }
+
+        if (!_lifecycle.Wait(0))
+        {
+            return CameraSettingsResult.Refused("Not saved: the Camera is starting or stopping. Try again when production has stopped.");
+        }
+
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_console.IsRunning || _console.IsStarting || _adapter is not null)
+            {
+                return CameraSettingsResult.Refused(
+                    "Not saved: Camera settings can only be changed while production is stopped. Stop Production first.");
+            }
+
+            var failure = _configuration.Save(settings!);
+            if (failure is not null)
+            {
+                _logger.LogError("The Camera settings could not be saved ({Problem}).", failure);
+                return CameraSettingsResult.Refused($"Not saved: the settings file could not be written ({failure}). Nothing changed.");
+            }
+
+            _options = _configuration.Resolve();
+            _problem = _configuration.Problem;
+            _logger.LogInformation(
+                "Camera settings saved and applied. Mode={Mode} UsesRealCamera={UsesRealCamera}", _options.Mode, UsesRealCamera);
+            var status = IdleStatus();
+            SetStatus(status.State, status.Text);
+            var overridden = _configuration.Keys.Any
+                ? " Values set by the startup configuration still take precedence (see In use now)."
+                : "";
+            return new CameraSettingsResult(true, $"Saved and applied. {Describe()}{overridden}", []);
+        }
+        finally
+        {
+            _lifecycle.Release();
+        }
+    }
+
+    private string Describe() =>
+        _problem is not null ? "The Camera settings cannot be used."
+        : !_options.UsesRealCamera ? "FakeCamera in use; no device connects."
+        : _options.RealDeviceConnectionApproved ? $"SICK TCP {Endpoint}: connects when production starts."
+        : $"SICK TCP {Endpoint} is BLOCKED: this client has no real-device connection approval.";
 
     public CameraFeedStatus Status => Volatile.Read(ref _status);
 
@@ -120,7 +307,7 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
             SickCameraTcpAdapter adapter;
             try
             {
-                adapter = SickCameraTcpAdapter.Create(_options, _time, _adapterLogger);
+                adapter = SickCameraTcpAdapter.Create(_options, _time, _adapterLogger, _lineLog);
             }
             catch (InvalidOperationException ex)
             {
@@ -175,7 +362,8 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
 
         if (UsesRealCamera && Status.State != CameraFeedState.Error)
         {
-            SetStatus(CameraFeedState.Stopped, $"Camera {Endpoint}: not connected (connects when production starts).");
+            var idle = IdleStatus();
+            SetStatus(idle.State, idle.Text);
         }
     }
 
@@ -238,7 +426,7 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
 
     private async Task OnFrameAsync(CameraFrameEvent frame, CancellationToken exit)
     {
-        var emission = _console.EmitCameraResult(frame.Result, frame.At);
+        var emission = _console.EmitCameraResult(frame.Result, frame.At, frame.Timestamp);
         if (emission is null)
         {
             FramesNotSubmitted++;
@@ -261,6 +449,10 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
 
     private void SetStatus(CameraFeedState state, string text)
     {
+        if (state == CameraFeedState.Blocked && state != Status.State)
+        {
+            _logger.LogWarning("Camera BLOCKED: {Reason}", text);
+        }
         var status = new CameraFeedStatus(state, text, _time.GetUtcNow());
         Volatile.Write(ref _status, status);
         StatusChanged?.Invoke(this, status);

@@ -9,17 +9,20 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 
 from app import __version__
 from app.api.errors import ErrorResponse, register_error_handlers
 from app.api import (
     batches,
     custom_fields,
+    export_templates,
     history,
     internal_fake_scan,
     internal_fake_scan_events,
     product_configuration,
+    station_api,
+    station_auth,
 )
 from app.api.middleware import RequestContextMiddleware
 from app.api.router import API_V1_PREFIX, api_v1_router
@@ -77,19 +80,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     batches.register_batch_error_handlers(app)
     custom_fields.register_custom_field_error_handlers(app)
     history.register_history_error_handlers(app)
+    export_templates.register_export_template_error_handlers(app)
     internal_fake_scan.register_internal_fake_scan_error_handlers(app)
     internal_fake_scan_events.register_internal_fake_scan_event_error_handlers(app)
+    station_auth.register_station_auth_error_handlers(app)
     app.include_router(api_v1_router)
-    if not settings.is_production:
-        # The configuration and Batch endpoints have no authentication yet (Phase 2), so a
-        # production backend does not offer them at all. Elsewhere they accept
-        # loopback connections only (app.api.dependencies).
+    # The station API (revision 0009): every route requires a station credential,
+    # in every environment.
+    app.include_router(station_api.router, prefix=API_V1_PREFIX)
+    if settings.is_production:
+        # Production: the configuration and History routes for stations, each request
+        # authenticated and limited to the station's Factory (app.api.station_auth).
+        # The routers keep their own loopback check. The internal Fake routes are
+        # never mounted here.
+        scoped = [Depends(station_auth.require_station_scope)]
+        for router in (product_configuration.router, batches.router, custom_fields.router, history.router, export_templates.router):
+            app.include_router(router, prefix=API_V1_PREFIX, dependencies=scoped)
+    else:
+        # Development and test: the same routes without authentication, for loopback
+        # connections only (app.api.dependencies).
         app.include_router(product_configuration.router, prefix=API_V1_PREFIX)
         app.include_router(batches.router, prefix=API_V1_PREFIX)
         # Phase 1.1G-M2 operator fixed fields: same restrictions as the configuration routes.
         app.include_router(custom_fields.router, prefix=API_V1_PREFIX)
         # Phase 1.1G-M3-1 History query: read only, same restrictions.
         app.include_router(history.router, prefix=API_V1_PREFIX)
+        app.include_router(export_templates.router, prefix=API_V1_PREFIX)
         if settings.internal_fake_scan_enabled:
             # Fake-only and opt-in. Settings refuse the flag in production, and
             # this branch is not reached there either.

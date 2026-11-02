@@ -1,6 +1,7 @@
 """Request-scoped access to resources the application owns, and connection checks."""
 
 import logging
+import uuid
 
 from fastapi import HTTPException, Request
 
@@ -15,6 +16,19 @@ def get_database(request: Request) -> Database:
     if database is None:
         raise DatabaseNotConfiguredError()
     return database
+
+
+def get_factory_scope(request: Request) -> uuid.UUID | None:
+    """The Factory a station caller is bound to (app.api.station_auth), or None outside the station API.
+
+    In production every configuration and History route is mounted behind the
+    station scope check, which sets it first. If it is missing there, the request
+    fails instead of reading every Factory.
+    """
+    scope = getattr(request.state, "factory_scope", None)
+    if scope is None and request.app.state.settings.is_production:
+        raise RuntimeError("production route served without a station scope")
+    return scope
 
 
 def require_loopback_connection(request: Request) -> None:

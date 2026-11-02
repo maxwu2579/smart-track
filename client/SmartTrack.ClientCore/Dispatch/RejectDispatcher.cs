@@ -29,6 +29,9 @@ public sealed class DispatchAttemptGuard
         _consumed.TryGetValue(sourceEventId, out var attempt) && attempt == attemptId;
 }
 
+/// <summary>When a scan was captured: the wall-clock time for the record and, when known, the monotonic stamp for timing.</summary>
+public readonly record struct ScanCapture(DateTimeOffset At, long? Timestamp);
+
 public enum DispatchStatus
 {
     /// <summary>The scan needs no Reject Request.</summary>
@@ -60,6 +63,12 @@ public enum DispatchStatus
 
     /// <summary>The outcome of the one call is unknown. Not resent.</summary>
     Uncertain,
+
+    /// <summary>
+    /// The scan is older than the driver's Reject time window: no authorisation was requested and the
+    /// driver was not called. The request stays PENDING (shown as NOT_DISPATCHED) and is never sent later.
+    /// </summary>
+    NotDispatchedTooLate,
 }
 
 /// <param name="DriverInvoked">Whether this handling called the driver.</param>
@@ -96,17 +105,44 @@ public sealed record DispatchOutcome(
 ///
 /// The dispatcher is only ever started by <see cref="Scanning.ScanProcessor"/> for
 /// the RED event it is submitting, while its request is PENDING. Nothing reads a list of requests in
-/// order to dispatch them. No timing rule is applied here: none is decided (P-07).
+/// order to dispatch them. The only timing rule is the driver's own Reject time window
+/// (<see cref="IRejectDriver.RejectTimeWindow"/>; none for the FakePLC, a configured value for MX
+/// Component): a scan older than it is never written, so a stall cannot deliver an old Reject late.
 /// </summary>
 public sealed class RejectDispatcher(
     FakeScanApiClient api,
     IRejectDriver driver,
     DispatchAttemptGuard guard,
-    ILogger<RejectDispatcher> logger)
+    ILogger<RejectDispatcher> logger,
+    TimeProvider? time = null)
 {
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+
     /// <summary>Starts the one attempt for the PENDING Reject Request of the event being submitted.</summary>
-    public async Task<DispatchOutcome> DispatchAsync(Guid sourceEventId, CancellationToken cancellationToken)
+    public Task<DispatchOutcome> DispatchAsync(Guid sourceEventId, CancellationToken cancellationToken) =>
+        DispatchAsync(sourceEventId, capture: null, cancellationToken);
+
+    /// <summary>
+    /// As above, with the scan's capture. When the driver has a Reject time window, the deadline is derived from
+    /// the capture's monotonic stamp and enforced before dispatch-start, before the driver is called, and by the
+    /// driver up to the device call itself. Without a monotonic stamp a windowed driver is never called and no
+    /// authorisation is requested (fail closed); the wall-clock time is never used for the deadline.
+    /// </summary>
+    public async Task<DispatchOutcome> DispatchAsync(Guid sourceEventId, ScanCapture? capture, CancellationToken cancellationToken)
     {
+        var deadline = DeadlineFor(capture);
+        if (driver.RejectTimeWindow is not null && (deadline is null || deadline.Value.IsExpired))
+        {
+            var why = deadline is null
+                ? "the scan has no monotonic capture stamp, so the Reject time window cannot be checked"
+                : $"the scan is older than the Reject time window ({(long)deadline.Value.Overdue.TotalMilliseconds} ms late)";
+            logger.LogWarning("Reject not dispatched: {Why}. SourceEventId={SourceEventId}", why, sourceEventId);
+            return new(
+                DispatchStatus.NotDispatchedTooLate, false, false, RejectState.Pending, null,
+                $"Not dispatched: {why}. It is never sent later.")
+            { Driver = driver.DisplayName };
+        }
+
         // Generated once. Every repetition of dispatch-start carries this same ID.
         var attemptId = Guid.NewGuid();
         var start = await api.StartDispatchAsync(sourceEventId, attemptId, cancellationToken);
@@ -120,8 +156,15 @@ public sealed class RejectDispatcher(
             return new(status, false, false, null, attemptId, start.Message) { Driver = driver.DisplayName };
         }
 
-        return await HandleAuthorisationAsync(sourceEventId, attemptId, start.Value!, cancellationToken);
+        return await HandleAuthorisationAsync(sourceEventId, attemptId, start.Value!, cancellationToken, deadline);
     }
+
+    // The request's deadline on the monotonic clock, or null when the driver has no window or the capture has no
+    // monotonic stamp. Never derived from the wall clock.
+    private RejectDeadline? DeadlineFor(ScanCapture? capture) =>
+        driver.RejectTimeWindow is { } window && capture?.Timestamp is { } stamp
+            ? RejectDeadline.AfterCapture(stamp, window, _time)
+            : null;
 
     /// <summary>
     /// Acts on one dispatch-start answer. Safe to call any number of times, from
@@ -129,11 +172,13 @@ public sealed class RejectDispatcher(
     /// of them at most.
     /// </summary>
     public async Task<DispatchOutcome> HandleAuthorisationAsync(
-        Guid sourceEventId, Guid attemptId, DispatchStartResponse response, CancellationToken cancellationToken) =>
-        (await HandleCoreAsync(sourceEventId, attemptId, response, cancellationToken)) with { Driver = driver.DisplayName };
+        Guid sourceEventId, Guid attemptId, DispatchStartResponse response, CancellationToken cancellationToken,
+        RejectDeadline? deadline = null) =>
+        (await HandleCoreAsync(sourceEventId, attemptId, response, deadline, cancellationToken)) with { Driver = driver.DisplayName };
 
     private async Task<DispatchOutcome> HandleCoreAsync(
-        Guid sourceEventId, Guid attemptId, DispatchStartResponse response, CancellationToken cancellationToken)
+        Guid sourceEventId, Guid attemptId, DispatchStartResponse response, RejectDeadline? deadline,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(response);
         var request = response.RejectRequest;
@@ -158,18 +203,32 @@ public sealed class RejectDispatcher(
         }
 
         DriverResult result;
-        try
+        var invoked = false;
+        if (deadline is { IsExpired: true } passed)
         {
-            result = await driver.SendRejectAsync(sourceEventId, attemptId, cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            // Whatever went wrong, including a timeout or the window closing: it
-            // is not known what the device received.
+            // Authorised, but the window passed while waiting for it: nothing is written.
             logger.LogWarning(
-                "Reject driver call did not complete ({ExceptionType}). SourceEventId={SourceEventId}",
-                ex.GetType().Name, sourceEventId);
-            result = DriverResult.Uncertain;
+                "Reject not written: the Reject time window passed before the device call ({Overdue} ms late). SourceEventId={SourceEventId}",
+                (long)passed.Overdue.TotalMilliseconds, sourceEventId);
+            result = DriverResult.Failed;
+        }
+        else
+        {
+            invoked = true;
+            try
+            {
+                // The deadline goes on to the device call itself.
+                result = await driver.SendRejectAsync(sourceEventId, attemptId, deadline, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                // Whatever went wrong, including a timeout or the window closing: it
+                // is not known what the device received.
+                logger.LogWarning(
+                    "Reject driver call did not complete ({ExceptionType}). SourceEventId={SourceEventId}",
+                    ex.GetType().Name, sourceEventId);
+                result = DriverResult.Uncertain;
+            }
         }
 
         var (status, report) = result switch
@@ -189,11 +248,11 @@ public sealed class RejectDispatcher(
         }
         catch (OperationCanceledException)
         {
-            return new(status, true, false, null, attemptId, "The outcome was not reported: the client is closing.");
+            return new(status, invoked, false, null, attemptId, "The outcome was not reported: the client is closing.");
         }
 
         return new(
-            status, true, recorded.IsConfirmed, recorded.Value?.State, attemptId,
+            status, invoked, recorded.IsConfirmed, recorded.Value?.State, attemptId,
             recorded.IsConfirmed ? "" : recorded.Message);
     }
 }

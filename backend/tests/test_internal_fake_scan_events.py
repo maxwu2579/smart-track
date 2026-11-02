@@ -157,7 +157,6 @@ def test_production_application_never_mounts_the_routes() -> None:
         _env_file=None,
         environment="production",
         installation_id="synthetic-installation",
-        host="0.0.0.0",
         database_url=unreachable_database_url(),
     )
     # Even with settings that got past validation some other way.
@@ -432,9 +431,10 @@ def test_there_is_no_way_to_change_delete_resend_or_search(api: TestClient) -> N
         f"{FAKE}/scan-history",
         f"{FAKE}/history",
         f"{FAKE}/history-setting/changes",
-        "/api/v1/scan-events",
     ):
         assert api.get(path).status_code == 404
+    # The station API (revision 0009) submits scan events; it has no listing either.
+    assert api.get("/api/v1/scan-events").status_code == 405
 
 
 def test_unreachable_database_is_503_without_details(api: TestClient) -> None:
@@ -824,14 +824,14 @@ class _StubDatabase:
 
 
 def _receipt(event: ScanEvent, version: int = SCAN_EVENT_FINGERPRINT_VERSION) -> object:
-    return SimpleNamespace(fingerprint_version=version, fingerprint=event.fingerprint())
+    return SimpleNamespace(fingerprint_version=version, fingerprint=event.fingerprint(), station_id=None)
 
 
 @pytest.fixture
 def processing_succeeds(monkeypatch: pytest.MonkeyPatch) -> None:
     # What the unconfirmed attempt computed: it must never be what is returned.
     monkeypatch.setattr(
-        scan_events, "process_in_transaction", lambda session, event: _processed(ScanResult.PASS)
+        scan_events, "process_in_transaction", lambda session, event, **kwargs: _processed(ScanResult.PASS)
     )
 
 
@@ -872,7 +872,7 @@ def test_unknown_outcome_stays_unknown_when_the_lookup_fails(processing_succeeds
         _receipt(_event(barcode="SYNTHETIC_OTHER_BARCODE")),
         _receipt(_event(captured_at=datetime(2027, 1, 1, tzinfo=UTC))),
         # The same ID recorded as a Phase 1.1D observation.
-        SimpleNamespace(fingerprint_version=1, fingerprint=_event().observation.fingerprint()),
+        SimpleNamespace(fingerprint_version=1, fingerprint=_event().observation.fingerprint(), station_id=None),
     ],
 )
 def test_unknown_outcome_with_another_content_under_the_same_id_is_a_conflict(
@@ -885,7 +885,7 @@ def test_unknown_outcome_with_another_content_under_the_same_id_is_a_conflict(
 
 
 def test_known_failures_are_not_reconciled(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fail(session: object, event: ScanEvent) -> None:
+    def fail(session: object, event: ScanEvent, **kwargs: object) -> None:
         raise ProductContextNotUsableError()
 
     monkeypatch.setattr(scan_events, "process_in_transaction", fail)

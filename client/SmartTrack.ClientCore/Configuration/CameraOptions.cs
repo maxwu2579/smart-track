@@ -12,6 +12,8 @@ namespace SmartTrack.ClientCore.Configuration;
 /// </summary>
 public sealed class CameraOptions
 {
+    public ImagePreviewOptions ImagePreview { get; set; } = new();
+    public NovaLiveViewOptions LiveView { get; set; } = new();
     public const string SectionName = "Camera";
 
     public const string FakeMode = "Fake";
@@ -44,6 +46,14 @@ public sealed class CameraOptions
     public bool UsesRealCamera => string.Equals(Mode, SickTcpMode, StringComparison.Ordinal);
 }
 
+public sealed class ImagePreviewOptions
+{
+    public string Folder { get; set; } = "";
+    public string Match { get; set; } = "Latest";
+    public string NumberField { get; set; } = "Img";
+    public int MatchTimeoutMilliseconds { get; set; } = 3000;
+}
+
 /// <summary>
 /// Rejects an invalid Camera configuration at startup. Messages name the setting,
 /// never repeat its value.
@@ -53,6 +63,20 @@ public sealed class CameraOptionsValidator : IValidateOptions<CameraOptions>
     public ValidateOptionsResult Validate(string? name, CameraOptions options)
     {
         var failures = new List<string>();
+        if (options.ImagePreview.Match is not ("Latest" or "ImageNumber"))
+        {
+            failures.Add("Camera:ImagePreview:Match must be Latest or ImageNumber.");
+        }
+
+        if (!Scanning.CameraFieldRules.IsValidName(options.ImagePreview.NumberField))
+        {
+            failures.Add("Camera:ImagePreview:NumberField must be a valid Camera field name.");
+        }
+
+        if (options.ImagePreview.MatchTimeoutMilliseconds is < 500 or > 10000)
+        {
+            failures.Add("Camera:ImagePreview:MatchTimeoutMilliseconds must be between 500 and 10000.");
+        }
         if (options.Mode is not (CameraOptions.FakeMode or CameraOptions.SickTcpMode))
         {
             failures.Add("Camera:Mode must be Fake or SickTcp.");

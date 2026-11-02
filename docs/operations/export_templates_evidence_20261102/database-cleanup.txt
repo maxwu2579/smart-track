@@ -1,0 +1,14 @@
+     current_database      |     current_user     | current_schema 
+---------------------------+----------------------+----------------
+ smarttrack_templates_test | smarttrack_test_user | public
+(1 row)
+
+ tablename 
+-----------
+(0 rows)
+
+ remaining_tables 
+------------------
+                0
+(1 row)
+

@@ -85,10 +85,14 @@ def create_factory(database: Database, *, code: str, name: str) -> Factory:
     return factory
 
 
-def list_factories(database: Database) -> Sequence[Factory]:
+def list_factories(database: Database, *, factory_id: uuid.UUID | None = None) -> Sequence[Factory]:
+    """Every Factory, or only the given one (a station sees its own Factory only)."""
+    query = select(Factory).order_by(Factory.code.collate("C"))
+    if factory_id is not None:
+        query = query.where(Factory.id == factory_id)
     with database.session() as session:
         # Byte order, so the listing does not depend on the database locale.
-        return session.scalars(select(Factory).order_by(Factory.code.collate("C"))).all()
+        return session.scalars(query).all()
 
 
 def get_factory(database: Database, factory_id: uuid.UUID) -> Factory:

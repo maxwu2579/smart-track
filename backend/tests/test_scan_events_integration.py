@@ -1054,8 +1054,8 @@ def test_connection_lost_at_commit_is_unknown_and_the_same_event_settles_it(
     red = _event(context, "SYN-UNKNOWN", score="1")
     real = scan_events.process_in_transaction
 
-    def process_then_lose_the_connection(session: Session, event: ScanEvent) -> object:
-        processed = real(session, event)
+    def process_then_lose_the_connection(session: Session, event: ScanEvent, **kwargs: object) -> object:
+        processed = real(session, event, **kwargs)
         _terminate_own_backend(database, session)
         return processed
 

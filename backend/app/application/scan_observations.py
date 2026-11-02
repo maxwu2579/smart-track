@@ -126,6 +126,8 @@ def claim_in_transaction(
     *,
     fingerprint_version: int = FINGERPRINT_VERSION,
     fingerprint: str | None = None,
+    station_id: uuid.UUID | None = None,
+    factory_id: uuid.UUID | None = None,
 ) -> RecordedObservation:
     """Writes the receipt and the Barcode claim inside the caller's transaction.
 
@@ -135,6 +137,11 @@ def claim_in_transaction(
     A caller whose event carries more than an observation (Phase 1.1E) passes
     its own fingerprint and version. An event ID recorded under another version
     is then a conflict, never a replay.
+
+    A station caller (revision 0009) passes its station and Factory. The receipt
+    records the station; an event ID recorded by another station (or without one)
+    is a conflict, never a replay, so nothing of it is returned. A Product of
+    another Factory is reported as not found.
     """
     if fingerprint is None:
         fingerprint = observation.fingerprint()
@@ -143,9 +150,9 @@ def claim_in_transaction(
     # at again. The INSERT below is what protects against two first submissions.
     existing = session.get(EventReceipt, observation.source_event_id)
     if existing is not None:
-        return _replay(existing, fingerprint_version, fingerprint)
+        return _replay(existing, fingerprint_version, fingerprint, station_id)
 
-    product_id, profile_version_id, batch_id = _resolve_context(session, observation)
+    product_id, profile_version_id, batch_id = _resolve_context(session, observation, factory_id)
 
     inserted = session.execute(
         insert(EventReceipt)
@@ -156,6 +163,7 @@ def claim_in_transaction(
             product_id=product_id,
             profile_version_id=profile_version_id,
             batch_id=batch_id,
+            station_id=station_id,
             # Final for an empty read. For a Barcode it is set below, before
             # anything outside this transaction can see the row.
             barcode_claim=BarcodeClaim.NOT_APPLICABLE,
@@ -168,7 +176,7 @@ def claim_in_transaction(
     ).one()
     if inserted is None:
         # Another transaction committed this event ID after the read above.
-        return _replay(receipt, fingerprint_version, fingerprint)
+        return _replay(receipt, fingerprint_version, fingerprint, station_id)
 
     if observation.has_barcode:
         # One statement decides "first or duplicate". A concurrent transaction
@@ -190,10 +198,11 @@ def claim_in_transaction(
 
 
 def _resolve_context(
-    session: Session, observation: ScanObservation
+    session: Session, observation: ScanObservation, factory_id: uuid.UUID | None = None
 ) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID | None]:
     product = session.get(Product, observation.product_id)
-    if product is None:
+    if product is None or (factory_id is not None and product.factory_id != factory_id):
+        # A station never learns whether a Product of another Factory exists.
         raise ProductNotFoundError()
     if observation.batch_id is not None:
         batch = session.get(Batch, observation.batch_id)
@@ -214,8 +223,11 @@ def _resolve_context(
 
 
 def _replay(
-    receipt: EventReceipt, fingerprint_version: int, fingerprint: str
+    receipt: EventReceipt, fingerprint_version: int, fingerprint: str, station_id: uuid.UUID | None = None
 ) -> RecordedObservation:
+    if receipt.station_id != station_id:
+        # Another station's event (or an unowned one): never its outcome, never a change.
+        raise IdempotencyConflictError()
     if (receipt.fingerprint_version, receipt.fingerprint) != (fingerprint_version, fingerprint):
         raise IdempotencyConflictError()
     # What was stored, as stored: nothing is evaluated again.
@@ -232,7 +244,7 @@ def _reconcile(database: Database, observation: ScanObservation) -> RecordedObse
     if receipt is None:
         # Not proof that the commit did not happen. The outcome stays unknown.
         return None
-    if (receipt.fingerprint_version, receipt.fingerprint) != (
+    if receipt.station_id is not None or (receipt.fingerprint_version, receipt.fingerprint) != (
         FINGERPRINT_VERSION,
         observation.fingerprint(),
     ):

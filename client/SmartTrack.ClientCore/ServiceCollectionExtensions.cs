@@ -34,19 +34,44 @@ public static class ServiceCollectionExtensions
                 configuration.GetSection(PlcOptions.SectionName),
                 binder => binder.ErrorOnUnknownConfiguration = true);
         services.AddSingleton<IValidateOptions<PlcOptions>, PlcOptionsValidator>();
+        // PLC field settings saved from System & PLC for this installation (driver mode, logical station, M device;
+        // ON-only fixed), in the client state folder. Applied once at start-up, before validation; explicit startup
+        // values win, and a saved MX Component mode applies only with the separate startup write approval.
+        var plcSection = configuration.GetSection(PlcOptions.SectionName);
+        services.TryAddSingleton(new PlcStartupKeys(
+            plcSection[nameof(PlcOptions.Mode)] is not null,
+            plcSection[nameof(PlcOptions.LogicalStationNumber)] is not null,
+            plcSection[nameof(PlcOptions.RejectDevice)] is not null,
+            plcSection[nameof(PlcOptions.RejectSignalBehaviour)] is not null,
+            plcSection[nameof(PlcOptions.FieldInterfaceConfirmed)] is not null,
+            plcSection[nameof(PlcOptions.RejectTimeWindowMilliseconds)] is not null));
+        services.TryAddSingleton(provider =>
+        {
+            var directory = provider.GetRequiredService<IOptions<ClientOptions>>().Value.StateDirectory;
+            var folder = directory.Length > 0 ? directory : ProfileSaveGuard.DefaultDirectory;
+            return new PlcFieldConfiguration(
+                provider.GetRequiredService<PlcStartupKeys>(), new PlcSettingsStore(folder), new PlcEngineeringStore(folder));
+        });
+        services.AddSingleton<IPostConfigureOptions<PlcOptions>, PlcFieldSettingsPostConfigure>();
 
+        // Same-machine production: the station credential (DPAPI, read once) is added to every business
+        // request. The health check is not a business request and carries no credential.
+        services.AddSingleton<StationCredential>();
+        services.AddTransient<StationCredentialHandler>();
         services.AddHttpClient<BackendHealthClient>(Configure);
-        services.AddHttpClient<FakeScanApiClient>(Configure);
+        services.AddHttpClient<FakeScanApiClient>(Configure).AddHttpMessageHandler<StationCredentialHandler>();
         // Phase 1.1G-M3-3B: the History Excel export has its own, longer, bounded timeout.
         services.AddHttpClient<HistoryExportClient>((provider, httpClient) =>
         {
             Configure(provider, httpClient);
             httpClient.Timeout = TimeSpan.FromSeconds(
                 provider.GetRequiredService<IOptions<ClientOptions>>().Value.HistoryExportTimeoutSeconds);
-        });
+        }).AddHttpMessageHandler<StationCredentialHandler>();
 
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<BackendLink>();
+        services.AddSingleton<CameraLineLog>();
+        services.AddSingleton<CameraConnectionTester>();
         services.AddSingleton<FakeCamera>();
         // One guard and one FakePLC for the whole process: the guard is what makes
         // a driver call happen at most once, so there must never be two of them.
@@ -54,12 +79,23 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<FakePlc>();
         // Phase 2: the real Reject driver only with Plc:Mode=MxComponent AND the Owner's write approval;
         // otherwise the FakePLC. Either way one driver for the whole process.
-        // MX Component is looked up in the COM registration only (read-only); no session is created in this build.
+        // MX Component: found in the COM registration (read-only) and created on one dedicated STA thread only when
+        // a Reject or production start needs it and every write condition is met (PlcOptions.WriteBlockReason).
         services.TryAddSingleton<IComRegistrationSource, WindowsComRegistrationSource>();
         services.TryAddSingleton<IMxComponentSessionFactory, ComMxComponentSessionFactory>();
-        services.AddSingleton<MxComponentRejectDriver>();
+        // After an uncertain real write, no further Reject is written until an operator resumes. Kept in the
+        // state folder so a restart stays blocked.
+        services.TryAddSingleton(provider => RejectInterlock.InStateFolder(
+            provider.GetRequiredService<StateDirectoryLock>(), provider.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(provider => new MxComponentRejectDriver(
+            provider.GetRequiredService<IOptions<PlcOptions>>(),
+            provider.GetRequiredService<IMxComponentSessionFactory>(),
+            provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<MxComponentRejectDriver>>(),
+            provider.GetRequiredService<RejectInterlock>()));
+        // MX Component selected: always the real driver, which writes only when every write condition is met and
+        // otherwise reports DISPATCH_FAILED. The FakePLC only when Fake is selected: never a simulated success for MX.
         services.AddSingleton<IRejectDriver>(provider =>
-            provider.GetRequiredService<IOptions<PlcOptions>>().Value is { UsesRealPlc: true, RealDeviceWriteApproved: true }
+            provider.GetRequiredService<IOptions<PlcOptions>>().Value.UsesRealPlc
                 ? provider.GetRequiredService<MxComponentRejectDriver>()
                 : provider.GetRequiredService<FakePlc>());
         services.AddTransient<RejectDispatcher>();
@@ -78,8 +114,37 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton(provider => new ProfileSaveGuard(
             provider.GetRequiredService<StateDirectoryLock>(), provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton<ProductionConsole>();
+        // Settings › PLC › Test: one SetDevice(M bit, 1) through the same MX Component driver (device gate, STA session,
+        // interlock) as production, only while production is fully stopped. Logged in the state folder.
+        services.AddSingleton(provider => new PlcManualTest(
+            provider.GetRequiredService<IOptions<PlcOptions>>(),
+            provider.GetRequiredService<MxComponentRejectDriver>(),
+            provider.GetRequiredService<IMxComponentSessionFactory>(),
+            provider.GetRequiredService<ProductionConsole>(),
+            provider.GetRequiredService<StateDirectoryLock>().Directory,
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<PlcManualTest>>()));
+        // Camera settings saved from the window: mode, address and port only, in the
+        // client's state folder. The startup configuration's explicit values win; the
+        // real-device approval comes from the startup configuration alone.
+        var cameraSection = configuration.GetSection(CameraOptions.SectionName);
+        services.TryAddSingleton(new CameraStartupKeys(
+            cameraSection[nameof(CameraOptions.Mode)] is not null,
+            cameraSection[nameof(CameraOptions.Host)] is not null,
+            cameraSection[nameof(CameraOptions.Port)] is not null));
+        services.TryAddSingleton(provider => new CameraSettingsStore(provider.GetRequiredService<StateDirectoryLock>()));
+        services.TryAddSingleton(provider => new CameraSourceConfiguration(
+            provider.GetRequiredService<IOptions<CameraOptions>>(),
+            provider.GetRequiredService<CameraStartupKeys>(),
+            provider.GetRequiredService<CameraSettingsStore>()));
         // Phase 2: the real Camera for the Console. One per process; inactive unless configured and approved.
-        services.AddSingleton<CameraFeed>();
+        services.AddSingleton(provider => new CameraFeed(
+            provider.GetRequiredService<CameraSourceConfiguration>(),
+            provider.GetRequiredService<ProductionConsole>(),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<CameraFeed>>(),
+            provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SickCameraTcpAdapter>>(),
+            provider.GetRequiredService<CameraLineLog>()));
         services.AddSingleton<ConfigurationEditor>();
         // Phase 1.1G-M2 operator fixed fields of the selected Factory.
         services.AddSingleton<FixedFieldEditor>();

@@ -1,0 +1,33 @@
+Smart Track V2 使用说明（安装版）
+
+一、日常使用
+1. 登录 Windows 后程序会自动打开（开机自启），也可以双击桌面“Smart Track V2”。程序会自动启动后台服务和客户端。
+2. 打开后不会自动开始生产，需在 Console 按 START。
+3. 已经打开时再双击图标，只会提示“Smart Track V2 已经在运行”。
+4. 关闭客户端窗口即结束使用，后台服务随之正常退出。
+5. 数据库服务（SmartTrackV2-PostgreSQL）随 Windows 自动运行，无需手动操作。
+6. 不想开机自启：由管理员删除公共启动文件夹（C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp）中的“Smart Track V2”快捷方式。
+
+二、首次启动（每台电脑一次）
+- 用日常操作的 Windows 账户双击桌面图标，填写：工厂编码、工厂名称、工位编码、工位名称，点击“完成设置”。
+- 首次设置必须手动双击图标完成；还没设置过的账户登录时，开机自启会直接跳过，不弹设置窗口。
+- 系统自动创建数据库表、工厂、工位和工位凭据。凭据只属于当前 Windows 账户。
+- 如提示“已由其他 Windows 账户完成初始化”，请改用最初设置的账户，或联系管理员。
+
+三、版本状态
+- 软件链路已用 Fake 设备验收；真实相机/PLC 待现场验收。
+- 打开即可用，不需要另外授权。相机默认 FakeCamera，PLC 默认 FakePLC；配置仍为 Fake 时页面会明确显示“模拟模式”。
+- 相机：在 SETTINGS › Camera 保存一次相机 IP 和端口，之后每次按 START 时连接相机。
+- PLC：参数在 SETTINGS › PLC 页配置（停止生产时可改，重启生效）。真实写入仍需 PLC 工程师的就绪确认和工厂提供的 Reject 时间窗，缺一项就不写，详见安装目录 README_ZH.md。
+- 相机图片：在开始菜单“Smart Track V2 › 相机图片接收设置”单独设置一次（需管理员权限），设置后重新打开 Smart Track 即自动启用图片配对。
+
+四、文件位置
+- 程序：C:\Program Files\SmartTrackV2
+- 数据库与安装记录：C:\ProgramData\SmartTrackV2（卸载时保留）
+- 当前用户的实例、日志与凭据：%LOCALAPPDATA%\SmartTrackV2\instance（卸载时保留）
+
+五、常见问题
+- 提示数据库服务未运行：请重启电脑；仍不行请联系管理员检查服务 SmartTrackV2-PostgreSQL。
+- 升级：运行新版本安装程序即可，数据保留。
+- 卸载：控制面板 → 程序 → Smart Track V2。数据库文件默认保留，如需彻底删除请由管理员手动处理。
+- MX Component 未随本程序安装，是现场 PLC 通信的前提。

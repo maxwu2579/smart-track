@@ -20,9 +20,9 @@ from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
-from app.api.dependencies import get_database, require_loopback_connection
+from app.api.dependencies import get_database, get_factory_scope, require_loopback_connection
 from app.api.errors import ErrorDetail, ErrorResponse, error_response
-from app.application import history, history_export
+from app.application import history, history_export, template_export
 from app.domain.scan_event import RedReason, RejectState, ScanResult
 from app.infrastructure.database import Database
 
@@ -34,6 +34,7 @@ router = APIRouter(
 
 _FILTER_PARAMETERS = frozenset({"batch_id", "product_id", "recorded_from", "recorded_to", "barcode", "result", "reason"})
 _ALLOWED_PARAMETERS = _FILTER_PARAMETERS | {"limit", "cursor"}
+_EXPORT_PARAMETERS = _FILTER_PARAMETERS | {"template_id"}
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _EXPORT_CHUNK = 64 * 1024
@@ -149,7 +150,7 @@ def _strict(allowed: frozenset[str]) -> Callable[[Request], None]:
 
 
 _strict_parameters = _strict(_ALLOWED_PARAMETERS)
-_strict_export_parameters = _strict(_FILTER_PARAMETERS)
+_strict_export_parameters = _strict(_EXPORT_PARAMETERS)
 
 
 @router.get(
@@ -169,6 +170,7 @@ def list_history_scans(
     limit: int = Query(default=history.PAGE_SIZE_DEFAULT, ge=1, le=history.PAGE_SIZE_MAX),
     cursor: str | None = Query(default=None, min_length=1, max_length=history.CURSOR_MAX_LENGTH),
     database: Database = Depends(get_database),
+    factory_scope: uuid.UUID | None = Depends(get_factory_scope),
 ) -> Any:
     return history.list_history(
         database,
@@ -180,6 +182,7 @@ def list_history_scans(
             barcode=barcode,
             result=result,
             reason=reason,
+            factory_id=factory_scope,
         ),
         limit=limit,
         cursor=cursor,
@@ -213,7 +216,9 @@ def export_history_scans(
     barcode: str | None = Query(default=None, min_length=1, max_length=history.BARCODE_MAX_LENGTH),
     result: ScanResult | None = Query(default=None),
     reason: RedReason | None = Query(default=None),
+    template_id: uuid.UUID | None = Query(default=None),
     database: Database = Depends(get_database),
+    factory_scope: uuid.UUID | None = Depends(get_factory_scope),
 ) -> StreamingResponse:
     """Every recorded scan matching the History filters (no paging), newest first, as one .xlsx.
 
@@ -221,33 +226,61 @@ def export_history_scans(
     above 100 000 rows, 404 unknown Batch or Product) is an ordinary error response, never a
     truncated file.
     """
-    export = history_export.export_history(
-        database,
-        history.HistoryFilters(
-            batch_id=batch_id,
-            product_id=product_id,
-            recorded_from=recorded_from,
-            recorded_to=recorded_to,
-            barcode=barcode,
-            result=result,
-            reason=reason,
-        ),
-        limit=history_export.EXPORT_ROW_LIMIT,
+    filters = history.HistoryFilters(
+        batch_id=batch_id,
+        product_id=product_id,
+        recorded_from=recorded_from,
+        recorded_to=recorded_to,
+        barcode=barcode,
+        result=result,
+        reason=reason,
+        factory_id=factory_scope,
     )
+    if template_id is None:
+        export = history_export.export_history(database, filters, limit=history_export.EXPORT_ROW_LIMIT)
+    else:
+        export = template_export.export_template(database, filters, template_id, "xlsx", limit=history_export.EXPORT_ROW_LIMIT)
+    return _export_response(export, "xlsx")
+
+
+def _export_response(export, file_format):
     size = export.file.seek(0, 2)
     export.file.seek(0)
-    name = f"smarttrack-history-{export.generated_at.strftime('%Y%m%dT%H%M%SZ')}.xlsx"
+    name = f"smarttrack-history-{export.generated_at.strftime('%Y%m%dT%H%M%SZ')}.{file_format}"
+    headers = {
+        "Content-Disposition": f'attachment; filename="{name}"',
+        "Content-Length": str(size),
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "X-SmartTrack-Export-Rows": str(export.rows),
+    }
+    if isinstance(export, template_export.TemplateExport):
+        blanks = template_export.blank_header(export.blanks)
+        if blanks:
+            headers["X-SmartTrack-Export-Blanks"] = blanks
     return StreamingResponse(
         _chunks(export.file),
-        media_type=XLSX_MEDIA_TYPE,
-        headers={
-            "Content-Disposition": f'attachment; filename="{name}"',
-            "Content-Length": str(size),
-            "Cache-Control": "no-store",
-            "X-Content-Type-Options": "nosniff",
-            "X-SmartTrack-Export-Rows": str(export.rows),
-        },
+        media_type=XLSX_MEDIA_TYPE if file_format == "xlsx" else "text/csv; charset=utf-8",
+        headers=headers,
     )
+
+
+@router.get("/history/scans/export.csv", dependencies=[Depends(_strict_export_parameters)])
+def export_history_csv(
+    template_id: uuid.UUID = Query(),
+    batch_id: uuid.UUID | None = Query(default=None),
+    product_id: uuid.UUID | None = Query(default=None),
+    recorded_from: datetime | None = Query(default=None),
+    recorded_to: datetime | None = Query(default=None),
+    barcode: str | None = Query(default=None, min_length=1, max_length=history.BARCODE_MAX_LENGTH),
+    result: ScanResult | None = Query(default=None),
+    reason: RedReason | None = Query(default=None),
+    database: Database = Depends(get_database),
+    factory_scope: uuid.UUID | None = Depends(get_factory_scope),
+):
+    filters = history.HistoryFilters(batch_id=batch_id, product_id=product_id, recorded_from=recorded_from,
+        recorded_to=recorded_to, barcode=barcode, result=result, reason=reason, factory_id=factory_scope)
+    return _export_response(template_export.export_template(database, filters, template_id, "csv", limit=history_export.EXPORT_ROW_LIMIT), "csv")
 
 
 async def _invalid_query_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -275,6 +308,10 @@ async def _export_too_large_handler(request: Request, exc: Exception) -> JSONRes
 
 
 def register_history_error_handlers(app: FastAPI) -> None:
+    async def format_mismatch(request: Request, exc: Exception):
+        return error_response(422, str(exc), error_code="export_template_format_mismatch")
+
+    app.add_exception_handler(template_export.ExportTemplateFormatMismatchError, format_mismatch)
     app.add_exception_handler(history.InvalidHistoryQueryError, _invalid_query_handler)
     app.add_exception_handler(history_export.ExportTooLargeError, _export_too_large_handler)
     app.add_exception_handler(history.HistoryColumnsChangedError, _columns_changed_handler)

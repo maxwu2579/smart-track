@@ -20,7 +20,7 @@ public sealed record PlcStatusView(
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(mxComponent);
-        if (!(options.UsesRealPlc && options.RealDeviceWriteApproved))
+        if (!options.UsesRealPlc)
         {
             var configured = PlcOptions.IsValidRejectDevice(options.RejectDevice)
                 ? $"Reject signal configured: {options.RejectDevice} - NOT written (FakePLC mode)."
@@ -31,10 +31,16 @@ public sealed record PlcStatusView(
         }
 
         var station = $"logical station {options.LogicalStationNumber}";
-        var signal = options.RejectSignalConfirmed
-            ? $"Reject signal: {options.RejectDevice} ({station}) - set ON once per authorised RED; its reset belongs to the PLC."
-            : $"Reject signal: {options.RejectDevice} ({station}) - writes DISABLED: ON only, or ON then OFF, is not"
-              + " confirmed by the PLC engineer.";
+        var blocked = options.WriteBlockReason;
+        var signal = blocked is null
+            ? options.UsesPulse
+                ? $"Reject signal: {options.RejectDevice} ({station}) - \"10\": 1 once per authorised RED, then 0 after {options.RejectPulseMilliseconds} ms;"
+                  + " a 0 that is not acknowledged blocks the Reject output."
+                : $"Reject signal: {options.RejectDevice} ({station}) - \"1\": 1 once per authorised RED; never written 0; its reset belongs to the PLC."
+            : !options.RejectSignalConfirmed
+                ? $"Reject signal: {options.RejectDevice} ({station}) - writes DISABLED: ON only, or ON then OFF, is not"
+                  + " confirmed by the PLC engineer."
+                : $"Reject signal: {options.RejectDevice} ({station}) - writes DISABLED: {blocked}";
         if (!mxComponent.IsAvailable(out var reason))
         {
             return new(
@@ -42,14 +48,20 @@ public sealed record PlcStatusView(
                 signal, RealPlc: true, RealPlcAvailable: false, FakeControlsVisible: false);
         }
 
-        return options.RejectSignalConfirmed
+        // "Available" means only that the component is registered for this process: never a validated or accepted interface.
+        return blocked is null
             ? new(
-                $"PLC: MX Component ({station}) - available; real writes approved in the configuration. DISPATCHED"
+                $"PLC: MX Component ({station}) - available; real writes enabled by the configuration. DISPATCHED"
                 + " means MX Component acknowledged the write, not a confirmed physical rejection.",
                 signal, RealPlc: true, RealPlcAvailable: true, FakeControlsVisible: false)
-            : new(
-                $"PLC: MX Component ({station}) - available, but Reject writes are DISABLED until the signal behaviour"
-                + " is confirmed. Reject requests are NOT written; RED results show DISPATCH_FAILED.",
-                signal, RealPlc: true, RealPlcAvailable: false, FakeControlsVisible: false);
+            : !options.RejectSignalConfirmed
+                ? new(
+                    $"PLC: MX Component ({station}) - available, but Reject writes are DISABLED until the signal behaviour"
+                    + " is confirmed. Reject requests are NOT written; RED results show DISPATCH_FAILED.",
+                    signal, RealPlc: true, RealPlcAvailable: false, FakeControlsVisible: false)
+                : new(
+                    $"PLC: MX Component ({station}) - available, but Reject writes are DISABLED: {blocked} Reject requests"
+                    + " are NOT written; RED results show DISPATCH_FAILED.",
+                    signal, RealPlc: true, RealPlcAvailable: false, FakeControlsVisible: false);
     }
 }

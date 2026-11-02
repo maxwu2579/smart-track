@@ -232,7 +232,7 @@ public class FakeScanApiClientTests
         Assert.Empty(handler.Requests);
         Assert.All(
             new[] { scan.Outcome, warnings.Outcome, start.Outcome }, outcome => Assert.Equal(ApiOutcome.Refused, outcome));
-        Assert.Equal("fake_scan_disabled", scan.ErrorCode);
+        Assert.Equal("business_api_not_configured", scan.ErrorCode);
     }
 
     [Theory]

@@ -6,12 +6,14 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SmartTrack.ClientCore.Configuration;
 using SmartTrack.ClientCore.Scanning;
+using SmartTrack.ClientCore.History;
 
 namespace SmartTrack.ClientCore.Api;
 
 /// <summary>
-/// Transport to the backend's internal Fake endpoints and to the read-only
-/// configuration endpoints. Transport only: it decides nothing about a scan.
+/// Transport to the backend's business endpoints: the station API (same-machine production, with the
+/// station credential added by <see cref="StationCredentialHandler"/>) or, in development and test, the
+/// internal Fake endpoints; and the configuration endpoints. Transport only: it decides nothing about a scan.
 ///
 /// A request whose outcome is unknown is sent again a bounded number of times
 /// with exactly the same bytes, so the same event ID and content. A refusal is
@@ -30,6 +32,9 @@ public sealed class FakeScanApiClient(
 {
     public const string FakePath = "api/v1/internal/fake";
 
+    /// <summary>The station API's scanning and dispatch routes (revision 0009).</summary>
+    public const string StationPath = "api/v1";
+
     /// <summary>The error code of "this Product has no profile version" (HTTP 404).</summary>
     public const string ProfileNotConfigured = "barcode_profile_not_configured";
 
@@ -46,12 +51,39 @@ public sealed class FakeScanApiClient(
     // Statuses that mean "refused, and nothing was written": retrying is pointless.
     private static readonly HashSet<HttpStatusCode> Refusals =
     [
-        HttpStatusCode.BadRequest, HttpStatusCode.Forbidden, HttpStatusCode.NotFound,
+        // 401: the station credential was refused; nothing was read or written.
+        HttpStatusCode.BadRequest, HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden, HttpStatusCode.NotFound,
         HttpStatusCode.MethodNotAllowed, HttpStatusCode.Conflict, HttpStatusCode.RequestEntityTooLarge,
         HttpStatusCode.UnprocessableEntity,
     ];
 
     private readonly ClientOptions _options = options.Value;
+
+    public Task<ApiResult<List<ExportTemplateDefinition>>> GetExportTemplatesAsync(Guid factory, CancellationToken token) =>
+        SendAsync<List<ExportTemplateDefinition>>(HttpMethod.Get, $"api/v1/factories/{factory}/export-templates", null, token);
+
+    public Task<ApiResult<List<ExportTemplateSource>>> GetExportTemplateSourcesAsync(Guid factory, CancellationToken token) =>
+        SendAsync<List<ExportTemplateSource>>(HttpMethod.Get, $"api/v1/factories/{factory}/export-template-sources", null, token);
+
+    public Task<ApiResult<ExportTemplateDefinition>> SaveExportTemplateAsync(Guid factory, Guid? id, int? expectedVersion, ExportTemplateDraft draft, CancellationToken token)
+    {
+        var body = new Dictionary<string, object?>
+        {
+            ["name"] = draft.Name, ["utc_offset_minutes"] = draft.UtcOffsetMinutes,
+            ["file_format"] = draft.FileFormat, ["columns"] = draft.Columns,
+        };
+        if (id is not null)
+        {
+            body["expected_version"] = expectedVersion;
+        }
+        return SendAsync<ExportTemplateDefinition>(id is null ? HttpMethod.Post : HttpMethod.Put,
+            id is null ? $"api/v1/factories/{factory}/export-templates" : $"api/v1/export-templates/{id}", JsonSerializer.SerializeToUtf8Bytes(body, Json), token, repeat: false);
+    }
+
+    public Task<ApiResult<ExportTemplateDelete>> DeleteExportTemplateAsync(Guid id, int version, CancellationToken token) =>
+        SendAsync<ExportTemplateDelete>(HttpMethod.Delete, $"api/v1/export-templates/{id}?expected_version={version}", null, token, repeat: false);
+
+    private string BusinessPath => _options.StationApiEnabled ? StationPath : FakePath;
 
     /// <summary>Waits between attempts. Replaceable so tests do not sleep.</summary>
     internal Func<TimeSpan, CancellationToken, Task> Delay { get; set; } = Task.Delay;
@@ -86,19 +118,22 @@ public sealed class FakeScanApiClient(
                     : null,
                 observation.CameraFieldIssues.Count > 0
                     ? [.. observation.CameraFieldIssues.Select(i => new CameraFieldIssueBody(i.Position, i.Name, i.Code))]
-                    : null),
+                    : null,
+                // The station API only: whether a real camera read it. A synthetic scan is refused by a
+                // production backend. The internal Fake endpoints do not take the member.
+                _options.StationApiEnabled ? (observation.Synthetic ? "FAKE" : "CAMERA") : null),
             Json);
-        return SendAsync<ScanEventResponse>(HttpMethod.Post, $"{FakePath}/scan-events", body, cancellationToken);
+        return SendAsync<ScanEventResponse>(HttpMethod.Post, $"{BusinessPath}/scan-events", body, cancellationToken);
     }
 
     public Task<ApiResult<HistorySettingResponse>> GetHistorySettingAsync(CancellationToken cancellationToken) =>
-        SendAsync<HistorySettingResponse>(HttpMethod.Get, $"{FakePath}/history-setting", null, cancellationToken);
+        SendAsync<HistorySettingResponse>(HttpMethod.Get, $"{BusinessPath}/history-setting", null, cancellationToken);
 
     public Task<ApiResult<DispatchStartResponse>> StartDispatchAsync(
         Guid sourceEventId, Guid attemptId, CancellationToken cancellationToken) =>
         SendAsync<DispatchStartResponse>(
             HttpMethod.Post,
-            $"{FakePath}/reject-requests/{sourceEventId}/dispatch-start",
+            $"{BusinessPath}/reject-requests/{sourceEventId}/dispatch-start",
             JsonSerializer.SerializeToUtf8Bytes(new DispatchStartBody(attemptId), Json),
             cancellationToken);
 
@@ -106,7 +141,7 @@ public sealed class FakeScanApiClient(
         Guid sourceEventId, Guid attemptId, DispatchReport outcome, CancellationToken cancellationToken) =>
         SendAsync<RejectRequestResponse>(
             HttpMethod.Post,
-            $"{FakePath}/reject-requests/{sourceEventId}/dispatch-result",
+            $"{BusinessPath}/reject-requests/{sourceEventId}/dispatch-result",
             JsonSerializer.SerializeToUtf8Bytes(new DispatchResultBody(attemptId, outcome), Json),
             cancellationToken);
 
@@ -114,7 +149,7 @@ public sealed class FakeScanApiClient(
     public Task<ApiResult<RejectWarningsPage>> GetWarningsAsync(
         int limit, string? cursor, CancellationToken cancellationToken)
     {
-        var path = $"{FakePath}/reject-requests/warnings?limit={limit.ToString(CultureInfo.InvariantCulture)}";
+        var path = $"{BusinessPath}/reject-requests/warnings?limit={limit.ToString(CultureInfo.InvariantCulture)}";
         if (cursor is not null)
         {
             path += $"&cursor={Uri.EscapeDataString(cursor)}";
@@ -251,9 +286,11 @@ public sealed class FakeScanApiClient(
         HttpMethod method, string path, byte[]? body, CancellationToken cancellationToken, bool repeat = true)
         where T : class
     {
-        if (!_options.FakeScanEnabled)
+        if (!_options.BusinessApiEnabled)
         {
-            return new(ApiOutcome.Refused, null, null, "fake_scan_disabled", "Fake scanning is not enabled.", 0);
+            return new(
+                ApiOutcome.Refused, null, null, "business_api_not_configured",
+                "No backend business connection is configured (no station credential). Nothing was sent.", 0);
         }
 
         var attempts = repeat ? 1 + Math.Max(0, _options.HttpRetryCount) : 1;
@@ -291,6 +328,11 @@ public sealed class FakeScanApiClient(
 
             if (response.IsSuccessStatusCode)
             {
+                if (status == 204 && typeof(T) == typeof(ExportTemplateDelete))
+                {
+                    link.Report(true, null);
+                    return new(ApiOutcome.Confirmed, (T)(object)new ExportTemplateDelete(), status, null, "OK", attempt);
+                }
                 var value = Parse<T>(text);
                 if (value is null)
                 {
@@ -400,7 +442,9 @@ public sealed class FakeScanApiClient(
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         IReadOnlyList<CameraFieldBody>? CameraFields,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        IReadOnlyList<CameraFieldIssueBody>? CameraFieldIssues);
+        IReadOnlyList<CameraFieldIssueBody>? CameraFieldIssues,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? ScanSource);
 
     private sealed record CameraFieldBody(int Position, string Name, string Value);
 

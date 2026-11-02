@@ -82,6 +82,45 @@ public class ClientOptionsValidatorTests
         Assert.True(Validator.Validate(null, options).Succeeded);
     }
 
+    [Theory]
+    [InlineData("http://127.0.0.1:18090", true)]
+    [InlineData("http://[::1]:18090", true)]
+    [InlineData("http://localhost:18090", false)]
+    [InlineData("http://192.168.1.20:18090", false)]
+    [InlineData("http://0.0.0.0:18090", false)]
+    public void Production_allows_plain_http_to_a_literal_loopback_address_only(string url, bool allowed)
+    {
+        var options = Valid();
+        options.Environment = "Production";
+        options.ApiBaseUrl = url;
+
+        Assert.Equal(allowed, Validator.Validate(null, options).Succeeded);
+    }
+
+    [Fact]
+    public void The_station_credential_file_must_be_fully_qualified_and_excludes_the_fake_endpoints()
+    {
+        var options = Valid();
+        options.StationCredentialFile = "station.credential";
+        Assert.True(Validator.Validate(null, options).Failed);
+
+        options.StationCredentialFile = @"C:\SmartTrack\client-state\station.credential";
+        Assert.True(Validator.Validate(null, options).Succeeded);
+        Assert.True(options.StationApiEnabled && options.BusinessApiEnabled);
+
+        options.FakeScanEnabled = true;
+        Assert.True(Validator.Validate(null, options).Failed);
+    }
+
+    [Fact]
+    public void Without_a_station_credential_or_fake_endpoints_there_is_no_business_api()
+    {
+        var options = Valid();
+        Assert.False(options.BusinessApiEnabled);
+        options.FakeScanEnabled = true;
+        Assert.True(options.BusinessApiEnabled && !options.StationApiEnabled);
+    }
+
     [Fact]
     public void All_failures_are_reported_together()
     {

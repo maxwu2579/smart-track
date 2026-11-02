@@ -109,6 +109,8 @@ public class PlcRejectDriverTests
         Mode = PlcOptions.MxComponentMode, RealDeviceWriteApproved = approved, LogicalStationNumber = station,
         RejectDevice = device, OperationTimeoutSeconds = timeout,
         RejectSignalBehaviour = signalConfirmed ? PlcOptions.SignalOnOnly : PlcOptions.SignalUnconfirmed,
+        // The other write conditions of this round; the window is a test value, not a factory value.
+        FieldInterfaceConfirmed = signalConfirmed, RejectTimeWindowMilliseconds = signalConfirmed ? 60000 : 0,
     };
 
     private static MxComponentRejectDriver Driver(IMxComponentSessionFactory factory, PlcOptions? options = null) =>
@@ -152,15 +154,18 @@ public class PlcRejectDriverTests
     }
 
     [Fact]
-    public void Mx_component_without_the_owner_write_approval_is_refused_at_startup()
+    public void Mx_component_without_the_owner_write_approval_stays_mx_component_and_writes_nothing()
     {
         using var provider = Provider(new()
         {
             ["Plc:Mode"] = "MxComponent", ["Plc:LogicalStationNumber"] = "1", ["Plc:RejectDevice"] = "M420",
         });
 
-        var error = Assert.Throws<OptionsValidationException>(() => provider.GetRequiredService<IOptions<PlcOptions>>().Value);
-        Assert.Contains("RealDeviceWriteApproved", error.Message);
+        var options = provider.GetRequiredService<IOptions<PlcOptions>>().Value;
+        Assert.True(options.UsesRealPlc);
+        Assert.Contains("real-write approval", options.WriteBlockReason);
+        // The real driver, which refuses every write while blocked: never the FakePLC, never a simulated success.
+        Assert.IsType<MxComponentRejectDriver>(provider.GetRequiredService<IRejectDriver>());
     }
 
     [Theory]
@@ -173,11 +178,18 @@ public class PlcRejectDriverTests
     [InlineData("M", false)]
     [InlineData("M-1", false)]
     [InlineData("M1234567", false)]
-    [InlineData("D420", false)]
-    [InlineData("Y420", false)]
+    [InlineData("D420", true)]
+    [InlineData("D1000", true)]
+    [InlineData("D01000", false)]
+    [InlineData("Y420", true)]
+    [InlineData("Y5", true)]
+    [InlineData("Y17", true)]
+    [InlineData("Y8", false)]
+    [InlineData("Y18", false)]
+    [InlineData("Y05", false)]
     [InlineData("X0", false)]
     [InlineData("", false)]
-    public void The_reject_signal_is_one_configurable_internal_relay_bit(string device, bool valid)
+    public void The_reject_signal_is_one_configurable_M_Y_or_D_address(string device, bool valid)
     {
         Assert.Equal(valid, Validator.Validate(null, Real(device, signalConfirmed: false)).Succeeded);
     }
@@ -257,7 +269,13 @@ public class PlcRejectDriverTests
         using var driver = Driver(factory);
 
         Assert.Equal(DriverResult.Uncertain, await driver.SendRejectAsync(Guid.NewGuid(), Guid.NewGuid(), None));
+        // Binding round: an unclear write latches the interlock; the next request writes nothing until an operator resumes.
+        Assert.Equal(DriverResult.Failed, await driver.SendRejectAsync(Guid.NewGuid(), Guid.NewGuid(), None));
+        Assert.Equal(1, factory.Writes);
+        Assert.Null(driver.ResumeAfterUncertain());
+        Assert.Equal(1, factory.Writes);   // resuming writes nothing
         Assert.Equal(DriverResult.Uncertain, await driver.SendRejectAsync(Guid.NewGuid(), Guid.NewGuid(), None));
+        Assert.Null(driver.ResumeAfterUncertain());
         Assert.Equal(DriverResult.Acknowledged, await driver.SendRejectAsync(Guid.NewGuid(), Guid.NewGuid(), None));
 
         // One write per request; after an unclear write the station is closed and opened again.
@@ -293,6 +311,10 @@ public class PlcRejectDriverTests
 
         release.Set();
         await Task.Delay(300);
+        // The late answer ends the call but the outcome stays UNCERTAIN: blocked until an operator resumes.
+        Assert.Equal(DriverResult.Failed, await driver.SendRejectAsync(Guid.NewGuid(), Guid.NewGuid(), None));
+        Assert.Equal(1, factory.Writes);
+        Assert.Null(driver.ResumeAfterUncertain());
         Assert.Equal(DriverResult.Acknowledged, await driver.SendRejectAsync(Guid.NewGuid(), Guid.NewGuid(), None));
         Assert.Equal(2, factory.Writes);
         Assert.Equal(2, factory.Sessions.Count);
@@ -383,7 +405,9 @@ public class PlcRejectDriverTests
         var handler = new RecordingHandler(RedBackend());
         var station = FakeStation.Over(handler, driver: driver);
 
-        var outcome = await station.Dispatcher.DispatchAsync(Guid.NewGuid(), None);
+        // A windowed real driver needs the scan's capture time (binding round 2: fail closed without it).
+        var outcome = await station.Dispatcher.DispatchAsync(
+            Guid.NewGuid(), new ScanCapture(DateTimeOffset.UtcNow, TimeProvider.System.GetTimestamp()), None);
 
         Assert.Equal(DispatchStatus.Uncertain, outcome.Status);
         Assert.Equal(1, factory.Writes);

@@ -1,3 +1,4 @@
+using SmartTrack.Client.Ui;
 using Microsoft.Extensions.Options;
 using SmartTrack.ClientCore.Api;
 using SmartTrack.ClientCore.Configuration;
@@ -48,7 +49,7 @@ public sealed class FixedFieldsView : OperatorView
     {
         _console = console;
         _editor = editor;
-        _enabled = options.Value.FakeScanEnabled;
+        _enabled = options.Value.BusinessApiEnabled;
         _fieldsList = NewList(
             ("Scope", 80), ("Target", 140), ("Name", 140), ("Value", 220), ("State", 80), ("Version", 60));
 
@@ -139,13 +140,12 @@ public sealed class FixedFieldsView : OperatorView
             _factoryLabel.Text = factory is null
                 ? "No Factory is selected. Select one at the top of the window."
                 : $"Fixed fields of Factory {factory.Code} - {factory.Name}, its Products and its Batches";
-            _factoryLabel.ForeColor = factory is null ? Color.DarkRed : SystemColors.ControlText;
+            _factoryLabel.ForeColor = factory is null ? Theme.BadText : Theme.Ink;
             _stateLabel.Text = _editor.Confirmed
-                ? $"{_editor.Fields.Count} fixed field(s), as read from the backend. A scan records the fields in force"
-                  + " for its Factory, Product and Batch (Batch over Product over Factory), with History ON only."
+                ? $"{_editor.Fields.Count} fixed field(s). Batch over Product over Factory."
                 : "The fixed fields are NOT CONFIRMED: not read from the backend yet, or a save had an unknown outcome."
                   + " Reload them.";
-            _stateLabel.ForeColor = _editor.Confirmed ? SystemColors.ControlText : Color.DarkRed;
+            _stateLabel.ForeColor = _editor.Confirmed ? Theme.Ink : Theme.BadText;
             _readOnlyLabel.Text = _console.CanEditProfiles ? "" : "READ-ONLY: " + FixedFieldEditor.RunningRefusal;
 
             var picked = _editor.SelectedFieldId;
@@ -160,7 +160,7 @@ public sealed class FixedFieldsView : OperatorView
                 {
                     Tag = field.Id,
                     Selected = field.Id == picked,
-                    ForeColor = field.Enabled ? SystemColors.WindowText : SystemColors.GrayText,
+                    ForeColor = field.Enabled ? Theme.Ink : Theme.Ink3,
                 });
             }
 
@@ -186,8 +186,7 @@ public sealed class FixedFieldsView : OperatorView
             _editNameBox.Enabled = _editValueBox.Enabled = editable && current is not null && draft is not null;
             _saveButton.Enabled = editable && current is not null && draft is not null && _editor.Confirmed;
             _toggleButton.Enabled = editable && current is not null && draft is not null && _editor.Confirmed;
-            _discardButton.Enabled = editable && current is not null && draft is not null && _editor.Confirmed
-                && (draft.IsDirty || draft.IsStale);
+            UpdateDiscardAction();
             _toggleButton.Text = draft is { Enabled: false } ? "Enable" : "Disable";
             _reloadButton.Enabled = _enabled && factory is not null && !_busy;
             _effectiveButton.Enabled = _enabled && _console.Product is not null && !_busy;
@@ -259,6 +258,15 @@ public sealed class FixedFieldsView : OperatorView
         }
 
         _editor.UpdateSelectedDraft(_editNameBox.Text, _editValueBox.Text, draft.Enabled);
+        // Editing a draft raises no change in ClientCore: the Discard state is recomputed here, as typed.
+        UpdateDiscardAction();
+    }
+
+    private void UpdateDiscardAction()
+    {
+        var draft = _editor.SelectedDraft;
+        _discardButton.Enabled = _enabled && _editor.CanEdit && !_busy && Picked is not null && draft is not null
+            && _editor.Confirmed && (draft.IsDirty || draft.IsStale);
     }
 
     private void SyncDraftToControls()
@@ -288,7 +296,7 @@ public sealed class FixedFieldsView : OperatorView
 
     private void Show(ConsoleResult result)
     {
-        _feedbackLabel.ForeColor = result.Ok ? Color.DarkGreen : Color.DarkRed;
+        _feedbackLabel.ForeColor = result.Ok ? Theme.GoodText : Theme.BadText;
         _feedbackLabel.Text = result.Message;
     }
 
@@ -384,47 +392,52 @@ public sealed class FixedFieldsView : OperatorView
 
     private void BuildLayout()
     {
-        const int groupWidth = 360;
+        // R2.1 Fixed Fields: the fields and the effective values on the left; add, edit and reload on the right.
+        // The controls, their states and their actions are the ones above.
+        var list = new Card("Fixed fields of the selected Factory, its Products and Batches") { Margin = new Padding(0, 0, 0, 10) };
+        list.SetBody(_fieldsList);
+        var effective = new Section("Effective for the Console's Product / Batch") { Margin = new Padding(0) };
+        effective.Add(PageKit.Buttons(_effectiveButton));
+        effective.Add(PageKit.HideWhenEmpty(_effectiveLabel));
+        var left = new TableLayoutPanel { ColumnCount = 1, RowCount = 2, BackColor = Theme.Bg, Margin = new Padding(0) };
+        left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        list.Dock = DockStyle.Fill;
+        effective.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        left.Controls.Add(list, 0, 0);
+        left.Controls.Add(effective, 0, 1);
 
-        var right = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Right, Width = groupWidth + 30, FlowDirection = FlowDirection.TopDown,
-            WrapContents = false, AutoScroll = true, Padding = new Padding(6, 4, 0, 4),
-        };
-        right.Controls.Add(Group(
-            "Add a fixed field", groupWidth,
-            ("Scope", _scopeBox), ("Target", _targetBox), ("Field name", _nameBox), ("Fixed value", _valueBox),
-            ("", Row(_addButton))));
-        right.Controls.Add(Group(
-            "Selected fixed field", groupWidth,
-            ("", _selectedLabel), ("Field name", _editNameBox), ("Fixed value", _editValueBox),
-            ("", Row(_saveButton, _toggleButton)), ("", Row(_discardButton))));
-        right.Controls.Add(Group(
-            "Effective for the Console's Product / Batch", groupWidth, ("", Row(_effectiveButton)), ("", _effectiveLabel)));
-        right.Controls.Add(Group("Backend", groupWidth, ("", Row(_reloadButton))));
+        var right = new PageColumn();
+        var add = right.Add(new Section("Add a fixed field"));
+        add.Add(PageKit.Pair(PageKit.Field("Scope", _scopeBox), PageKit.Field("Target", _targetBox)));
+        add.Add(PageKit.Pair(PageKit.Field("Field name", _nameBox), PageKit.Field("Fixed value", _valueBox)));
+        add.Add(PageKit.Note("Name: 1-32 characters; start with an ASCII letter or Chinese character. Use only ASCII letters, digits, Chinese characters, _ - .; no spaces."));
+        ((DarkButton)_addButton).Kind = ButtonKind.Primary;
+        add.Add(PageKit.Buttons(_addButton));
+        var edit = right.Add(new Section("Selected fixed field"));
+        edit.Add(_selectedLabel);
+        edit.Add(PageKit.Field("Field name", _editNameBox));
+        edit.Add(PageKit.Field("Fixed value", _editValueBox));
+        ((DarkButton)_saveButton).Kind = ButtonKind.Primary;
+        edit.Add(PageKit.Buttons(_saveButton, _toggleButton, _discardButton));
+        var backend = right.Add(new Section("Backend"));
+        backend.Add(PageKit.Buttons(_reloadButton));
+        right.Finish();
 
-        var top = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(6, 4, 6, 2),
-        };
-        top.Controls.AddRange([_factoryLabel, _stateLabel, _readOnlyLabel, _feedbackLabel]);
+        var messages = new MessageStack();
+        messages.Add(_stateLabel);
+        messages.Add(PageKit.HideWhenEmpty(_readOnlyLabel));
+        messages.Add(PageKit.HideWhenEmpty(_feedbackLabel));
 
-        var list = new GroupBox
-        {
-            Text = "Fixed fields of the selected Factory (FIXED values: separate from Camera fields)", Dock = DockStyle.Fill,
-        };
-        list.Controls.Add(_fieldsList);
-        var centre = new Panel { Dock = DockStyle.Fill };
-        centre.Controls.Add(list);
-        centre.Controls.Add(top);
-
-        Controls.Add(centre);
-        Controls.Add(right);
+        Controls.Add(new PageSplit(left, right, 420));
+        Controls.Add(messages);
+        Controls.Add(new PageHeader("Fixed Fields", _factoryLabel));
+        BackColor = Theme.Bg;
 
         if (!_enabled)
         {
-            _feedbackLabel.Text = "Fake scanning is not enabled in this configuration.";
+            _feedbackLabel.Text = "No backend business connection is configured (no station credential).";
         }
     }
 }

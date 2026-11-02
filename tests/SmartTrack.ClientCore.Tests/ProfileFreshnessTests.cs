@@ -289,7 +289,7 @@ public class ProfileFreshnessTests
         Assert.Equal(ProfileState.Unknown, failedState.ProfileState);
         Assert.Null(failedState.Profile);
         Assert.Contains("could not be read", failedState.ProfileMessage);
-        Assert.Contains("Refresh limits", failedState.ProfileMessage);
+        Assert.Contains("Refresh beside Limits", failedState.ProfileMessage);
         Assert.True(refreshed.Ok);
         Assert.Equal((ProfileState.Loaded, 1), (station.Console.ProfileState, station.Console.Profile!.VersionNumber));
     }

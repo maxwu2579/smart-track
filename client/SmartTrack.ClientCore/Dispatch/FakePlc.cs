@@ -14,15 +14,44 @@ public enum DriverResult
 }
 
 /// <summary>
-/// The one operation the dispatcher needs from a reject device. Only
-/// <see cref="RejectDispatcher"/> calls it, and at most once per attempt.
+/// The result of one preparation call, not a live PLC health measurement.
 /// </summary>
+public sealed record PlcPreparationResult(bool? Opened, int? LogicalStation, int? OpenCode, string Reason)
+{
+    public string Summary => LogicalStation is { } station
+        ? $"PLC station {station} · {(Opened == true ? "opened" : "not opened")} · Open {(OpenCode is { } code ? $"0x{unchecked((uint)code):X8}" : "no code")} · {Reason}"
+        : Reason;
+}
+
+/// <summary>The dispatcher writes at most once per attempt; preparation itself never writes.</summary>
 public interface IRejectDriver
 {
     Task<DriverResult> SendRejectAsync(Guid sourceEventId, Guid attemptId, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// As above, never after <paramref name="deadline"/> (set when <see cref="RejectTimeWindow"/> applies). A driver
+    /// without a window ignores it.
+    /// </summary>
+    Task<DriverResult> SendRejectAsync(Guid sourceEventId, Guid attemptId, RejectDeadline? deadline, CancellationToken cancellationToken) =>
+        SendRejectAsync(sourceEventId, attemptId, cancellationToken);
+
     /// <summary>How results of this driver are labelled for the operator (for example "FakePLC").</summary>
     string DisplayName => "Reject driver";
+
+    /// <summary>
+    /// The longest time from a scan's capture to its Reject that may still be written, or null for none
+    /// (the FakePLC). Applied by <see cref="RejectDispatcher"/>.
+    /// </summary>
+    TimeSpan? RejectTimeWindow => null;
+
+    /// <summary>Prepares the device when production starts (for example opens a connection). Never writes.</summary>
+    Task PrepareAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    async Task<PlcPreparationResult> PrepareWithResultAsync(CancellationToken cancellationToken)
+    {
+        await PrepareAsync(cancellationToken).ConfigureAwait(false);
+        return new(null, null, null, "Simulation (FakePLC): no real PLC connection.");
+    }
 }
 
 public enum FakePlcBehaviour

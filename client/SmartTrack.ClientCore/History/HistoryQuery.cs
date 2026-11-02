@@ -93,10 +93,15 @@ public sealed record HistoryQuery
     /// The Excel export path (Phase 1.1G-M3-3B): the same filters, with neither a page size nor a
     /// cursor: every matching recorded scan, not the pages the tab has read.
     /// </summary>
-    public string ExportPath()
+    public string ExportPath(Guid? templateId = null, string fileFormat = "xlsx")
     {
         var parts = FilterParts();
-        return Api.HistoryExportClient.Route + (parts.Count == 0 ? "" : "?" + string.Join("&", parts));
+        if (templateId is not null)
+        {
+            parts.Add($"template_id={templateId}");
+        }
+        var route = fileFormat == "csv" ? "api/v1/history/scans/export.csv" : Api.HistoryExportClient.Route;
+        return route + (parts.Count == 0 ? "" : "?" + string.Join("&", parts));
     }
 
     private List<string> FilterParts()

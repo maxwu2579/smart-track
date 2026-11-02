@@ -29,6 +29,18 @@ public sealed record ScanObservation(
 
     /// <summary>Segments of the Camera line that were not used as fields. Never their values.</summary>
     public IReadOnlyList<CameraFieldIssue> CameraFieldIssues { get; init; } = [];
+
+    /// <summary>
+    /// True unless a real camera produced it (FakeCamera, test bench). Defaults to synthetic, so a source that
+    /// does not say otherwise is refused by a production backend rather than recorded as a real scan.
+    /// </summary>
+    public bool Synthetic { get; init; } = true;
+
+    /// <summary>
+    /// The capture on the process's monotonic clock (<see cref="TimeProvider.GetTimestamp"/>), for timing only
+    /// (the Reject time window). Null when unknown. <see cref="CapturedAt"/> stays the recorded time.
+    /// </summary>
+    public long? CapturedTimestamp { get; init; }
 }
 
 /// <summary>A Camera line turned into a scan, or into an input fault (never both).</summary>
@@ -49,7 +61,7 @@ public sealed record InputFault(InputFaultKind Kind, DateTimeOffset OccurredAt, 
 /// <summary>
 /// Produces synthetic camera output. Opens no socket and contacts no device.
 /// </summary>
-public sealed class FakeCamera(TimeProvider timeProvider)
+public sealed class FakeCamera(TimeProvider timeProvider, CameraLineLog? lineLog = null)
 {
     /// <summary>
     /// A new scan with a new event ID, generated here once. Retries reuse the
@@ -60,19 +72,25 @@ public sealed class FakeCamera(TimeProvider timeProvider)
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(barcode);
         return new ScanObservation(
-            Guid.NewGuid(), context.ProductId, context.BatchId, barcode, cameraScore, cameraCount, Now());
+            Guid.NewGuid(), context.ProductId, context.BatchId, barcode, cameraScore, cameraCount, Now())
+        {
+            CapturedTimestamp = timeProvider.GetTimestamp(),
+        };
     }
 
     /// <summary>
     /// A synthetic Camera line (<c>OCR=…;Score=…;Count=…;Name=Value…</c>) parsed
     /// as a real one would be. A line whose core cannot be read is an input fault
     /// and is never submitted; problems in extra fields only become issues. The
-    /// line itself is not kept (owner decision D13).
+    /// line is kept only in the in-memory current-session diagnostic ring (the D13 exception).
     /// </summary>
     public CameraEmission EmitFrame(FakeTestContext context, string line)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return CameraEmissions.From(context, CameraLineParser.ParseText(line), Now(), "FakeCamera");
+        var at = Now();
+        var parsed = CameraLineParser.ParseText(line);
+        lineLog?.Add(at, CameraLineParser.TextBytes(line), parsed);
+        return CameraEmissions.From(context, parsed, at, "FakeCamera", timeProvider.GetTimestamp());
     }
 
     public InputFault EmitInputFault(InputFaultKind kind) =>
@@ -91,12 +109,13 @@ public sealed class FakeCamera(TimeProvider timeProvider)
 /// Turns one parsed Camera frame into a scan or an input fault, the same way for
 /// every Camera source (FakeCamera lines and the real SICK adapter). A frame whose
 /// core cannot be read is an input fault and is never submitted; problems in extra
-/// fields only become issues. Nothing of the frame text is kept (D13).
+/// fields only become issues. FakeCamera's caller may keep a bounded in-memory diagnostic copy; this emission does not.
 /// </summary>
 public static class CameraEmissions
 {
     public static CameraEmission From(
-        FakeTestContext context, CameraLineResult parsed, DateTimeOffset capturedAt, string source)
+        FakeTestContext context, CameraLineResult parsed, DateTimeOffset capturedAt, string source, long? capturedTimestamp = null,
+        bool synthetic = true)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(parsed);
@@ -117,6 +136,8 @@ public static class CameraEmissions
             {
                 CameraFields = fields,
                 CameraFieldIssues = issues,
+                CapturedTimestamp = capturedTimestamp,
+                Synthetic = synthetic,
             },
             null);
     }

@@ -218,6 +218,8 @@ def test_stores_have_exactly_the_reviewed_constraints(database: Database) -> Non
         ("event_receipts", "fk_event_receipts_product_id_products", "f"),
         ("event_receipts", "fk_event_receipts_profile_version_id_barcode_profile_versions", "f"),
         ("event_receipts", "fk_event_receipts_batch_id_batches", "f"),
+        # Revision 0009: the submitting station (nullable).
+        ("event_receipts", "fk_event_receipts_station_id_stations", "f"),
         ("event_receipts", "ck_event_receipts_fingerprint_version_positive", "c"),
         ("event_receipts", "ck_event_receipts_fingerprint_is_sha256_hex", "c"),
         ("event_receipts", "ck_event_receipts_barcode_claim_known", "c"),
@@ -357,6 +359,8 @@ def test_receipt_holds_no_scan_content(database: Database) -> None:
         "batch_id",
         "barcode_claim",
         "created_at",
+        # Revision 0009: who submitted it, never what was scanned.
+        "station_id",
     }
     assert row["fingerprint_version"] == 1
     assert row["barcode_claim"] == "FIRST_OCCURRENCE"

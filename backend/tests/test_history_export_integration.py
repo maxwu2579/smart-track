@@ -413,3 +413,31 @@ def test_the_time_range_filter_bounds_the_export_in_utc(database: Database) -> N
     _, earlier = exported(database, recorded_to=datetime(2026, 5, 2, 8, tzinfo=UTC) - timedelta(hours=8))
     assert [r["Barcode"] for r in earlier] == ["SYN-T-A"]
     assert earlier[0]["Recorded (UTC)"] == "2026-05-01 23:59:59.999"
+
+
+
+def test_fixed_cjk_columns_and_excel_are_text(database: Database) -> None:
+    from tests.test_history_integration import page
+    w = World(database)
+    simple, traditional = "\u5ba2\u6237", "\u5ba2\u6236"
+    for name, value in ((simple, "one"), (traditional, "two"), ("Customer", "factory")):
+        custom_fields.create_custom_field(database, factory_id=w.f1, scope="FACTORY", target_id=w.f1, name=name, value=value)
+    custom_fields.create_custom_field(database, factory_id=w.f1, scope="BATCH", target_id=w.b1, name="customer", value="batch")
+    w.scan("SYN-CJK-1")
+    view = page(database, batch_id=w.b1)
+    columns = {(c.source, c.display_name): i for i, c in enumerate(view.columns)}
+    assert ("FIXED", simple) in columns and ("FIXED", traditional) in columns
+    assert len([c for c in view.columns if c.display_name.lower() == "customer"]) == 1
+    values = view.items[0].column_values
+    assert values[columns[("FIXED", simple)]].value == "one"
+    assert values[columns[("FIXED", traditional)]].value == "two"
+    customer = next(i for (source, name), i in columns.items() if source == "FIXED" and name.lower() == "customer")
+    assert values[customer].value == "batch"
+    result = export_history(database, HistoryFilters(batch_id=w.b1))
+    sheet = load_workbook(io.BytesIO(result.file.read()))["History"]
+    rows = list(sheet.iter_rows())
+    header = next(c for c in rows[0] if c.value == f"FIXED: {simple}")
+    assert header.data_type == "s"
+    assert rows[1][header.column - 1].value == "one"
+    assert rows[1][header.column - 1].data_type == "s"
+    result.file.close()

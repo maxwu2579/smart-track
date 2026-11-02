@@ -1,0 +1,12 @@
+PASS duplicate Standard core columns
+PASS move column
+PASS header preview order
+PASS save once through in-memory API
+PASS saved response understood
+PASS History Standard and saved template
+PASS History template offset caption
+PASS no applied search cannot export
+PASS deleted template does not fall back to Standard
+PASS deleted template warning
+PASS no UI thread exceptions
+UI smoke passed. In-memory handlers only; no sockets, database or device drivers.

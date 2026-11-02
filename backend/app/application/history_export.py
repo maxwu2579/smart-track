@@ -39,6 +39,7 @@ from app.application.batches import BatchNotFoundError
 from app.application.history import HistoryColumn, HistoryFilters, HistoryScan, StoredHistoryShapeError
 from app.application.product_configuration import ProductNotFoundError
 from app.domain.scan_event import RejectState
+from app.domain.export_templates import CORE_SOURCES, NUMERIC_SOURCES
 from app.infrastructure.database import Database
 from app.infrastructure.models import Batch, BatchFieldCatalog, Product
 
@@ -139,30 +140,26 @@ def header_row(columns: tuple[HistoryColumn, ...], batch_view: bool) -> list[str
     return [*CORE_HEADERS, *dynamic, *(TRAILING_HEADERS_BATCH if batch_view else TRAILING_HEADERS_ALL)]
 
 
+def core_values(scan: HistoryScan) -> dict[str, str | int]:
+    values = (
+        utc_text(scan.recorded_at), utc_text(scan.captured_at), scan.factory_code, scan.product_code,
+        scan.product_name, scan.batch_code or "", scan.barcode, scan.camera_score, scan.camera_count,
+        scan.score_threshold, scan.expected_camera_count, scan.profile_version_number, scan.result.value,
+        "; ".join(reason.value for reason in scan.reasons),
+        "" if scan.reject_request_state is None else _REJECT_TEXT[scan.reject_request_state], str(scan.source_event_id),
+    )
+    return dict(zip(CORE_SOURCES, values, strict=True))
+
+
 def scan_row(sheet: WriteOnlyWorksheet, scan: HistoryScan) -> list[WriteOnlyCell]:
-    cells = [
-        text_cell(sheet, utc_text(scan.recorded_at)),
-        text_cell(sheet, utc_text(scan.captured_at)),
-        text_cell(sheet, scan.factory_code),
-        text_cell(sheet, scan.product_code),
-        text_cell(sheet, scan.product_name),
-        text_cell(sheet, scan.batch_code or ""),
-        text_cell(sheet, scan.barcode),
-        text_cell(sheet, scan.camera_score),
-        number_cell(sheet, scan.camera_count),
-        text_cell(sheet, scan.score_threshold),
-        number_cell(sheet, scan.expected_camera_count),
-        number_cell(sheet, scan.profile_version_number),
-        text_cell(sheet, scan.result.value),
-        text_cell(sheet, "; ".join(reason.value for reason in scan.reasons)),
-        text_cell(sheet, "" if scan.reject_request_state is None else _REJECT_TEXT[scan.reject_request_state]),
-    ]
+    values = core_values(scan)
+    cells = [number_cell(sheet, values[key]) if key in NUMERIC_SOURCES else text_cell(sheet, values[key]) for key in CORE_SOURCES[:-1]]
     cells.extend(
         text_cell(sheet, value.value if value.present and value.value is not None else MISSING)
         for value in scan.column_values
     )
     cells.append(text_cell(sheet, aggregate_text(scan)))
-    cells.append(text_cell(sheet, str(scan.source_event_id)))
+    cells.append(text_cell(sheet, values["event_id"]))
     return cells
 
 
