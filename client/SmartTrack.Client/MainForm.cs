@@ -26,6 +26,11 @@ public partial class MainForm : Form
     private readonly BackendLink _link;
     private readonly ProductionConsole _console;
     private readonly ProductionConsoleView _consoleView;
+    private readonly UserSession _userSession;
+    private readonly AccountsApiClient _accounts;
+    private Guid? _previousUserId;
+    private bool _initialLogin;
+    private string? _factoryHint;
     private readonly ProductProfilesView _profilesView;
     private readonly ScannerInputReader _scannerInputReader;
     private readonly System.Windows.Forms.Timer _scannerTimer;
@@ -48,13 +53,114 @@ public partial class MainForm : Form
     private bool _closed;
     private readonly Queue<string> _recentFaults = new();
 
+    private void UserSession_Changed(object? sender, EventArgs e) => OnUi(() => _ = ApplyUserChangeAsync());
+
+    private async Task ApplyUserChangeAsync()
+    {
+        var user = _userSession.User;
+        var changedUser = user is not null && user.Id != _previousUserId;
+        _previousUserId = user?.Id;
+        RenderUser();
+        if (!CanOpenPage(_page))
+        {
+            ShowPage("console");
+        }
+        if (_userSession.LastSignOut == SignedOutReason.Expired)
+        {
+            ShowNotice("Your session has ended. Log in again.", Tone.Warn);
+        }
+        if (changedUser && !_initialLogin && _options.BusinessApiEnabled)
+        {
+            // LoadFactoriesAsync may auto-select or clear a Factory. Once a list
+            // exists, preserve the operator's selection even when it is empty.
+            if (!_console.FactoriesLoaded && _console.Factory is null && _console.CanChangeFactory)
+            {
+                await RunAsync(token => _console.LoadFactoriesAsync(token));
+            }
+            else if (_console.Factory is not null)
+            {
+                await RunAsync(token => _console.ReloadListsAsync(token));
+            }
+        }
+    }
+
+    private void RenderUser()
+    {
+        var user = _userSession.User;
+        _userButton.Visible = _options.BusinessApiEnabled;
+        // Disabling interaction does not stop the Camera, PLC, or an active production session.
+        _userButton.Text = user is null ? "LOG IN" : $"{user.DisplayName} ▾";
+        _tips.SetToolTip(_userButton, user is null ? "Log in" : RoleText(user.Role));
+        _benchButton.Visible = _testEntry && CanOpenPage("bench");
+        _railLayout = "";
+        LayoutNav();
+        LayoutRail();
+    }
+
+    private static string RoleText(UserRole role) => role switch
+    {
+        UserRole.Super => "Super",
+        UserRole.FactoryAdmin => "Factory admin",
+        UserRole.Operator => "Operator",
+        _ => "Unknown",
+    };
+
+    private bool ShowLogin(string? explanation = null)
+    {
+        using var dialog = new LoginDialog(_accounts, _closing.Token, explanation);
+        return dialog.ShowDialog(this) == DialogResult.OK;
+    }
+
+    private void ShowUserMenu()
+    {
+        var user = _userSession.User;
+        if (user is null)
+        {
+            ShowLogin(_userSession.LastSignOut == SignedOutReason.Expired
+                ? "Your session has ended. Log in again." : null);
+            return;
+        }
+
+        _userMenu.Items.Clear();
+        _userMenu.Items.Add(new ToolStripMenuItem($"Signed in as {RoleText(user.Role)}")
+        {
+            Enabled = false, Font = Theme.Head(11f), Padding = new Padding(4, 8, 4, 8),
+        });
+        _userMenu.Items.Add(new ToolStripSeparator());
+        var switchUser = new ToolStripMenuItem("Switch user…") { Font = Theme.Head(11f), Padding = new Padding(4, 8, 4, 8) };
+        switchUser.Click += (_, _) => ShowLogin("Log in as another user. Production keeps running.");
+        _userMenu.Items.Add(switchUser);
+        var changePassword = new ToolStripMenuItem("Change password…") { Font = Theme.Head(11f), Padding = new Padding(4, 8, 4, 8) };
+        changePassword.Click += (_, _) =>
+        {
+            using var dialog = new ChangePasswordDialog(_accounts, _closing.Token);
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+            {
+                ShowNotice("Password changed.", Tone.Good);
+            }
+        };
+        _userMenu.Items.Add(changePassword);
+        var logout = new ToolStripMenuItem("Log out") { Font = Theme.Head(11f), Padding = new Padding(4, 8, 4, 8) };
+        logout.Click += async (_, _) => await _accounts.LogoutAsync(_closing.Token);
+        _userMenu.Items.Add(logout);
+        _userMenu.Show(_userButton, new Point(0, _userButton.Height));
+    }
+
     // --- shell ------------------------------------------------------------------------------------
-    private readonly TableLayoutPanel _top = new() { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 6, RowCount = 1, BackColor = Theme.Top, Padding = new Padding(0) };
+    private readonly TableLayoutPanel _top = new() { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 7, RowCount = 1, BackColor = Theme.Top, Padding = new Padding(0) };
     private readonly Label _brand = new() { AutoSize = true, Text = "⚡ SMART TRACK V2", ForeColor = Theme.Ink, Font = Theme.Head(12f, FontStyle.Bold), Anchor = AnchorStyles.Left, Margin = new Padding(14, 0, 14, 0) };
     private readonly FlowLayoutPanel _nav = new() { AutoSize = true, WrapContents = false, Margin = new Padding(0), BackColor = Theme.Top, Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Bottom };
     private readonly FlowLayoutPanel _badges = new() { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 8, 0), Anchor = AnchorStyles.Right, BackColor = Theme.Top };
     private readonly Chip _cameraBadge = new(9f);
     private readonly DarkButton _factoryButton = new("FACTORY ▾", ButtonKind.Neutral, 10f) { AutoSize = true, Anchor = AnchorStyles.Right, Margin = new Padding(0, 6, 10, 6) };
+    private readonly DarkButton _userButton = new("LOG IN", ButtonKind.Neutral, 10f)
+    {
+        AutoSize = true, Anchor = AnchorStyles.Right, Margin = new Padding(0, 6, 10, 6), UseMnemonic = false,
+    };
+    private readonly ContextMenuStrip _userMenu = new()
+    {
+        Renderer = new ToolStripProfessionalRenderer(new DarkMenuColours()), ShowImageMargin = false, ShowCheckMargin = true,
+    };
     private readonly Label _clock = new() { AutoSize = true, ForeColor = Theme.Ink, Font = Theme.Head(15f, FontStyle.Bold), Anchor = AnchorStyles.Right, Margin = new Padding(0, 0, 14, 0) };
     private readonly Label _notice = new() { Dock = DockStyle.Top, AutoSize = true, Visible = false, Font = Theme.Body(9.5f, FontStyle.Bold), Padding = new Padding(14, 6, 14, 6) };
     private readonly Panel _content = new() { Dock = DockStyle.Fill, BackColor = Theme.Bg };
@@ -89,6 +195,8 @@ public partial class MainForm : Form
         TimeProvider time,
         ProductionConsole console,
         ProductionConsoleView consoleView,
+        UserSession userSession,
+        AccountsApiClient accounts,
         ProductProfilesView profilesView,
         BatchesView batchesView,
         FixedFieldsView fixedFieldsView,
@@ -112,6 +220,8 @@ public partial class MainForm : Form
         _time = time;
         _console = console;
         _consoleView = consoleView;
+        _userSession = userSession;
+        _accounts = accounts;
         _profilesView = profilesView;
         _scannerInputReader = new ScannerInputReader(time.TimestampFrequency);
         _historyView = historyView;
@@ -196,11 +306,13 @@ public partial class MainForm : Form
         }
 
         _console.Changed += Console_Changed;
+        _userSession.Changed += UserSession_Changed;
         _link.Changed += Link_Changed;
         _interlock.Changed += Interlock_Changed;
         _manualTest.Changed += ManualTest_Changed;
         _consoleView.StatusChanged += ConsoleView_StatusChanged;
         _consoleView.CreateProductRequested += ConsoleView_CreateProductRequested;
+        RenderUser();
         RenderContext();
         ShowInfo();
         ShowStatus();
@@ -210,7 +322,10 @@ public partial class MainForm : Form
     private void ConsoleView_CreateProductRequested(object? sender, string code)
     {
         ShowPage("profiles");
-        _profilesView.PrepareCreateProduct(code);
+        if (_page == "profiles" && CanOpenPage("profiles"))
+        {
+            _profilesView.PrepareCreateProduct(code);
+        }
     }
 
     // --- shell ------------------------------------------------------------------------------------
@@ -221,6 +336,7 @@ public partial class MainForm : Form
         _top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -244,7 +360,11 @@ public partial class MainForm : Form
         _top.Controls.Add(_nav, 1, 0);
         _top.Controls.Add(_badges, 3, 0);
         _top.Controls.Add(_factoryButton, 4, 0);
-        _top.Controls.Add(_clock, 5, 0);
+        _top.Controls.Add(_userButton, 5, 0);
+        _top.Controls.Add(_clock, 6, 0);
+        _userButton.Visible = _options.BusinessApiEnabled;
+        _userButton.AccessibleName = "User account";
+        _userButton.Click += (_, _) => ShowUserMenu();
         _factoryButton.Click += (_, _) => ShowFactoryMenu();
         _factoryButton.AccessibleName = "Factory";
 
@@ -311,8 +431,16 @@ public partial class MainForm : Form
         _pages[key] = (page, button);
     }
 
+    private bool CanOpenPage(string key) => !_options.BusinessApiEnabled || Permissions.CanOpenPage(_userSession.User, key);
+
     private void ShowPage(string key)
     {
+        if (!CanOpenPage(key) || (_settingsView.Has(key) && !CanOpenPage("settings")))
+        {
+            ShowNotice("Log in as a factory admin to open this page.", Tone.Warn);
+            return;
+        }
+
         // A Settings section: shown inside the Settings page.
         if (_settingsView.Has(key))
         {
@@ -351,8 +479,17 @@ public partial class MainForm : Form
     /// <summary>The page buttons that fit stay in the top bar, in order; the rest are listed under MORE.</summary>
     private void LayoutNav()
     {
-        var buttons = _pages.Where(p => p.Value.Button is not null).Select(p => (p.Key, Button: p.Value.Button!)).ToList();
-        var space = ClientSize.Width - Wide(_brand) - Wide(_badges) - Wide(_factoryButton) - (_clock.Visible ? Wide(_clock) : 0) - 12;
+        foreach (var (key, (_, button)) in _pages)
+        {
+            if (button is not null && !CanOpenPage(key))
+            {
+                button.Visible = false;
+            }
+        }
+        var buttons = _pages.Where(p => p.Value.Button is not null && CanOpenPage(p.Key))
+            .Select(p => (p.Key, Button: p.Value.Button!)).ToList();
+        var space = ClientSize.Width - Wide(_brand) - Wide(_badges) - Wide(_factoryButton)
+            - (_options.BusinessApiEnabled ? Wide(_userButton) : 0) - (_clock.Visible ? Wide(_clock) : 0) - 12;
         _navHidden.Clear();
         if (buttons.Sum(b => Wide(b.Button)) > space)
         {
@@ -406,7 +543,7 @@ public partial class MainForm : Form
             (_backendItem, 1, 14), (_rejectItem, 2, 20), (_cameraItem, 3, 16), (_faultItem, 4, 28),
             (_historyItem, 5, 11), (_logItem, 6, 11),
         };
-        var fixedWidth = Wide(_checkButton) + (_testEntry ? Wide(_benchButton) : 0) + Wide(_statusButton) + 8;
+        var fixedWidth = Wide(_checkButton) + (_testEntry && CanOpenPage("bench") ? Wide(_benchButton) : 0) + Wide(_statusButton) + 8;
         var minimum = (int)(130 * Theme.Scale(this));
         var fit = Math.Max(1, (ClientSize.Width - fixedWidth) / Math.Max(1, minimum));
         var keep = items.OrderBy(i => i.Rank).Take(fit).Select(i => i.Item).ToHashSet();
@@ -548,11 +685,20 @@ public partial class MainForm : Form
             return;
         }
 
-        // Reads the Factory list, the History setting and the warnings. Nothing
-        // is selected for the operator beyond a single existing Factory, nothing
-        // is restored from an earlier run, and nothing is dispatched.
-        await RunAsync(token => _console.LoadFactoriesAsync(token));
+        // Station status is read without a user session; the Factory list follows a successful login.
         await _consoleView.StartAsync();
+        if (_closed || IsDisposed)
+        {
+            return;
+        }
+        _initialLogin = true;
+        var loggedIn = ShowLogin();
+        _initialLogin = false;
+        if (loggedIn && !_closed && !IsDisposed && _userSession.User is { } user)
+        {
+            _previousUserId = user.Id;
+            await RunAsync(token => _console.LoadFactoriesAsync(token));
+        }
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -561,6 +707,7 @@ public partial class MainForm : Form
         _closed = true;
         ResetScannerInput();
         _console.Changed -= Console_Changed;
+        _userSession.Changed -= UserSession_Changed;
         _link.Changed -= Link_Changed;
         _interlock.Changed -= Interlock_Changed;
         _manualTest.Changed -= ManualTest_Changed;
@@ -645,6 +792,7 @@ public partial class MainForm : Form
             || !ContainsFocus
             || Form.ActiveForm != this
             || _page != "console"
+            || (_options.BusinessApiEnabled && !_userSession.IsLoggedIn)
             || !_consoleView.ScannerInputAvailable)
         {
             return false;
@@ -864,6 +1012,10 @@ public partial class MainForm : Form
         var factory = _console.Factory;
         _factoryButton.Text = factory is null ? "FACTORY: SELECT ▾" : $"FACTORY: {factory.Code} ▾";
         _tips.SetToolTip(_factoryButton, factory is null ? "No Factory selected." : $"{factory.Code} - {factory.Name}");
+        if (_userSession.LastSignOut == SignedOutReason.Expired && !_userSession.IsLoggedIn)
+        {
+            return;
+        }
         var hint = !_console.FactoriesLoaded ? null
             : _console.Factories.Count == 0
                 ? _options.StationApiEnabled
@@ -871,9 +1023,15 @@ public partial class MainForm : Form
                     : "No Factory exists. Create one in Product Profiles."
             : _console.Factory is null ? "Several Factories exist: select one with the Factory button in the top bar."
             : null;
-        if (_options.BusinessApiEnabled && (hint is not null || _noticeShown))
+        if (_options.BusinessApiEnabled && hint is not null)
         {
+            _factoryHint = hint;
             ShowNotice(hint, Tone.Warn);
+        }
+        else if (_factoryHint is not null && _notice.Text == _factoryHint)
+        {
+            _factoryHint = null;
+            ShowNotice(null, Tone.Warn);
         }
     }
 
@@ -882,7 +1040,8 @@ public partial class MainForm : Form
         _factoryMenu.Items.Clear();
         // Disabled while the Batch selection is locked or production runs: a Batch belongs to one
         // Factory, so the Factory cannot change underneath a locked Batch.
-        var canChange = _options.BusinessApiEnabled && _console.CanChangeFactory;
+        var canChange = _options.BusinessApiEnabled && _console.CanChangeFactory
+            && Permissions.CanEditConfiguration(_userSession.User);
         var reason = _console.IsRunning ? "Fixed while production is running."
             : _console.IsBatchLocked ? "Fixed while the Batch is locked. Unlock Batch on the Console to change the Factory."
             : !_console.FactoriesLoaded ? "The Factory list has not been read yet."
@@ -911,7 +1070,7 @@ public partial class MainForm : Form
         }
 
         _factoryMenu.Items.Add(new ToolStripSeparator());
-        var reload = new ToolStripMenuItem("Reload lists") { Enabled = _options.BusinessApiEnabled, Font = Theme.Head(11f), Padding = new Padding(4, 8, 4, 8) };
+        var reload = new ToolStripMenuItem("Reload lists") { Enabled = _options.BusinessApiEnabled && _userSession.IsLoggedIn, Font = Theme.Head(11f), Padding = new Padding(4, 8, 4, 8) };
         // With a locked Batch only the Product and Batch lists are read again; the selection stays.
         reload.Click += async (_, _) => await RunAsync(token => _console.CanChangeFactory
             ? _console.LoadFactoriesAsync(token)

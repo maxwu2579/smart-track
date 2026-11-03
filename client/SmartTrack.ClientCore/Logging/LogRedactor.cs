@@ -12,7 +12,7 @@ internal static partial class LogRedactor
     public const string Mask = "[REDACTED]";
 
     private const string SensitiveName =
-        "password|passwd|pwd|secret|token|api[_-]?key|credential|authorization|connection[_-]?string";
+        "password|passwd|pwd|secret|token|api[_-]?key|credential|authorization|connection[_-]?string|x-smarttrack-session";
 
     public static string Redact(string message, IEnumerable<KeyValuePair<string, object?>>? properties)
     {
@@ -30,10 +30,15 @@ internal static partial class LogRedactor
         }
 
         // Free text: "Authorization: Bearer x", "Bearer x", "password=x", "Token: x".
+        message = SessionAndPasswordRegex().Replace(message, "$1" + Mask);
         message = AuthorizationRegex().Replace(message, "$1" + Mask);
         message = BearerRegex().Replace(message, "$1" + Mask);
         return LabelledValueRegex().Replace(message, "$1" + Mask);
     }
+
+    [GeneratedRegex(@"((?:[""']?(?:x-smarttrack-session|session[_-]token|(?:current[_-]|new[_-])?password)[""']?)\s*[:=]\s*)(?:""(?:\\.|[^""\\])*""|'[^']*'|[^\s;,]+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SessionAndPasswordRegex();
 
     [GeneratedRegex(SensitiveName, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SensitiveNameRegex();

@@ -9,6 +9,7 @@ public static partial class DiagnosticsRedactor
     {
         text = UserInfo().Replace(text, "$1***@");
         text = Authorization().Replace(text, "$1***");
+        text = SessionAndPassword().Replace(text, "$1***");
         text = Labelled().Replace(text, "$1***");
         text = SqlPassword().Replace(text, "$1***");
         text = Bearer().Replace(text, "Bearer ***");
@@ -18,7 +19,11 @@ public static partial class DiagnosticsRedactor
 
     public static bool Sensitive(string text) => SensitiveName().IsMatch(text);
 
-    [GeneratedRegex(@"password|passwd|pwd|secret|token|credential|api[_-]?key", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, 2000)]
+    [GeneratedRegex(@"((?:[""']?(?:x-smarttrack-session|session[_-]token|(?:current[_-]|new[_-])?password)[""']?)\s*[:=]\s*)(?:""(?:\\.|[^""\\])*""|'[^']*'|[^\r\n]*)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, 2000)]
+    private static partial Regex SessionAndPassword();
+
+    [GeneratedRegex(@"password|passwd|pwd|secret|token|credential|api[_-]?key|x-smarttrack-session", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, 2000)]
     private static partial Regex SensitiveName();
 
     [GeneratedRegex(@"([a-z][a-z0-9+.-]*://)[^\s/]*@", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, 2000)]

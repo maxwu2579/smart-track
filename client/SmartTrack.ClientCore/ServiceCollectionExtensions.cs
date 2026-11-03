@@ -58,15 +58,26 @@ public static class ServiceCollectionExtensions
         // request. The health check is not a business request and carries no credential.
         services.AddSingleton<StationCredential>();
         services.AddTransient<StationCredentialHandler>();
+        services.AddSingleton<UserSession>();
+        services.AddTransient<UserSessionHandler>();
         services.AddHttpClient<BackendHealthClient>(Configure);
-        services.AddHttpClient<FakeScanApiClient>(Configure).AddHttpMessageHandler<StationCredentialHandler>();
+        services.AddHttpClient<FakeScanApiClient>(Configure)
+            .AddHttpMessageHandler<StationCredentialHandler>()
+            .AddHttpMessageHandler<UserSessionHandler>()
+            .RedactLoggedHeaders(_ => true);
+        services.AddHttpClient<AccountsApiClient>(Configure)
+            .AddHttpMessageHandler<StationCredentialHandler>()
+            .AddHttpMessageHandler<UserSessionHandler>()
+            .RedactLoggedHeaders(_ => true);
         // Phase 1.1G-M3-3B: the History Excel export has its own, longer, bounded timeout.
         services.AddHttpClient<HistoryExportClient>((provider, httpClient) =>
         {
             Configure(provider, httpClient);
             httpClient.Timeout = TimeSpan.FromSeconds(
                 provider.GetRequiredService<IOptions<ClientOptions>>().Value.HistoryExportTimeoutSeconds);
-        }).AddHttpMessageHandler<StationCredentialHandler>();
+        }).AddHttpMessageHandler<StationCredentialHandler>()
+          .AddHttpMessageHandler<UserSessionHandler>()
+          .RedactLoggedHeaders(_ => true);
 
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<BackendLink>();

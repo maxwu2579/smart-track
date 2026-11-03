@@ -16,7 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from app.application import batches, reject_dispatch, scan_events, stations
+from app.application import accounts, batches, reject_dispatch, scan_events, stations
 from app.application import product_configuration as configuration
 from app.config import Settings
 from app.domain.scan_event import RejectState, ScanEvent
@@ -69,6 +69,18 @@ class Plant:
 
 def _auth(credential: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {credential}"}
+
+
+def _business_auth(database: Database, plant: Plant, client: TestClient) -> dict[str, str]:
+    """Give the station's Factory administrator a session for business routes."""
+    username = f"admin_{plant.factory_id.hex}"
+    password = "synthetic-admin-password"
+    accounts.create_user(database, None, plant.factory_id, username, "Administrator", "FACTORY_ADMIN", password)
+    headers = _auth(plant.one)
+    result = client.post("/api/v1/auth/login", headers=headers, json={"username": username, "password": password})
+    assert result.status_code == 200
+    headers["X-SmartTrack-Session"] = result.json()["session_token"]
+    return headers
 
 
 def _scan(plant: Plant, barcode: str, *, score: str = "90", count: int = 12, event: uuid.UUID | None = None,
@@ -234,7 +246,8 @@ def test_dispatch_is_bound_to_the_station_the_event_and_the_attempt(database: Da
 def test_a_station_sees_and_changes_its_own_factory_only(database: Database) -> None:
     mine, theirs = Plant(database, "1"), Plant(database, "2")
     with loopback_client(_app()) as client:
-        factories = client.get("/api/v1/factories", headers=_auth(mine.one)).json()
+        business = _business_auth(database, mine, client)
+        factories = client.get("/api/v1/factories", headers=business).json()
         assert [f["code"] for f in factories] == ["F1"]
         for path in (
             f"/api/v1/factories/{theirs.factory_id}/products",
@@ -243,24 +256,24 @@ def test_a_station_sees_and_changes_its_own_factory_only(database: Database) -> 
             f"/api/v1/history/scans?product_id={theirs.product_id}",
             f"/api/v1/products/{mine.product_id}/effective-fields?batch_id={theirs.batch_id}",
         ):
-            assert client.get(path, headers=_auth(mine.one)).status_code == 404, path
-        assert client.post(f"/api/v1/products/{theirs.product_id}/barcode-profile-versions", headers=_auth(mine.one),
+            assert client.get(path, headers=business).status_code == 404, path
+        assert client.post(f"/api/v1/products/{theirs.product_id}/barcode-profile-versions", headers=business,
                            json={"min_camera_score": "1", "expected_camera_count": 1, "barcode_format": {}}).status_code == 404
         foreign = client.post("/api/v1/scan-events", json={**_scan(mine, "X-1"), "product_id": str(theirs.product_id),
                                                            "batch_id": None}, headers=_auth(mine.one))
         assert foreign.status_code == 404
 
         # The station's own configuration stays editable (Profiles, Batches, Fixed Fields).
-        assert client.post(f"/api/v1/products/{mine.product_id}/barcode-profile-versions", headers=_auth(mine.one),
+        assert client.post(f"/api/v1/products/{mine.product_id}/barcode-profile-versions", headers=business,
                            json={"min_camera_score": "60", "expected_camera_count": 10, "barcode_format": {}}).status_code == 201
         assert client.post(f"/api/v1/factories/{mine.factory_id}/batches", json={"code": "B-NEW"},
-                           headers=_auth(mine.one)).status_code == 201
-        assert client.post(f"/api/v1/factories/{mine.factory_id}/custom-fields", headers=_auth(mine.one),
+                           headers=business).status_code == 201
+        assert client.post(f"/api/v1/factories/{mine.factory_id}/custom-fields", headers=business,
                            json={"scope": "FACTORY", "target_id": str(mine.factory_id), "name": "LINE", "value": "L1"}
                            ).status_code == 201
 
         # Installation management is not a station permission.
-        created = client.post("/api/v1/factories", json={"code": "F9", "name": "No"}, headers=_auth(mine.one))
+        created = client.post("/api/v1/factories", json={"code": "F9", "name": "No"}, headers=business)
         assert created.status_code == 403 and created.json()["error_code"] == "management_permission_required"
         assert client.put("/api/v1/history-setting", json={"enabled": False}, headers=_auth(mine.one)).status_code == 405
 
@@ -268,10 +281,11 @@ def test_a_station_sees_and_changes_its_own_factory_only(database: Database) -> 
 def test_history_and_its_export_list_the_station_factory_only(database: Database) -> None:
     mine, theirs = Plant(database, "1"), Plant(database, "2")
     with loopback_client(_app()) as client:
+        business = _business_auth(database, mine, client)
         client.post("/api/v1/scan-events", json=_scan(mine, "H-MINE"), headers=_auth(mine.one))
         client.post("/api/v1/scan-events", json=_scan(theirs, "H-THEIRS"), headers=_auth(theirs.one))
-        page = client.get("/api/v1/history/scans", headers=_auth(mine.one)).json()
-        export = client.get("/api/v1/history/scans/export.xlsx", headers=_auth(mine.one))
+        page = client.get("/api/v1/history/scans", headers=business).json()
+        export = client.get("/api/v1/history/scans/export.xlsx", headers=business)
     assert [row["barcode"] for row in page["items"]] == ["H-MINE"]
     assert export.status_code == 200 and int(export.headers["X-SmartTrack-Export-Rows"]) == 1
 

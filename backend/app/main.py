@@ -14,6 +14,7 @@ from fastapi import Depends, FastAPI
 from app import __version__
 from app.api.errors import ErrorResponse, register_error_handlers
 from app.api import (
+    accounts,
     batches,
     custom_fields,
     export_templates,
@@ -84,21 +85,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     internal_fake_scan.register_internal_fake_scan_error_handlers(app)
     internal_fake_scan_events.register_internal_fake_scan_event_error_handlers(app)
     station_auth.register_station_auth_error_handlers(app)
+    accounts.register_account_error_handlers(app)
     app.include_router(api_v1_router)
     # The station API (revision 0009): every route requires a station credential,
     # in every environment.
     app.include_router(station_api.router, prefix=API_V1_PREFIX)
     if settings.is_production:
-        # Production: the configuration and History routes for stations, each request
-        # authenticated and limited to the station's Factory (app.api.station_auth).
-        # The routers keep their own loopback check. The internal Fake routes are
-        # never mounted here.
-        scoped = [Depends(station_auth.require_station_scope)]
-        for router in (product_configuration.router, batches.router, custom_fields.router, history.router, export_templates.router):
+        # Business routes require both station scope and a logged-in user. Station
+        # routes remain independent of login so production can continue unattended.
+        scoped = [Depends(station_auth.require_station_scope), Depends(accounts.require_route_role)]
+        for router in (
+            product_configuration.router, batches.router, custom_fields.router,
+            history.router, export_templates.router,
+        ):
             app.include_router(router, prefix=API_V1_PREFIX, dependencies=scoped)
+        # Login and account routes apply their own user requirements.
+        app.include_router(
+            accounts.router, prefix=API_V1_PREFIX,
+            dependencies=[Depends(station_auth.require_station_scope)],
+        )
     else:
         # Development and test: the same routes without authentication, for loopback
         # connections only (app.api.dependencies).
+        app.include_router(accounts.router, prefix=API_V1_PREFIX)
         app.include_router(product_configuration.router, prefix=API_V1_PREFIX)
         app.include_router(batches.router, prefix=API_V1_PREFIX)
         # Phase 1.1G-M2 operator fixed fields: same restrictions as the configuration routes.

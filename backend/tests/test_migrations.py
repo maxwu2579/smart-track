@@ -40,7 +40,7 @@ def test_alembic_ini_holds_no_connection_url() -> None:
 def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     scripts = ScriptDirectory.from_config(alembic_config())
 
-    assert scripts.get_heads() == ["0011"]
+    assert scripts.get_heads() == ["0012"]
     assert scripts.get_bases() == ["0001"]
     assert scripts.get_revision("0001").down_revision is None
     assert scripts.get_revision("0002").down_revision == "0001"
@@ -53,6 +53,7 @@ def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     assert scripts.get_revision("0009").down_revision == "0008"
     assert scripts.get_revision("0010").down_revision == "0009"
     assert scripts.get_revision("0011").down_revision == "0010"
+    assert scripts.get_revision("0012").down_revision == "0011"
 
 
 def test_only_the_reviewed_tables_are_defined() -> None:
@@ -63,6 +64,9 @@ def test_only_the_reviewed_tables_are_defined() -> None:
     # fields and their versions (1.1G-M2), and Factory-scoped export templates (0011).
     assert set(Base.metadata.tables) == {
         "export_templates",
+        "user_accounts",
+        "user_sessions",
+        "audit_events",
         "factories",
         "products",
         "barcode_profile_versions",
@@ -125,10 +129,13 @@ def test_offline_upgrade_generates_sql_without_any_database() -> None:
         "custom_field_versions",
         "stations",
         "station_credentials",
+        "user_accounts",
+        "user_sessions",
+        "audit_events",
     ):
         assert f"CREATE TABLE {table} (" in sql
     # Alembic's bookkeeping table and the sixteen application tables; nothing else.
-    assert sql.count("CREATE TABLE") == 18
+    assert sql.count("CREATE TABLE") == 21
     assert "DROP TABLE" not in sql
     assert sql.count("DROP CONSTRAINT") == 3  # 0010 replaces fixed-name checks.
 
@@ -143,9 +150,9 @@ def test_profile_limits_are_required_and_have_no_default_in_the_schema() -> None
     assert "expected_camera_count INTEGER NOT NULL" in sql
     # Defaults cover creation/change timestamps and the template's xlsx/version defaults. No
     # result, reason, state or History value is ever defaulted by the schema.
-    assert sql.count(" DEFAULT ") == 20  # 0011 adds format, version and two timestamps.
-    assert sql.count("created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 15
-    assert sql.count("changed_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 1
+    assert sql.count(" DEFAULT ") == 30  # Includes the account and audit defaults added in 0012.
+    assert sql.count("created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 17
+    assert sql.count("\n    changed_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 1
     assert sql.count("first_seen_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 1
 
 

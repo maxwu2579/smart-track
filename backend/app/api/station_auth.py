@@ -14,7 +14,7 @@ requires:
 
 Routes that manage the installation rather than operate a station (creating a
 Factory, the History setting) are not station permissions: they answer 403 and
-are done with the management command (app.ops.cli).
+are done with the management command (app.ops.cli), whoever is logged in.
 
 The credential is never logged, echoed or stored by this module.
 """
@@ -30,7 +30,7 @@ from app.api.errors import error_response
 from app.application import stations
 from app.application.stations import StationContext
 from app.infrastructure.database import Database
-from app.infrastructure.models import Batch, CustomField, ExportTemplate, Product
+from app.infrastructure.models import Batch, CustomField, ExportTemplate, Product, UserAccount
 
 logger = logging.getLogger("smarttrack.api.station_auth")
 
@@ -98,6 +98,7 @@ def require_station_scope(
         ("batch_id", Batch),
         ("field_id", CustomField),
         ("template_id", ExportTemplate),
+        ("user_id", UserAccount),
     )
     wanted = [(model, _uuid(named[key])) for key, model in checks if key in named]
     if not wanted:

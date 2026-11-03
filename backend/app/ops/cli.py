@@ -14,6 +14,10 @@ instance folder only: never from the environment, `.env` or a command line secre
     station-revoke   revoke the station's credential; --disable also disables the station
     station-list     list stations (never a credential)
     history-setting  turn History recording on or off
+    account-super-set create or reset SUPER (JSON on stdin)
+    account-add      create a Factory account (JSON on stdin)
+    account-list     list accounts without credential material
+    account-unlock   clear a user's login lock
     plc-engineering  set or show the PLC engineering record (readiness confirmation, Reject time window)
 
 Output is fixed text, one result per line; a refusal is `REFUSED <reason>` and exit
@@ -501,6 +505,60 @@ def cmd_station_list(args: argparse.Namespace) -> None:
     _with_database(args, run)
 
 
+def _account_input():
+    try:
+        body = json.loads(sys.stdin.readline())
+        if not isinstance(body, dict):
+            raise ValueError()
+        return body
+    except (ValueError, TypeError):
+        raise InstanceRefused("account input must be one JSON object on stdin") from None
+
+
+def cmd_account_super_set(args):
+    from app.application import accounts
+    body = _account_input()
+    def run(instance, database):
+        accounts.management_super_set(database, body.get("username"), body.get("password"))
+        print("OK SUPER account set")
+    _with_database(args, run)
+
+
+def cmd_account_add(args):
+    from app.application import accounts
+    from app.infrastructure.models import Factory
+    from sqlalchemy import select
+    body = _account_input()
+    def run(instance, database):
+        with database.session() as session:
+            factory_id = session.scalar(select(Factory.id).where(Factory.code == args.factory_code))
+        if factory_id is None:
+            raise InstanceRefused("Factory not found")
+        accounts.create_user(database, None, factory_id, body.get("username"), body.get("display_name"),
+            args.role, body.get("password"))
+        print("OK account created")
+    _with_database(args, run)
+
+
+def cmd_account_list(args):
+    from app.infrastructure.models import UserAccount
+    from sqlalchemy import select
+    def run(instance, database):
+        with database.session() as session:
+            for row in session.scalars(select(UserAccount).order_by(UserAccount.username_key)):
+                print(f"{row.username}\t{row.role}\t{row.factory_id or '-'}\t{'ACTIVE' if row.active else 'DISABLED'}")
+        print("OK")
+    _with_database(args, run)
+
+
+def cmd_account_unlock(args):
+    from app.application import accounts
+    def run(instance, database):
+        accounts.management_unlock(database, args.username)
+        print("OK account unlocked")
+    _with_database(args, run)
+
+
 def cmd_history_setting(args: argparse.Namespace) -> None:
     from app.application import history_setting  # noqa: PLC0415
 
@@ -697,6 +755,16 @@ def main(argv: list[str] | None = None) -> int:
 
     commands.add_parser("station-list").set_defaults(run=cmd_station_list)
 
+    commands.add_parser("account-super-set").set_defaults(run=cmd_account_super_set)
+    account_add = commands.add_parser("account-add")
+    account_add.add_argument("--factory-code", required=True)
+    account_add.add_argument("--role", choices=["FACTORY_ADMIN", "OPERATOR"], required=True)
+    account_add.set_defaults(run=cmd_account_add)
+    commands.add_parser("account-list").set_defaults(run=cmd_account_list)
+    account_unlock = commands.add_parser("account-unlock")
+    account_unlock.add_argument("--username", required=True)
+    account_unlock.set_defaults(run=cmd_account_unlock)
+
     msetup = commands.add_parser("machine-setup")
     msetup.add_argument("--program-data", required=True)
     msetup.add_argument("--pg-root", required=True)
@@ -728,9 +796,11 @@ def main(argv: list[str] | None = None) -> int:
     history.set_defaults(run=cmd_history_setting)
 
     args = parser.parse_args(argv)
+    from app.application.accounts import AccountError  # noqa: PLC0415
     from app.application.product_configuration import ProductConfigurationError  # noqa: PLC0415
     from app.application.stations import StationError  # noqa: PLC0415
     from app.domain.product_configuration import InvalidConfigurationValueError  # noqa: PLC0415
+    from sqlalchemy.exc import SQLAlchemyError  # noqa: PLC0415
 
     try:
         if args.command in {"serve", "migrate", "backup", "restore"}:
@@ -740,7 +810,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.run(args)
         else:
             args.run(args)
-    except (InstanceRefused, dpapi.DpapiError, StationError, ProductConfigurationError,
+    except (InstanceRefused, dpapi.DpapiError, StationError, ProductConfigurationError, AccountError,
             InvalidConfigurationValueError) as exc:
         _refuse(str(exc))
     except OSError:

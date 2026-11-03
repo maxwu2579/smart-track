@@ -27,6 +27,7 @@ public sealed class ProductionConsoleView : OperatorView
 
     private readonly FakeScanApiClient _api;
     private readonly ProductionConsole _console;
+    private readonly UserSession? _userSession;
     private readonly FixedFieldEditor _fixedFields;
     private readonly ToolTip _productDetailsTip = new();
     private (Guid? Product, Guid? Batch) _detailsContext;
@@ -83,6 +84,10 @@ public sealed class ProductionConsoleView : OperatorView
     private readonly DarkButton _stopButton = new("STOP", ButtonKind.Stop, 15f);
     private readonly NoteLabel _blockerLabel = new();
     private readonly NoteLabel _contextFeedback = new();
+    private readonly NoteLabel _loginNotice = new()
+    {
+        Text = "Log in to operate the Console. STOP is always available.", Tone = Tone.Warn, Visible = false,
+    };
     private readonly NoteLabel _plcPreparationLabel = new() { Visible = false };
 
     // --- centre ---------------------------------------------------------------------------------
@@ -195,12 +200,14 @@ public sealed class ProductionConsoleView : OperatorView
         IRejectDriver rejectDriver,
         RejectInterlock interlock,
         IOptions<CameraOptions>? cameraOptions = null,
-        Microsoft.Extensions.Logging.ILogger<ProductionConsoleView>? logger = null)
+        Microsoft.Extensions.Logging.ILogger<ProductionConsoleView>? logger = null,
+        UserSession? userSession = null)
     {
         _rejectDriver = rejectDriver;
         _interlock = interlock;
         _api = api;
         _console = console;
+        _userSession = userSession;
         _fixedFields = fixedFields;
         _camera = camera;
         _plc = plc;
@@ -276,6 +283,10 @@ public sealed class ProductionConsoleView : OperatorView
         _resumeButton.Click += (_, _) => ResumeRejectOutput();
         _interlockPoll.Tick += (_, _) => ShowInterlock();
         _console.Changed += Console_Changed;
+        if (_userSession is not null)
+        {
+            _userSession.Changed += UserSession_Changed;
+        }
         _fixedFields.Changed += FixedFields_Changed;
         _link.Changed += Link_Changed;
         // One subscription each, for the life of this view (removed in OnClosing).
@@ -331,6 +342,10 @@ public sealed class ProductionConsoleView : OperatorView
     protected override void OnClosing()
     {
         _console.Changed -= Console_Changed;
+        if (_userSession is not null)
+        {
+            _userSession.Changed -= UserSession_Changed;
+        }
         _fixedFields.Changed -= FixedFields_Changed;
         _detailsGeneration++;
         _scannerLookupGeneration++;
@@ -355,6 +370,8 @@ public sealed class ProductionConsoleView : OperatorView
         ApplyColumns();
         base.OnLayout(e);
     }
+
+    private void UserSession_Changed(object? sender, EventArgs e) => OnUi(Render);
 
     private void Console_Changed(object? sender, EventArgs e) => OnUi(() =>
     {
@@ -458,12 +475,14 @@ public sealed class ProductionConsoleView : OperatorView
         _rendering = true;
         try
         {
+            var canOperate = _userSession is null || !_enabled || Permissions.CanOperateConsole(_userSession.User);
             var factory = _console.Factory;
+            _loginNotice.Visible = !canOperate;
             _factoryLabel.Text = factory is null ? "Factory: none selected (top bar)" : $"Factory {factory.Code} · {factory.Name}";
             Fill(_productBox, _console.Products.Select(p => new Choice(p.Id, $"{p.Code} · {p.Name}")), _console.Product?.Id);
             Fill(_batchBox, _console.Batches.Select(b => new Choice(b.Id, b.Code)), _console.Batch?.Id);
-            _productBox.Enabled = _enabled && _console.CanChangeProduct && factory is not null;
-            _batchBox.Enabled = _enabled && _console.CanChangeBatch && factory is not null;
+            _productBox.Enabled = _enabled && _console.CanChangeProduct && factory is not null && canOperate;
+            _batchBox.Enabled = _enabled && _console.CanChangeBatch && factory is not null && canOperate;
             _productBox.AccessibleName = "Product";
             _batchBox.AccessibleName = "Batch";
             // Locked or running, the selection cannot change: the Product as text, the Batch on the LOCKED button.
@@ -502,14 +521,14 @@ public sealed class ProductionConsoleView : OperatorView
                 };
             }
 
-            _refreshLimitsButton.Enabled = _enabled && _console.Product is not null;
+            _refreshLimitsButton.Enabled = _enabled && _console.Product is not null && canOperate;
 
             var locked = _console.IsBatchLocked;
             _lockButton.Text = locked
                 ? (_console.CanUnlockBatch ? $"LOCKED · {_console.Batch?.Code}{Environment.NewLine}Unlock..." : $"LOCKED · {_console.Batch?.Code}")
                 : "LOCK";
             _lockButton.Kind = locked ? ButtonKind.Primary : ButtonKind.Neutral;
-            _lockButton.Enabled = _enabled && (locked ? _console.CanUnlockBatch : _console.CanLockBatch);
+            _lockButton.Enabled = _enabled && (locked ? _console.CanUnlockBatch : _console.CanLockBatch) && canOperate;
             _lockButton.AccessibleDescription = locked ? "The Batch selection is locked in this window only." : "Start never locks the Batch.";
 
             var running = _console.IsRunning;
@@ -518,15 +537,18 @@ public sealed class ProductionConsoleView : OperatorView
             _runSession.Text = _console.Session == 0 ? "No session yet" : $"Session {_console.Session}{(running ? "" : " · stopped")}";
             // The Camera source can block Start too (SICK TCP selected without approval, unreadable settings).
             var blocker = _console.StartBlocker ?? (running || _console.IsStarting ? null : _feed.StartBlocker);
-            _startButton.Enabled = _enabled && blocker is null;
+            _startButton.Enabled = _enabled && blocker is null && canOperate;
             _stopButton.Enabled = _enabled && running;
             // With the real Camera configured, synthetic input is off: no fabricated scan mixes into real production.
             // Only with the FakeCamera as the effective source: never as a stand-in for a real Camera.
             var fakeInput = _enabled && _feed.AllowsFakeInput;
-            _scanButton.Enabled = fakeInput && _console.CanEmit;
-            _lineButton.Enabled = fakeInput && _console.CanEmit;
-            _disconnectButton.Enabled = fakeInput;
-            _malformedButton.Enabled = fakeInput;
+            _scanButton.Enabled = fakeInput && _console.CanEmit && canOperate;
+            _lineButton.Enabled = fakeInput && _console.CanEmit && canOperate;
+            _disconnectButton.Enabled = fakeInput && canOperate;
+            _malformedButton.Enabled = fakeInput && canOperate;
+            var interlockState = _interlock.State;
+            var rejectBusy = interlockState.Latched && _rejectDriver is MxComponentRejectDriver { CallInProgress: true };
+            _resumeButton.Enabled = _enabled && interlockState.Latched && !rejectBusy && canOperate;
             if (_feed.UsesRealCamera)
             {
                 _feedbackLabel.Text = "FakeCamera is off: the real Camera is configured (Camera:Mode=SickTcp).";
@@ -646,6 +668,12 @@ public sealed class ProductionConsoleView : OperatorView
         {
             case ScannerProductSelectionKind.UnknownProduct:
                 _logger?.LogInformation("Scanner Product selection outcome: unknown product.");
+                var canEdit = _userSession is null || Permissions.CanEditConfiguration(_userSession.User);
+                if (!canEdit)
+                {
+                    Say(ConsoleResult.Refused($"Unknown product code: {scannedCode}. Ask a factory admin to add it in Product Profiles."));
+                    return;
+                }
                 Say(ConsoleResult.Refused($"Unknown product code: {scannedCode}"));
                 if (_console.CanChangeProduct && !_console.IsBatchLocked)
                 {
@@ -653,7 +681,8 @@ public sealed class ProductionConsoleView : OperatorView
                         $"Product code {scannedCode} is not set up. Open Product Profiles to create it?",
                         "Unknown product", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                         MessageBoxDefaultButton.Button2);
-                    if (answer == DialogResult.Yes && _console.CanChangeProduct && !_console.IsBatchLocked)
+                    if (answer == DialogResult.Yes && _console.CanChangeProduct && !_console.IsBatchLocked
+                        && (_userSession is null || Permissions.CanEditConfiguration(_userSession.User)))
                     {
                         CreateProductRequested?.Invoke(this, scannedCode);
                     }
@@ -902,7 +931,8 @@ public sealed class ProductionConsoleView : OperatorView
         }
 
         _interlockShown = key;
-        _resumeButton.Enabled = _enabled && state.Latched && !busy;
+        var canOperate = _userSession is null || !_enabled || Permissions.CanOperateConsole(_userSession.User);
+        _resumeButton.Enabled = _enabled && state.Latched && !busy && canOperate;
         _resumeButton.Text = busy ? "Resume unavailable" : "Resume Reject output...";
         _interlockAlert.Set(
             "REJECT OUTPUT BLOCKED — UNCERTAIN WRITE",
@@ -1668,14 +1698,14 @@ public sealed class ProductionConsoleView : OperatorView
         messages.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         messages.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
         messages.Margin = new Padding(0, 6, 0, 0);
-        foreach (var label in new[] { _contextFeedback, _plcPreparationLabel })
+        foreach (var label in new[] { _loginNotice, _contextFeedback, _plcPreparationLabel })
         {
             label.Margin = new Padding(0, 0, 0, 4);
             messages.Controls.Add(label);
         }
 
         Finish(messages);
-        FitWidth(messages, _contextFeedback, _plcPreparationLabel);
+        FitWidth(messages, _loginNotice, _contextFeedback, _plcPreparationLabel);
         bar.Controls.Add(messages, 0, 1);
         bar.SetColumnSpan(messages, 7);
         return bar;

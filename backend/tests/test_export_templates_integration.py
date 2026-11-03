@@ -20,7 +20,7 @@ from tests.conftest import loopback_client
 from tests.database_support import TEST_DATABASE_URL
 from tests.test_history_integration import World, _camera
 from tests.test_migrations import alembic_config
-from tests.test_stations_integration import Plant, _app, _auth
+from tests.test_stations_integration import Plant, _app, _business_auth
 from tests.test_export_templates import body
 
 pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="Disposable PostgreSQL URL not set")
@@ -121,7 +121,7 @@ def test_production_factory_isolation_for_every_template_route(database):
     other = Plant(database, "B")
     template = export_templates.save(database, factory_id=other.factory_id, **body())
     with loopback_client(_app()) as http:
-        auth = _auth(one.one)
+        auth = _business_auth(database, one, http)
         endpoint = f"/api/v1/export-templates/{template.id}"
         assert http.get(endpoint, headers=auth).status_code == 404
         assert http.put(endpoint, headers=auth, json=body(expected_version=1)).status_code == 404
@@ -140,7 +140,7 @@ def test_migration_0011_roundtrip(database):
         assert session.scalar(text("SELECT to_regclass('export_templates')")) is None
     command.upgrade(config, "head")
     with database.session() as session:
-        assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0011"
+        assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0012"
 
 
 def test_csv_special_characters_formula_headers_incomplete_and_no_blank_header(database):
