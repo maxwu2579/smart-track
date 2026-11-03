@@ -24,7 +24,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 LAUNCHER = REPO / "deploy" / "same-machine"
-VERSION = "0.9.4-sm"
+VERSION = "0.9.5-sm"
 
 # Alembic reads compiled migrations only (no migration source in the package).
 ALEMBIC_INI = """[alembic]
@@ -109,7 +109,7 @@ def main() -> None:
     if result.returncode:
         raise SystemExit("Frozen backend self-check failed: " + result.stderr[-2000:])
     check = json.loads(result.stdout)
-    if not check["frozen"] or check["migration_heads"] != ["0009"] or check["internal_fake_routes"] or check["database_configured"] \
+    if not check["frozen"] or check["migration_heads"] != ["0011"] or check["internal_fake_routes"] or check["database_configured"] \
             or len(check["station_routes"]) != 2:
         raise SystemExit(f"Frozen backend self-check failed: {check}")
 
@@ -164,7 +164,7 @@ def main() -> None:
             "write_approval": "production launcher supplies per-start approval; acceptance requires the explicit switch; other write gates unchanged",
         },
         "camera_approval": "production launcher supplies per-start approval; acceptance requires the explicit switch",
-        "migrations_head": "0009",
+        "migrations_head": "0011",
         "database_bundled": False, "postgresql_bundled": False,
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
