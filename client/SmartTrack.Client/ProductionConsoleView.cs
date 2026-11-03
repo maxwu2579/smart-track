@@ -27,6 +27,12 @@ public sealed class ProductionConsoleView : OperatorView
 
     private readonly FakeScanApiClient _api;
     private readonly ProductionConsole _console;
+    private readonly FixedFieldEditor _fixedFields;
+    private readonly ToolTip _productDetailsTip = new();
+    private (Guid? Product, Guid? Batch) _detailsContext;
+    private bool _detailsContextKnown;
+    private long _detailsGeneration;
+    private long _scannerLookupGeneration;
     private readonly FakeCamera _camera;
     private readonly FakePlc _plc;
     private readonly RejectWarningsList _warnings;
@@ -54,6 +60,17 @@ public sealed class ProductionConsoleView : OperatorView
     private readonly DarkCombo _productBox = new();
     private readonly DarkCombo _batchBox = new();
     private readonly Label _productText = Lbl(12f, Theme.Ink, bold: true);
+    private readonly Label _productDetails = new()
+    {
+        AutoSize = false,
+        AutoEllipsis = true,
+        Font = Theme.Body(9.5f),
+        ForeColor = Theme.Ink2,
+        Height = 22,
+        Width = 120,
+        Margin = new Padding(0, 2, 0, 2),
+        Visible = false,
+    };
     private Control? _batchGroup;
     private readonly Label _minScore = Lbl(18f, Theme.Ink, bold: true);
     private readonly Label _expectedCount = Lbl(18f, Theme.Ink, bold: true);
@@ -166,6 +183,7 @@ public sealed class ProductionConsoleView : OperatorView
     public ProductionConsoleView(
         FakeScanApiClient api,
         ProductionConsole console,
+        FixedFieldEditor fixedFields,
         FakeCamera camera,
         FakePlc plc,
         RejectWarningsList warnings,
@@ -183,6 +201,7 @@ public sealed class ProductionConsoleView : OperatorView
         _interlock = interlock;
         _api = api;
         _console = console;
+        _fixedFields = fixedFields;
         _camera = camera;
         _plc = plc;
         _warnings = warnings;
@@ -257,6 +276,7 @@ public sealed class ProductionConsoleView : OperatorView
         _resumeButton.Click += (_, _) => ResumeRejectOutput();
         _interlockPoll.Tick += (_, _) => ShowInterlock();
         _console.Changed += Console_Changed;
+        _fixedFields.Changed += FixedFields_Changed;
         _link.Changed += Link_Changed;
         // One subscription each, for the life of this view (removed in OnClosing).
         _feed.StatusChanged += Feed_StatusChanged;
@@ -274,6 +294,9 @@ public sealed class ProductionConsoleView : OperatorView
 
     /// <summary>Raised on the UI thread when what the status rail shows from here changed.</summary>
     public event EventHandler? StatusChanged;
+
+    /// <summary>Requests the Product Profiles page for an unknown scanner code.</summary>
+    public event EventHandler<string>? CreateProductRequested;
 
     /// <summary>The FakeCamera and FakePLC controls (Maintenance and Test). Hosted on its own page by the window.</summary>
     public Control TestBench { get; }
@@ -308,6 +331,10 @@ public sealed class ProductionConsoleView : OperatorView
     protected override void OnClosing()
     {
         _console.Changed -= Console_Changed;
+        _fixedFields.Changed -= FixedFields_Changed;
+        _detailsGeneration++;
+        _scannerLookupGeneration++;
+        _productDetailsTip.Dispose();
         _link.Changed -= Link_Changed;
         _feed.StatusChanged -= Feed_StatusChanged;
         _feed.ScanEmitted -= Feed_ScanEmitted;
@@ -329,11 +356,81 @@ public sealed class ProductionConsoleView : OperatorView
         base.OnLayout(e);
     }
 
-    private void Console_Changed(object? sender, EventArgs e) => OnUi(Render);
+    private void Console_Changed(object? sender, EventArgs e) => OnUi(() =>
+    {
+        Render();
+        RefreshDetailsForContext();
+    });
+
+    private void FixedFields_Changed(object? sender, EventArgs e) => OnUi(() =>
+    {
+        _ = ReadProductDetailsAsync();
+    });
+
+    private void RefreshDetailsForContext()
+    {
+        var context = (_console.Product?.Id, _console.Batch?.Id);
+        if (!_detailsContextKnown || _detailsContext != context)
+        {
+            _detailsContext = context;
+            _detailsContextKnown = true;
+            _ = ReadProductDetailsAsync();
+        }
+    }
+
+    private async Task ReadProductDetailsAsync()
+    {
+        var productId = _console.Product?.Id;
+        var batchId = _console.Batch?.Id;
+        _detailsContext = (productId, batchId);
+        _detailsContextKnown = true;
+        var generation = ++_detailsGeneration;
+        ShowProductDetails("");
+        if (productId is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await GuardedAsync(async token =>
+            {
+                var result = await _fixedFields.EffectiveAsync(productId.Value, batchId, token);
+                if (IsDisposed || Disposing || generation != _detailsGeneration
+                    || _console.Product?.Id != productId || _console.Batch?.Id != batchId)
+                {
+                    return;
+                }
+
+                if (!result.IsConfirmed || result.Value is null)
+                {
+                    _logger?.LogWarning("Could not read effective Product details.");
+                    return;
+                }
+
+                ShowProductDetails(ProductDetails.FormatEffective(result.Value.Items));
+            });
+        }
+        catch (Exception) when (!IsDisposed && !Disposing)
+        {
+            if (generation == _detailsGeneration && _console.Product?.Id == productId && _console.Batch?.Id == batchId)
+            {
+                _logger?.LogWarning("Could not read effective Product details.");
+            }
+        }
+    }
+
+    private void ShowProductDetails(string text)
+    {
+        _productDetails.Text = text;
+        _productDetails.Visible = text.Length > 0;
+        _productDetailsTip.SetToolTip(_productDetails, text);
+    }
 
     protected override void RenderNow()
     {
         Render();
+        RefreshDetailsForContext();
         ShowBackend();
         ShowInterlock();
     }
@@ -485,7 +582,7 @@ public sealed class ProductionConsoleView : OperatorView
     /// <summary>A success already shows in the run state or the tiles: only a refusal or failure is worded.</summary>
     private void SayIfRefused(ConsoleResult result) => Say(result.Ok ? ConsoleResult.Done() : result);
 
-    /// <summary>Selects a Product only when its complete code exactly matches the scanner value.</summary>
+    /// <summary>Resolves the scanner value against current Product barcodes and codes.</summary>
     public async Task SelectProductFromScannerAsync(string code)
     {
         if (!ScannerInputAvailable)
@@ -493,8 +590,52 @@ public sealed class ProductionConsoleView : OperatorView
             return;
         }
 
+        var generation = ++_scannerLookupGeneration;
+        var factoryId = _console.Factory?.Id;
+        await GuardedAsync(async token =>
+        {
+            var loaded = false;
+            try
+            {
+                var result = await _fixedFields.LoadAsync(token);
+                loaded = result.Ok && _fixedFields.Confirmed && _fixedFields.FactoryId == factoryId;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // Product code matching remains available if the fixed fields cannot be read.
+            }
+
+            if (IsDisposed || Disposing || generation != _scannerLookupGeneration
+                || !ScannerInputAvailable || _console.Factory?.Id != factoryId)
+            {
+                return;
+            }
+
+            if (!loaded)
+            {
+                _logger?.LogWarning("Scanner Product barcode fields could not be read; matching Product codes only.");
+            }
+
+            var match = ProductDetails.MatchScannedCode(code, _console.Products, loaded ? _fixedFields.Fields : []);
+            if (match.Kind == ProductBarcodeMatchKind.Conflict)
+            {
+                _logger?.LogWarning("Scanner Product selection outcome: barcode conflict.");
+                Say(ConsoleResult.Refused($"Barcode {code} is set on more than one product. Fix it in Product Profiles."));
+                return;
+            }
+
+            await SelectResolvedProductAsync(code, match.Product?.Code ?? code);
+        });
+    }
+
+    private async Task SelectResolvedProductAsync(string scannedCode, string productCode)
+    {
         var decision = ScannerProductSelector.Decide(
-            code,
+            productCode,
             _console.Products,
             _console.Product,
             _console.IsRunning,
@@ -505,7 +646,18 @@ public sealed class ProductionConsoleView : OperatorView
         {
             case ScannerProductSelectionKind.UnknownProduct:
                 _logger?.LogInformation("Scanner Product selection outcome: unknown product.");
-                Say(ConsoleResult.Refused($"Unknown product code: {code}"));
+                Say(ConsoleResult.Refused($"Unknown product code: {scannedCode}"));
+                if (_console.CanChangeProduct && !_console.IsBatchLocked)
+                {
+                    var answer = MessageBox.Show(this,
+                        $"Product code {scannedCode} is not set up. Open Product Profiles to create it?",
+                        "Unknown product", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                        MessageBoxDefaultButton.Button2);
+                    if (answer == DialogResult.Yes && _console.CanChangeProduct && !_console.IsBatchLocked)
+                    {
+                        CreateProductRequested?.Invoke(this, scannedCode);
+                    }
+                }
                 return;
             case ScannerProductSelectionKind.AlreadySelected:
                 return;
@@ -532,13 +684,17 @@ public sealed class ProductionConsoleView : OperatorView
                 if (result.Ok)
                 {
                     _logger?.LogInformation("Scanner Product selection outcome: selected.");
+                    Say(ConsoleResult.Done($"Product {decision.Product.Code} selected by scanner."));
                 }
                 else
                 {
                     _logger?.LogInformation("Scanner Product selection outcome: selection refused.");
                 }
 
-                SayIfRefused(result);
+                if (!result.Ok)
+                {
+                    SayIfRefused(result);
+                }
                 Render();
             });
         }
@@ -1436,7 +1592,7 @@ public sealed class ProductionConsoleView : OperatorView
         _runSession.Margin = new Padding(0, 2, 0, 0);
         bar.Controls.Add(Group(null, _runState, _runSession), 0, 0);
         _productText.Visible = false;
-        bar.Controls.Add(Group("PRODUCT", _productBox, _productText), 1, 0);
+        bar.Controls.Add(Group("PRODUCT", _productBox, _productText, _productDetails), 1, 0);
 
         _limitTiles.AutoSize = true;
         _limitTiles.AutoSizeMode = AutoSizeMode.GrowAndShrink;

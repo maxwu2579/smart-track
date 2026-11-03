@@ -26,6 +26,7 @@ public partial class MainForm : Form
     private readonly BackendLink _link;
     private readonly ProductionConsole _console;
     private readonly ProductionConsoleView _consoleView;
+    private readonly ProductProfilesView _profilesView;
     private readonly ScannerInputReader _scannerInputReader;
     private readonly System.Windows.Forms.Timer _scannerTimer;
     private readonly HistoryView _historyView;
@@ -111,6 +112,7 @@ public partial class MainForm : Form
         _time = time;
         _console = console;
         _consoleView = consoleView;
+        _profilesView = profilesView;
         _scannerInputReader = new ScannerInputReader(time.TimestampFrequency);
         _historyView = historyView;
         _options = options.Value;
@@ -198,10 +200,17 @@ public partial class MainForm : Form
         _interlock.Changed += Interlock_Changed;
         _manualTest.Changed += ManualTest_Changed;
         _consoleView.StatusChanged += ConsoleView_StatusChanged;
+        _consoleView.CreateProductRequested += ConsoleView_CreateProductRequested;
         RenderContext();
         ShowInfo();
         ShowStatus();
         ShowRail();
+    }
+
+    private void ConsoleView_CreateProductRequested(object? sender, string code)
+    {
+        ShowPage("profiles");
+        _profilesView.PrepareCreateProduct(code);
     }
 
     // --- shell ------------------------------------------------------------------------------------
@@ -556,6 +565,7 @@ public partial class MainForm : Form
         _interlock.Changed -= Interlock_Changed;
         _manualTest.Changed -= ManualTest_Changed;
         _consoleView.StatusChanged -= ConsoleView_StatusChanged;
+        _consoleView.CreateProductRequested -= ConsoleView_CreateProductRequested;
         _closing.Cancel();
         logStatusTimer.Stop();
         statusTimer.Stop();
