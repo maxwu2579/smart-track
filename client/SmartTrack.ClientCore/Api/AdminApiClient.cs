@@ -122,7 +122,8 @@ public sealed class AdminApiClient(HttpClient http, BackendLink link, ILogger<Ad
             using var response = await http.SendAsync(request, ct);
             var text = await response.Content.ReadAsStringAsync(ct);
             logger.LogInformation("Administrator request. Status={Status}", (int)response.StatusCode);
-            link.Report(true, response.IsSuccessStatusCode ? null : General);
+            // A refused change is shown on its own page; only a server error is a backend fault.
+            link.Report(true, (int)response.StatusCode >= 500 ? "The backend could not complete the account request." : null);
             if (!response.IsSuccessStatusCode)
             {
                 var code = Code(text);

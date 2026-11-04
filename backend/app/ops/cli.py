@@ -18,6 +18,8 @@ instance folder only: never from the environment, `.env` or a command line secre
     account-add      create a Factory account (JSON on stdin)
     account-list     list accounts without credential material
     account-unlock   clear a user's login lock
+    license-status   show the Machine ID and the license state
+    license-clock-reset  accept the current system time after the clock was set far ahead
     plc-engineering  set or show the PLC engineering record (readiness confirmation, Reject time window)
 
 Output is fixed text, one result per line; a refusal is `REFUSED <reason>` and exit
@@ -559,6 +561,29 @@ def cmd_account_unlock(args):
     _with_database(args, run)
 
 
+def cmd_license_status(args):
+    from datetime import UTC, datetime
+    from app.application import license
+    from app.infrastructure.machine_id import get_machine_id
+    def run(instance, database):
+        result = license.status(database, datetime.now(UTC), get_machine_id(), enforced=True)
+        expires = result["expires_at"].isoformat() if result["expires_at"] else "-"
+        print(f"machine_id	{result['machine_id'] or '-'}")
+        print(f"state	{result['state']}")
+        print(f"expires_at	{expires}")
+        print("OK")
+    _with_database(args, run)
+
+
+def cmd_license_clock_reset(args):
+    from datetime import UTC, datetime
+    from app.application import license
+    def run(instance, database):
+        license.management_clock_reset(database, datetime.now(UTC))
+        print("OK license clock accepted; the expiry is unchanged")
+    _with_database(args, run)
+
+
 def cmd_history_setting(args: argparse.Namespace) -> None:
     from app.application import history_setting  # noqa: PLC0415
 
@@ -761,6 +786,8 @@ def main(argv: list[str] | None = None) -> int:
     account_add.add_argument("--role", choices=["FACTORY_ADMIN", "OPERATOR"], required=True)
     account_add.set_defaults(run=cmd_account_add)
     commands.add_parser("account-list").set_defaults(run=cmd_account_list)
+    commands.add_parser("license-status").set_defaults(run=cmd_license_status)
+    commands.add_parser("license-clock-reset").set_defaults(run=cmd_license_clock_reset)
     account_unlock = commands.add_parser("account-unlock")
     account_unlock.add_argument("--username", required=True)
     account_unlock.set_defaults(run=cmd_account_unlock)

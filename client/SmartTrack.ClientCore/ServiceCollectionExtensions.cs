@@ -69,6 +69,11 @@ public static class ServiceCollectionExtensions
             .AddHttpMessageHandler<StationCredentialHandler>()
             .AddHttpMessageHandler<UserSessionHandler>()
             .RedactLoggedHeaders(_ => true);
+        services.AddHttpClient<LicenseClient>(Configure)
+            .AddHttpMessageHandler<StationCredentialHandler>()
+            .AddHttpMessageHandler<UserSessionHandler>()
+            .RedactLoggedHeaders(_ => true);
+        services.AddSingleton<LicenseMonitor>();
         services.AddHttpClient<AdminApiClient>(Configure)
             .AddHttpMessageHandler<StationCredentialHandler>()
             .AddHttpMessageHandler<UserSessionHandler>()

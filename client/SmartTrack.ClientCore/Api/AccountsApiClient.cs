@@ -126,7 +126,8 @@ public sealed class AccountsApiClient(HttpClient http, UserSession session, Back
             var text = await response.Content.ReadAsStringAsync(ct);
             var seconds = response.Headers.RetryAfter?.Delta is { } delay ? (int)Math.Min(int.MaxValue, Math.Max(0, Math.Ceiling(delay.TotalSeconds))) : (int?)null;
             logger.LogInformation("Account request. Route={Route} Status={Status}", route, (int)response.StatusCode);
-            link.Report(true, response.IsSuccessStatusCode ? null : "The backend refused the account request.");
+            // A wrong password is shown in the dialog; only a server error is a backend fault.
+            link.Report(true, (int)response.StatusCode >= 500 ? "The backend could not complete the account request." : null);
             return new Reply((int)response.StatusCode, text, seconds);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

@@ -28,6 +28,8 @@ public partial class MainForm : Form
     private readonly ProductionConsoleView _consoleView;
     private readonly UserSession _userSession;
     private readonly AccountsApiClient _accounts;
+    private readonly LicenseMonitor? _licenseMonitor;
+    private string? _licenseNotice;
     private Guid? _previousUserId;
     private bool _initialLogin;
     private string? _factoryHint;
@@ -69,6 +71,7 @@ public partial class MainForm : Form
         {
             ShowNotice("Your session has ended. Log in again.", Tone.Warn);
         }
+        RenderLicenseNotice();
         if (changedUser && !_initialLogin && _options.BusinessApiEnabled)
         {
             // LoadFactoriesAsync may auto-select or clear a Factory. Once a list
@@ -215,7 +218,9 @@ public partial class MainForm : Form
         CameraLineLog? cameraLineLog = null,
         AccountsView? accountsView = null,
         AuditLogView? auditLogView = null,
-        AuditReporter? auditReporter = null)
+        AuditReporter? auditReporter = null,
+        LicenseView? licenseView = null,
+        LicenseMonitor? licenseMonitor = null)
     {
         _healthClient = healthClient;
         _logStatus = logStatus;
@@ -225,6 +230,7 @@ public partial class MainForm : Form
         _consoleView = consoleView;
         _userSession = userSession;
         _accounts = accounts;
+        _licenseMonitor = licenseMonitor;
         _profilesView = profilesView;
         _scannerInputReader = new ScannerInputReader(time.TimestampFrequency);
         _historyView = historyView;
@@ -269,6 +275,10 @@ public partial class MainForm : Form
         {
             // Saved PLC settings are reported by name (never by value) to the audit log.
             _systemView.BindAudit(auditReporter);
+        }
+        if (licenseView is not null)
+        {
+            _settingsView.Add("license", "LICENSE", licenseView);
         }
         _settingsView.Add("diagnostics", "DIAGNOSTICS", _diagnosticsView);
         if (exportTemplatesView is not null)
@@ -323,6 +333,10 @@ public partial class MainForm : Form
 
         _console.Changed += Console_Changed;
         _userSession.Changed += UserSession_Changed;
+        if (_licenseMonitor is not null)
+        {
+            _licenseMonitor.Changed += LicenseMonitor_Changed;
+        }
         _link.Changed += Link_Changed;
         _interlock.Changed += Interlock_Changed;
         _manualTest.Changed += ManualTest_Changed;
@@ -665,6 +679,32 @@ public partial class MainForm : Form
         }
     }
 
+    private void LicenseMonitor_Changed(object? sender, EventArgs e) => OnUi(RenderLicenseNotice);
+
+    private void RenderLicenseNotice()
+    {
+        if (!_userSession.IsLoggedIn)
+        {
+            _licenseNotice = null;
+            return;
+        }
+        var banner = LicenseMonitor.Banner(_licenseMonitor?.Status);
+        if (banner?.Text == _licenseNotice)
+        {
+            return;
+        }
+        var previous = _licenseNotice;
+        _licenseNotice = banner?.Text;
+        if (banner is not null)
+        {
+            ShowNotice(banner.Text, banner.Tone == LicenseBannerTone.Bad ? Tone.Bad : Tone.Warn);
+        }
+        else if (previous is not null && _notice.Text == previous)
+        {
+            ShowNotice(null, Tone.Warn);
+        }
+    }
+
     private void ShowNotice(string? text, Tone tone)
     {
         _noticeShown = !string.IsNullOrEmpty(text);
@@ -724,6 +764,10 @@ public partial class MainForm : Form
         ResetScannerInput();
         _console.Changed -= Console_Changed;
         _userSession.Changed -= UserSession_Changed;
+        if (_licenseMonitor is not null)
+        {
+            _licenseMonitor.Changed -= LicenseMonitor_Changed;
+        }
         _link.Changed -= Link_Changed;
         _interlock.Changed -= Interlock_Changed;
         _manualTest.Changed -= ManualTest_Changed;

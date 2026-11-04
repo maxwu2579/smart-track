@@ -40,7 +40,7 @@ def test_alembic_ini_holds_no_connection_url() -> None:
 def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     scripts = ScriptDirectory.from_config(alembic_config())
 
-    assert scripts.get_heads() == ["0013"]
+    assert scripts.get_heads() == ["0014"]
     assert scripts.get_bases() == ["0001"]
     assert scripts.get_revision("0001").down_revision is None
     assert scripts.get_revision("0002").down_revision == "0001"
@@ -55,6 +55,7 @@ def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     assert scripts.get_revision("0011").down_revision == "0010"
     assert scripts.get_revision("0012").down_revision == "0011"
     assert scripts.get_revision("0013").down_revision == "0012"
+    assert scripts.get_revision("0014").down_revision == "0013"
 
 
 def test_only_the_reviewed_tables_are_defined() -> None:
@@ -64,6 +65,8 @@ def test_only_the_reviewed_tables_are_defined() -> None:
     # setting log (1.1E); the Batch field catalogue (1.1G-M1); operator fixed
     # fields and their versions (1.1G-M2), and Factory-scoped export templates (0011).
     assert set(Base.metadata.tables) == {
+        "license_keys",
+        "license_state",
         "export_templates",
         "user_accounts",
         "user_sessions",
@@ -133,10 +136,12 @@ def test_offline_upgrade_generates_sql_without_any_database() -> None:
         "user_accounts",
         "user_sessions",
         "audit_events",
+        "license_keys",
+        "license_state",
     ):
         assert f"CREATE TABLE {table} (" in sql
-    # Alembic's bookkeeping table and the sixteen application tables; nothing else.
-    assert sql.count("CREATE TABLE") == 21
+    # Alembic bookkeeping and the reviewed application tables; nothing else.
+    assert sql.count("CREATE TABLE") == 23
     assert "DROP TABLE" not in sql
     assert sql.count("DROP CONSTRAINT") == 3  # 0010 replaces fixed-name checks.
 

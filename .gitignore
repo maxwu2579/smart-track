@@ -32,6 +32,7 @@ appsettings.Local.json
 *.pfx
 *.p12
 *.pem
+license_private_key*
 *.key
 secrets/
 

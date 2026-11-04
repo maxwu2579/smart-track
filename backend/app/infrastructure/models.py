@@ -32,6 +32,7 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     SmallInteger,
     String,
@@ -652,3 +653,29 @@ class AuditEvent(Base):
     target_type: Mapped[str | None] = mapped_column(String(32))
     target_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     details: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+
+
+class LicenseState(Base):
+    __tablename__ = "license_state"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_license_state_singleton"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LicenseKeyRecord(Base):
+    __tablename__ = "license_keys"
+    __table_args__ = (
+        CheckConstraint("octet_length(key_id) = 8", name="ck_license_keys_key_id_length"),
+        CheckConstraint("octet_length(machine) = 8", name="ck_license_keys_machine_length"),
+        CheckConstraint("octet_length(signature) = 64", name="ck_license_keys_signature_length"),
+        CheckConstraint("duration_days IN (3, 7, 30, 365)", name="ck_license_keys_duration"),
+    )
+    key_id: Mapped[bytes] = mapped_column(LargeBinary, primary_key=True)
+    machine: Mapped[bytes] = mapped_column(LargeBinary)
+    issued_day: Mapped[int] = mapped_column(Integer)
+    duration_days: Mapped[int] = mapped_column(Integer)
+    signature: Mapped[bytes] = mapped_column(LargeBinary)
+    applied_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    applied_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user_accounts.id", ondelete="RESTRICT"))
+    applied_by_username: Mapped[str | None] = mapped_column(String(64))

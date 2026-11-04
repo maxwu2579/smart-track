@@ -10,6 +10,7 @@ password, station credential or data: every installation is set up on the custom
 computer with Setup-SmartTrack.ps1.
 """
 
+import ast
 import hashlib
 import json
 import os
@@ -81,7 +82,42 @@ def scan(out: Path) -> None:
         raise SystemExit("Package scan failed: " + ", ".join(sorted(bad)))
 
 
+def configuration_problem(public_source: str, super_source: str) -> str | None:
+    """Check required embedded values without executing either configuration file."""
+    def configured(source: str, name: str) -> bool:
+        try:
+            tree = ast.parse(source)
+            values = []
+            for node in tree.body:
+                if isinstance(node, ast.Assign):
+                    targets, value = node.targets, node.value
+                elif isinstance(node, ast.AnnAssign):
+                    targets, value = [node.target], node.value
+                else:
+                    continue
+                if any(isinstance(target, ast.Name) and target.id == name for target in targets):
+                    values.append(ast.literal_eval(value))
+            return len(values) == 1 and isinstance(values[0], str) and bool(values[0])
+        except (SyntaxError, ValueError, TypeError):
+            return False
+
+    missing = []
+    if not configured(public_source, "LICENSE_PUBLIC_KEY"):
+        missing.append("run tools/license_tool.py init")
+    if not configured(super_source, "BUILTIN_SUPER_PASSWORD_HASH"):
+        missing.append("run tools/make_super_hash.py")
+    return "Package configuration missing: " + "; ".join(missing) if missing else None
+
+
 def main() -> None:
+    public_path = REPO / "backend" / "app" / "domain" / "license_public_key.py"
+    super_path = REPO / "backend" / "app" / "domain" / "builtin_super.py"
+    try:
+        problem = configuration_problem(public_path.read_text(encoding="utf-8"), super_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError):
+        raise SystemExit("Package configuration cannot be read; check tools/license_tool.py init and tools/make_super_hash.py.") from None
+    if problem:
+        raise SystemExit(problem)
     if len(sys.argv) != 3:
         raise SystemExit("Usage: build.py <new-output-directory> <new-work-directory>")
     out, work = (Path(arg).resolve() for arg in sys.argv[1:])
@@ -109,7 +145,7 @@ def main() -> None:
     if result.returncode:
         raise SystemExit("Frozen backend self-check failed: " + result.stderr[-2000:])
     check = json.loads(result.stdout)
-    if not check["frozen"] or check["migration_heads"] != ["0013"] or check["internal_fake_routes"] or check["database_configured"] \
+    if not check["frozen"] or check["migration_heads"] != ["0014"] or check["internal_fake_routes"] or check["database_configured"] \
             or len(check["station_routes"]) != 2:
         raise SystemExit(f"Frozen backend self-check failed: {check}")
 
@@ -164,7 +200,7 @@ def main() -> None:
             "write_approval": "production launcher supplies per-start approval; acceptance requires the explicit switch; other write gates unchanged",
         },
         "camera_approval": "production launcher supplies per-start approval; acceptance requires the explicit switch",
-        "migrations_head": "0013",
+        "migrations_head": "0014",
         "database_bundled": False, "postgresql_bundled": False,
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")

@@ -8,7 +8,7 @@ public static class Permissions
         "console" => true,
         "history" => user is not null,
         "profiles" or "batches" or "settings" or "camera" or "system" or "fixed" or "diagnostics"
-            or "export-templates" or "accounts" or "audit" or "bench" => CanEditConfiguration(user),
+            or "export-templates" or "accounts" or "audit" or "license" or "bench" => CanEditConfiguration(user),
         _ => false,
     };
 

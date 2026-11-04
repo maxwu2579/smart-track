@@ -140,7 +140,7 @@ def test_migration_0011_roundtrip(database):
         assert session.scalar(text("SELECT to_regclass('export_templates')")) is None
     command.upgrade(config, "head")
     with database.session() as session:
-        assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0013"
+        assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0014"
 
 
 def test_csv_special_characters_formula_headers_incomplete_and_no_blank_header(database):

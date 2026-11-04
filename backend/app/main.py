@@ -23,6 +23,7 @@ from app.api import (
     history,
     internal_fake_scan,
     internal_fake_scan_events,
+    license,
     product_configuration,
     station_api,
     station_auth,
@@ -99,6 +100,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     internal_fake_scan_events.register_internal_fake_scan_event_error_handlers(app)
     station_auth.register_station_auth_error_handlers(app)
     accounts.register_account_error_handlers(app)
+    license.register_license_error_handlers(app)
     app.include_router(api_v1_router)
     # The station API (revision 0009): every route requires a station credential,
     # in every environment.
@@ -109,7 +111,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         scoped = [Depends(station_auth.require_station_scope), Depends(accounts.require_route_role)]
         for router in (
             product_configuration.router, batches.router, custom_fields.router,
-            history.router, export_templates.router, factory_settings.router, audit.view_router,
+            history.router, export_templates.router, factory_settings.router, audit.view_router, license.router,
         ):
             app.include_router(router, prefix=API_V1_PREFIX, dependencies=scoped)
         app.include_router(audit.report_router, prefix=API_V1_PREFIX,
@@ -123,6 +125,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Development and test: the same routes without authentication, for loopback
         # connections only (app.api.dependencies).
         app.include_router(accounts.router, prefix=API_V1_PREFIX)
+        app.include_router(license.router, prefix=API_V1_PREFIX)
         app.include_router(audit.report_router, prefix=API_V1_PREFIX)
         app.include_router(audit.view_router, prefix=API_V1_PREFIX)
         app.include_router(product_configuration.router, prefix=API_V1_PREFIX)
