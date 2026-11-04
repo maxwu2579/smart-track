@@ -196,16 +196,18 @@ public sealed class AccountsApiClient(HttpClient http, UserSession session, Back
         }
     }
 
+    internal static UserRole? ParseRole(string? role) => role switch
+    {
+        "SUPER" => UserRole.Super,
+        "FACTORY_ADMIN" => UserRole.FactoryAdmin,
+        "OPERATOR" => UserRole.Operator,
+        _ => null,
+    };
+
     private static bool ReadUser(JsonElement json, out CurrentUser? user)
     {
         user = null;
-        var role = json.GetProperty("role").GetString() switch
-        {
-            "SUPER" => UserRole.Super,
-            "FACTORY_ADMIN" => UserRole.FactoryAdmin,
-            "OPERATOR" => UserRole.Operator,
-            _ => (UserRole?)null,
-        };
+        var role = ParseRole(json.GetProperty("role").GetString());
         var factory = json.GetProperty("factory_id");
         var id = json.GetProperty("id").GetGuid();
         var username = json.GetProperty("username").GetString();

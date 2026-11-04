@@ -15,9 +15,11 @@ from app import __version__
 from app.api.errors import ErrorResponse, register_error_handlers
 from app.api import (
     accounts,
+    audit,
     batches,
     custom_fields,
     export_templates,
+    factory_settings,
     history,
     internal_fake_scan,
     internal_fake_scan_events,
@@ -27,7 +29,9 @@ from app.api import (
 )
 from app.api.middleware import RequestContextMiddleware
 from app.api.router import API_V1_PREFIX, api_v1_router
+from app.application import accounts as account_operations
 from app.config import ConfigurationError, Settings, load_settings
+from app.domain import builtin_super
 from app.infrastructure.database import Database
 from app.infrastructure.logging_setup import configure_logging
 
@@ -42,7 +46,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # The application owns the one Database (engine and pool) for its lifetime.
     # Building it opens no connection, so startup and liveness do not depend on
-    # PostgreSQL being reachable. Nothing is created or migrated at startup.
+    # PostgreSQL being reachable. Startup never migrates the database.
     database = Database(settings.database_url) if settings.database_url else None
 
     @asynccontextmanager
@@ -57,6 +61,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 }
             },
         )
+        if settings.is_production:
+            if builtin_super.BUILTIN_SUPER_PASSWORD_HASH is None:
+                logger.warning("Built-in SUPER is not configured", extra={"fields": {"operation": "builtin_super"}})
+            elif database is not None:
+                try:
+                    account_operations.ensure_builtin_super(
+                        database, builtin_super.BUILTIN_SUPER_USERNAME, builtin_super.BUILTIN_SUPER_PASSWORD_HASH)
+                except Exception:
+                    logger.warning("Built-in SUPER could not be checked", extra={"fields": {"operation": "builtin_super"}})
         try:
             yield
         finally:
@@ -96,9 +109,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         scoped = [Depends(station_auth.require_station_scope), Depends(accounts.require_route_role)]
         for router in (
             product_configuration.router, batches.router, custom_fields.router,
-            history.router, export_templates.router,
+            history.router, export_templates.router, factory_settings.router, audit.view_router,
         ):
             app.include_router(router, prefix=API_V1_PREFIX, dependencies=scoped)
+        app.include_router(audit.report_router, prefix=API_V1_PREFIX,
+                           dependencies=[Depends(station_auth.require_station_scope)])
         # Login and account routes apply their own user requirements.
         app.include_router(
             accounts.router, prefix=API_V1_PREFIX,
@@ -108,6 +123,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Development and test: the same routes without authentication, for loopback
         # connections only (app.api.dependencies).
         app.include_router(accounts.router, prefix=API_V1_PREFIX)
+        app.include_router(audit.report_router, prefix=API_V1_PREFIX)
+        app.include_router(audit.view_router, prefix=API_V1_PREFIX)
         app.include_router(product_configuration.router, prefix=API_V1_PREFIX)
         app.include_router(batches.router, prefix=API_V1_PREFIX)
         # Phase 1.1G-M2 operator fixed fields: same restrictions as the configuration routes.
@@ -115,6 +132,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Phase 1.1G-M3-1 History query: read only, same restrictions.
         app.include_router(history.router, prefix=API_V1_PREFIX)
         app.include_router(export_templates.router, prefix=API_V1_PREFIX)
+        app.include_router(factory_settings.router, prefix=API_V1_PREFIX)
         if settings.internal_fake_scan_enabled:
             # Fake-only and opt-in. Settings refuse the flag in production, and
             # this branch is not reached there either.

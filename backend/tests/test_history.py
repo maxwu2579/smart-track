@@ -287,7 +287,7 @@ def test_a_non_finite_numeric_is_never_shown(value: str) -> None:
 
 def _row(**changes: Any) -> SimpleNamespace:
     values: dict[str, Any] = {
-        "source_event_id": EVENT, "recorded_at": T0, "captured_at": T0 - timedelta(seconds=1),
+        "operator_username": None, "source_event_id": EVENT, "recorded_at": T0, "captured_at": T0 - timedelta(seconds=1),
         "factory_id": uuid.uuid4(), "factory_code": "F1", "product_id": PRODUCT, "product_code": "P-A",
         "product_name": "Synthetic A", "batch_id": BATCH, "batch_code": "B1", "profile_product_id": PRODUCT,
         "profile_version_id": uuid.uuid4(), "profile_version_number": 2, "min_camera_score": Decimal("30.50"),

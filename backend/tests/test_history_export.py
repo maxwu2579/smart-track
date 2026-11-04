@@ -59,7 +59,7 @@ def ooxml_unescape(value: str) -> str:
 
 def _row(**changes: Any) -> SimpleNamespace:
     values: dict[str, Any] = {
-        "source_event_id": uuid.UUID("00000000-0000-4000-9000-000000000001"), "recorded_at": T0,
+        "operator_username": None, "source_event_id": uuid.UUID("00000000-0000-4000-9000-000000000001"), "recorded_at": T0,
         "captured_at": T0 - timedelta(seconds=1), "factory_id": uuid.uuid4(), "factory_code": "F1",
         "product_id": PRODUCT, "product_code": "P-A", "product_name": "Synthetic A", "batch_id": uuid.uuid4(),
         "batch_code": "B1", "profile_product_id": PRODUCT, "profile_version_id": uuid.uuid4(),

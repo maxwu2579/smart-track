@@ -9,7 +9,7 @@ namespace SmartTrack.ClientCore.History;
 public static class HistoryColumnLayout
 {
     /// <summary>Design widths (96 dpi) of the core columns, in the order of <see cref="HistoryPresentation.CoreHeaders"/>.</summary>
-    public static readonly IReadOnlyList<int> CoreDesignWidths = [165, 165, 70, 90, 80, 150, 90, 90, 100, 100, 75, 170, 200];
+    public static readonly IReadOnlyList<int> CoreDesignWidths = [165, 165, 70, 90, 80, 150, 90, 90, 100, 100, 75, 170, 200, 110];
 
     /// <summary>A CAMERA: / FIXED: column (header and value).</summary>
     public const int FieldDesignWidth = 130;

@@ -25,7 +25,7 @@ public static class HistoryPresentation
     public static readonly IReadOnlyList<string> CoreHeaders =
     [
         "Recorded (UTC)", "Captured (UTC)", "Factory", "Product", "Batch", "Barcode", "Camera Score", "Camera Count",
-        "Score Threshold", "Expected Count", "Result", "Reasons", "Reject Request Status",
+        "Score Threshold", "Expected Count", "Result", "Reasons", "Reject Request Status", "Operator",
     ];
 
     public static string Time(DateTimeOffset value) =>
@@ -102,7 +102,7 @@ public static class HistoryPresentation
         Time(scan.RecordedAt), Time(scan.CapturedAt), scan.FactoryCode, scan.ProductCode, scan.BatchCode ?? "",
         scan.Barcode, scan.CameraScore, scan.CameraCount.ToString(CultureInfo.InvariantCulture), scan.ScoreThreshold,
         scan.ExpectedCameraCount.ToString(CultureInfo.InvariantCulture), Result(scan.Result), Reasons(scan.Reasons),
-        RejectStatus(scan.RejectRequestState),
+        RejectStatus(scan.RejectRequestState), scan.Operator ?? Missing,
         .. scan.ColumnValues.Select(Cell),
         string.Join(" ", new[] { Aggregate(scan.OtherFields), Issues(scan) }.Where(t => t.Length > 0)),
     ];

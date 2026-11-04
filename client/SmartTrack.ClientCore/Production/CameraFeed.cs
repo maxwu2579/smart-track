@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using SmartTrack.ClientCore.Api;
 using SmartTrack.ClientCore.Configuration;
 using SmartTrack.ClientCore.Scanning;
 
@@ -71,6 +72,7 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
     private readonly ILogger<CameraFeed> _logger;
     private readonly ILogger<SickCameraTcpAdapter> _adapterLogger;
     private readonly CameraLineLog? _lineLog;
+    private readonly AuditReporter? _audit;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly CancellationTokenSource _exit = new();
     private SickCameraTcpAdapter? _adapter;
@@ -85,14 +87,16 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
     /// <summary>The startup configuration alone (no saved settings).</summary>
     public CameraFeed(
         IOptions<CameraOptions> options, ProductionConsole console, TimeProvider time,
-        ILogger<CameraFeed> logger, ILogger<SickCameraTcpAdapter> adapterLogger, CameraLineLog? lineLog = null)
-        : this(CameraSourceConfiguration.Fixed(options.Value), console, time, logger, adapterLogger, lineLog)
+        ILogger<CameraFeed> logger, ILogger<SickCameraTcpAdapter> adapterLogger, CameraLineLog? lineLog = null,
+        AuditReporter? audit = null)
+        : this(CameraSourceConfiguration.Fixed(options.Value), console, time, logger, adapterLogger, lineLog, audit)
     {
     }
 
     public CameraFeed(
         CameraSourceConfiguration configuration, ProductionConsole console, TimeProvider time,
-        ILogger<CameraFeed> logger, ILogger<SickCameraTcpAdapter> adapterLogger, CameraLineLog? lineLog = null)
+        ILogger<CameraFeed> logger, ILogger<SickCameraTcpAdapter> adapterLogger, CameraLineLog? lineLog = null,
+        AuditReporter? audit = null)
     {
         _configuration = configuration;
         _console = console;
@@ -100,6 +104,7 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
         _logger = logger;
         _adapterLogger = adapterLogger;
         _lineLog = lineLog;
+        _audit = audit;
         _options = configuration.Resolve();
         _problem = configuration.Problem;
         _status = IdleStatus();
@@ -234,6 +239,7 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
                     "Not saved: Camera settings can only be changed while production is stopped. Stop Production first.");
             }
 
+            var previous = _configuration.Saved.Settings;
             var failure = _configuration.Save(settings!);
             if (failure is not null)
             {
@@ -241,6 +247,18 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
                 return CameraSettingsResult.Refused($"Not saved: the settings file could not be written ({failure}). Nothing changed.");
             }
 
+            try
+            {
+                var fields = AuditPresentation.ChangedFields(previous, settings!);
+                if (fields.Count > 0 && _console.Factory is { } factory)
+                {
+                    _audit?.ReportSettingsChanged(factory.Id, "camera", fields);
+                }
+            }
+            catch (Exception)
+            {
+                // Audit reporting cannot change a successful save.
+            }
             _options = _configuration.Resolve();
             _problem = _configuration.Problem;
             _logger.LogInformation(

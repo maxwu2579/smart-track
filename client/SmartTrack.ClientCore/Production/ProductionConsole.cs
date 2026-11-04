@@ -100,17 +100,19 @@ public sealed class ProductionConsole
     private readonly FakeCamera camera;
     private readonly ScanProcessor processor;
     private readonly ProfileSaveGuard saveGuard;
+    private readonly AuditReporter? audit;
 
     private readonly Microsoft.Extensions.Logging.ILogger<ProductionConsole> _logger;
 
     public ProductionConsole(
         FakeScanApiClient api, FakeCamera camera, ScanProcessor processor, ProfileSaveGuard saveGuard,
-        Microsoft.Extensions.Logging.ILogger<ProductionConsole>? logger = null)
+        Microsoft.Extensions.Logging.ILogger<ProductionConsole>? logger = null, AuditReporter? audit = null)
     {
         this.api = api;
         this.camera = camera;
         this.processor = processor;
         this.saveGuard = saveGuard;
+        this.audit = audit;
         _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<ProductionConsole>.Instance;
         // What blocks Start can change without anything else changing here.
         saveGuard.Changed += (_, _) => OnChanged();
@@ -720,6 +722,7 @@ public sealed class ProductionConsole
         try
         {
             var refusal = await VerifyAsync(factory, product, batch, cancellationToken);
+            int startedSession;
             lock (_gate)
             {
                 if (refusal.Problem is { } problem)
@@ -739,8 +742,10 @@ public sealed class ProductionConsole
                 _counters = ConsoleCounters.Zero;
                 _session++;
                 _running = true;
+                startedSession = _session;
             }
 
+            audit?.ReportProductionStarted(factory.Id, product.Code, batch.Code, startedSession);
             return ConsoleResult.Done("Production started in this window.");
         }
         finally
@@ -755,12 +760,15 @@ public sealed class ProductionConsole
     }
 
     /// <summary>
-    /// Ends the scanning session of this window. Nothing is sent anywhere: no
+    /// Ends the scanning session of this window. No
     /// equipment is stopped, and a scan that was already emitted finishes its flow.
     /// The Batch stays locked.
     /// </summary>
     public ConsoleResult Stop()
     {
+        Guid factoryId;
+        string? productCode, batchCode;
+        int stoppedSession;
         lock (_gate)
         {
             if (!_running)
@@ -769,10 +777,15 @@ public sealed class ProductionConsole
             }
 
             _running = false;
+            factoryId = _factory!.Id;
+            productCode = _product?.Code;
+            batchCode = _batch?.Code;
+            stoppedSession = _session;
             _logger.LogInformation("Production Stop. Session={Session} Product={Product} Batch={Batch}",
                 _session, _product?.Code, _batch?.Code);
         }
 
+        audit?.ReportProductionStopped(factoryId, productCode, batchCode, stoppedSession);
         return Notify(ConsoleResult.Done(
             "Production stopped in this window. No equipment was stopped. The Batch stays locked."));
     }

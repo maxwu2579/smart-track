@@ -279,6 +279,7 @@ class HistoryScan:
     batch_id: uuid.UUID | None
     batch_code: str | None
     barcode: str
+    operator: str | None
     # Canonical fixed-point text of the stored numeric, scale as stored ("85.50").
     camera_score: str
     camera_count: int
@@ -452,6 +453,7 @@ def _query(filters: HistoryFilters) -> Select[Any]:
             ScanDecision.is_low_score,
             ScanDecision.is_count_too_short,
             ScanHistory.barcode,
+            ScanHistory.operator_username,
             ScanHistory.camera_score,
             ScanHistory.camera_count,
             ScanHistory.captured_at,
@@ -563,6 +565,7 @@ def _scan(row: Any, columns: tuple[HistoryColumn, ...]) -> HistoryScan:
         batch_id=row.batch_id,
         batch_code=row.batch_code,
         barcode=row.barcode,
+        operator=row.operator_username,
         camera_score=decimal_text(row.camera_score),
         camera_count=row.camera_count,
         result=ScanResult(row.result),

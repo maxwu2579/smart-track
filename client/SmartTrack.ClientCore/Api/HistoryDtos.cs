@@ -52,6 +52,7 @@ public sealed record HistoryScanView
     public Guid? BatchId { get; init; }
     public string? BatchCode { get; init; }
     public required string Barcode { get; init; }
+    public string? Operator { get; init; }
     /// <summary>Text with the stored scale ("85.50"). Never parsed into a number for display.</summary>
     public required string CameraScore { get; init; }
     public required int CameraCount { get; init; }

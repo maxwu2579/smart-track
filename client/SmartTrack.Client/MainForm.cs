@@ -212,7 +212,10 @@ public partial class MainForm : Form
         Microsoft.Extensions.Logging.ILogger<MainForm>? logger = null,
         IOptions<CameraOptions>? cameraOptions = null,
         ExportTemplatesView? exportTemplatesView = null,
-        CameraLineLog? cameraLineLog = null)
+        CameraLineLog? cameraLineLog = null,
+        AccountsView? accountsView = null,
+        AuditLogView? auditLogView = null,
+        AuditReporter? auditReporter = null)
     {
         _healthClient = healthClient;
         _logStatus = logStatus;
@@ -254,6 +257,19 @@ public partial class MainForm : Form
         _settingsView.Add("camera", "CAMERA", cameraSettingsView);
         _settingsView.Add("system", "PLC", _systemView);
         _settingsView.Add("fixed", "FIXED FIELDS", fixedFieldsView);
+        if (accountsView is not null)
+        {
+            _settingsView.Add("accounts", "ACCOUNTS", accountsView);
+        }
+        if (auditLogView is not null)
+        {
+            _settingsView.Add("audit", "AUDIT LOG", auditLogView);
+        }
+        if (auditReporter is not null)
+        {
+            // Saved PLC settings are reported by name (never by value) to the audit log.
+            _systemView.BindAudit(auditReporter);
+        }
         _settingsView.Add("diagnostics", "DIAGNOSTICS", _diagnosticsView);
         if (exportTemplatesView is not null)
         {

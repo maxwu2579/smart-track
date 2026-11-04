@@ -41,7 +41,7 @@ from app.application.product_configuration import ProductNotFoundError
 from app.domain.scan_event import RejectState
 from app.domain.export_templates import CORE_SOURCES, NUMERIC_SOURCES
 from app.infrastructure.database import Database
-from app.infrastructure.models import Batch, BatchFieldCatalog, Product
+from app.infrastructure.models import Batch, BatchFieldCatalog, Factory, Product
 
 EXPORT_ROW_LIMIT = 100_000
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S.%f"
@@ -135,9 +135,9 @@ def aggregate_text(scan: HistoryScan) -> str:
     return text_value
 
 
-def header_row(columns: tuple[HistoryColumn, ...], batch_view: bool) -> list[str]:
+def header_row(columns: tuple[HistoryColumn, ...], batch_view: bool, include_operator: bool = False) -> list[str]:
     dynamic = [f"{column.source}: {column.display_name}" for column in columns]
-    return [*CORE_HEADERS, *dynamic, *(TRAILING_HEADERS_BATCH if batch_view else TRAILING_HEADERS_ALL)]
+    return [*CORE_HEADERS, *(["Operator"] if include_operator else []), *dynamic, *(TRAILING_HEADERS_BATCH if batch_view else TRAILING_HEADERS_ALL)]
 
 
 def core_values(scan: HistoryScan) -> dict[str, str | int]:
@@ -148,12 +148,16 @@ def core_values(scan: HistoryScan) -> dict[str, str | int]:
         "; ".join(reason.value for reason in scan.reasons),
         "" if scan.reject_request_state is None else _REJECT_TEXT[scan.reject_request_state], str(scan.source_event_id),
     )
-    return dict(zip(CORE_SOURCES, values, strict=True))
+    result = dict(zip((key for key in CORE_SOURCES if key != "operator"), values, strict=True))
+    result["operator"] = scan.operator or ""
+    return result
 
 
-def scan_row(sheet: WriteOnlyWorksheet, scan: HistoryScan) -> list[WriteOnlyCell]:
+def scan_row(sheet: WriteOnlyWorksheet, scan: HistoryScan, include_operator: bool = False) -> list[WriteOnlyCell]:
     values = core_values(scan)
-    cells = [number_cell(sheet, values[key]) if key in NUMERIC_SOURCES else text_cell(sheet, values[key]) for key in CORE_SOURCES[:-1]]
+    cells = [number_cell(sheet, values[key]) if key in NUMERIC_SOURCES else text_cell(sheet, values[key]) for key in CORE_SOURCES if key not in ("operator", "event_id")]
+    if include_operator:
+        cells.append(text_cell(sheet, scan.operator or MISSING))
     cells.extend(
         text_cell(sheet, value.value if value.present and value.value is not None else MISSING)
         for value in scan.column_values
@@ -190,6 +194,7 @@ def export_history(database: Database, filters: HistoryFilters, *, limit: int = 
     with database.session() as session:
         session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         session.execute(text("SET TRANSACTION READ ONLY"))
+        include_operator = _include_operator(session, filters)
         if filters.product_id is not None and session.get(Product, filters.product_id) is None:
             raise ProductNotFoundError()
         columns: tuple[HistoryColumn, ...] = ()
@@ -207,13 +212,13 @@ def export_history(database: Database, filters: HistoryFilters, *, limit: int = 
         if count > limit:
             raise ExportTooLargeError(count, limit)
 
-        sheet.append([text_cell(sheet, title) for title in header_row(columns, filters.batch_id is not None)])
+        sheet.append([text_cell(sheet, title) for title in header_row(columns, filters.batch_id is not None, include_operator)])
         result = session.execute(query.execution_options(stream_results=True, yield_per=FETCH_SIZE))
         for row in result:
             rows += 1
             if rows > limit:  # cannot happen within one snapshot; never write a partial file regardless
                 raise ExportTooLargeError(rows, limit)
-            sheet.append(scan_row(sheet, history._scan(row, columns)))
+            sheet.append(scan_row(sheet, history._scan(row, columns), include_operator))
 
     about.append([text_cell(about, "Smart Track V2 History export"), text_cell(about, "")])
     about.append([text_cell(about, "Generated (UTC)"), text_cell(about, utc_text(generated_at))])
@@ -235,3 +240,11 @@ def export_history(database: Database, filters: HistoryFilters, *, limit: int = 
     workbook.save(target)
     target.seek(0)
     return HistoryExport(file=target, rows=rows, columns=columns, column_set_version=pin, generated_at=generated_at)
+
+
+def _include_operator(session, filters: HistoryFilters) -> bool:
+    query = select(Factory.id).where(Factory.record_operator.is_(True))
+    if filters.factory_id is not None:
+        query = query.where(Factory.id == filters.factory_id)
+    return session.execute(query.limit(1)).first() is not None
+

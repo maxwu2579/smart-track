@@ -140,7 +140,7 @@ def test_migration_0011_roundtrip(database):
         assert session.scalar(text("SELECT to_regclass('export_templates')")) is None
     command.upgrade(config, "head")
     with database.session() as session:
-        assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0012"
+        assert session.scalar(text("SELECT version_num FROM alembic_version")) == "0013"
 
 
 def test_csv_special_characters_formula_headers_incomplete_and_no_blank_header(database):
@@ -188,3 +188,38 @@ def test_sources_include_disabled_and_catalog_but_not_other_factory(database):
     assert "camera:owncamera" in keys
     assert "camera:othercamera" not in keys
     assert len(keys) == len(set(keys))
+
+
+def test_history_operator_standard_and_template_exports(database):
+    world = World(database)
+    world.scan("SYN-OP")
+    world.scan("SYN-NONE")
+    with database.transaction() as session:
+        session.execute(text("UPDATE scan_history SET operator_username = :name WHERE barcode = :barcode"),
+                        {"name": "=Alice", "barcode": "SYN-OP"})
+    with client() as http:
+        items = http.get("/api/v1/history/scans").json()["items"]
+        assert {item["barcode"]: item["operator"] for item in items} == {"SYN-OP": "=Alice", "SYN-NONE": None}
+        response = http.get("/api/v1/history/scans/export.xlsx")
+        headers = list(next(load_workbook(io.BytesIO(response.content), read_only=True)["History"].values))
+        assert headers == [*history_export.CORE_HEADERS, *history_export.TRAILING_HEADERS_ALL]
+        sources = http.get(f"/api/v1/factories/{world.f1}/export-template-sources").json()
+        assert any(item["source"] == "operator" and item["display_name"] == "operator" for item in sources)
+        columns = [dict(source="barcode", header="Barcode"), dict(source="operator", header="Operator")]
+        template = export_templates.save(database, factory_id=world.f1, **body(columns=columns, file_format="csv"))
+        result = http.get("/api/v1/history/scans/export.csv", params={"template_id": str(template.id)})
+        rows = list(csv.reader(io.StringIO(result.content.decode("utf-8-sig"))))
+        assert {row[0]: row[1] for row in rows[1:]} == {"SYN-OP": "'=Alice", "SYN-NONE": ""}
+        with database.transaction() as session:
+            session.execute(text("UPDATE factories SET record_operator = true WHERE id = :id"), {"id": world.f1})
+        response = http.get("/api/v1/history/scans/export.xlsx")
+        rows = list(load_workbook(io.BytesIO(response.content), read_only=True)["History"].values)
+        index = rows[0].index("Operator")
+        assert rows[0][index - 1] == "Reject Request Status"
+        assert rows[0][index + 1] == "Fields (CAMERA / FIXED)"
+        assert {row[rows[0].index("Barcode")]: row[index] for row in rows[1:]} == {"SYN-OP": "=Alice", "SYN-NONE": "—"}
+        scoped = history_export.export_history(database, HistoryFilters(factory_id=world.f2))
+        try:
+            assert "Operator" not in next(load_workbook(scoped.file, read_only=True)["History"].values)
+        finally:
+            scoped.file.close()

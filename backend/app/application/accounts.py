@@ -1,15 +1,20 @@
 """Account and session operations. Audit rows and changes share transactions."""
+import base64
+import binascii
 import hashlib
+import logging
 import math
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from app.domain import accounts as rules
 from app.infrastructure.models import AuditEvent, Factory, UserAccount, UserSession
+
+logger = logging.getLogger("smarttrack.accounts")
 
 
 class AccountError(Exception):
@@ -35,12 +40,49 @@ def _now():
     return datetime.now(UTC)
 
 
-def _audit(session, action, *, actor=None, station=None, factory_id=None, target=None, details=None, username=None):
+def record_audit(session, action, *, actor=None, station=None, factory_id=None, target=None, details=None, username=None):
     session.add(AuditEvent(id=uuid.uuid4(), action=action, factory_id=factory_id,
         station_id=station.station_id if station else None, actor_user_id=actor.id if actor else None,
         actor_username=actor.username if actor else username, target_type="user" if target else None,
         target_id=target.id if target else None, details=details or {}))
 
+
+
+def _valid_builtin_hash(value: object) -> bool:
+    """Check the exact format and work-factor bounds accepted by verify_password."""
+    if not isinstance(value, str):
+        return False
+    try:
+        algorithm, iterations, salt, digest = value.split("$")
+        if algorithm != "pbkdf2_sha256" or not iterations.isascii() or not iterations.isdecimal():
+            return False
+        count = int(iterations)
+        return (600_000 <= count <= 10_000_000
+                and len(base64.b64decode(salt, validate=True)) == 16
+                and len(base64.b64decode(digest, validate=True)) == 32)
+    except (ValueError, TypeError, OverflowError, binascii.Error):
+        return False
+
+
+def ensure_builtin_super(database, username: str, password_hash: str | None) -> None:
+    """Create the configured SUPER and its audit record only if none already exists."""
+    if password_hash is None:
+        logger.warning("Built-in SUPER is not configured", extra={"fields": {"operation": "builtin_super"}})
+        return
+    try:
+        with database.transaction() as session:
+            if session.scalar(select(UserAccount.id).where(UserAccount.role == "SUPER").limit(1)) is not None:
+                return
+            if not rules.valid_username(username) or not _valid_builtin_hash(password_hash):
+                logger.warning("Built-in SUPER configuration is invalid", extra={"fields": {"operation": "builtin_super"}})
+                return
+            row = UserAccount(id=uuid.uuid4(), username=username, username_key=username.lower(),
+                              display_name="Super", role="SUPER", password_hash=password_hash)
+            session.add(row)
+            session.flush()
+            record_audit(session, "user_created", username="built-in", target=row)
+    except IntegrityError:
+        logger.warning("Built-in SUPER could not be created", extra={"fields": {"operation": "builtin_super"}})
 
 def _digest(token):
     return hashlib.sha256(token.encode("ascii")).hexdigest()
@@ -69,33 +111,38 @@ def login(database, username, password, station=None):
         if user is not None and user.active and user.locked_until and user.locked_until > now:
             outcome = "account_locked"
             seconds = max(1, math.ceil((user.locked_until - now).total_seconds()))
-            _audit(session, "login_locked", station=station, factory_id=factory_id, username=submitted)
+            record_audit(session, "login_locked", station=station, factory_id=factory_id, username=submitted)
         elif user is None or not user.active or (station is not None and user.role != "SUPER" and user.factory_id != station.factory_id):
             rules.verify_password(password, _NO_MATCH_HASH)
-            _audit(session, "login_failed", station=station, factory_id=factory_id, username=submitted)
+            record_audit(session, "login_failed", station=station, factory_id=factory_id, username=submitted)
         elif not rules.verify_password(password, user.password_hash):
             if user.locked_until and user.locked_until <= now:
                 user.failed_attempts, user.locked_until = 0, None
             user.failed_attempts, user.locked_until = rules.lock_after_failure(user.failed_attempts, now)
-            _audit(session, "login_failed", station=station, factory_id=factory_id, username=submitted)
+            record_audit(session, "login_failed", station=station, factory_id=factory_id, username=submitted)
         else:
             user.failed_attempts, user.locked_until = 0, None
             token = secrets.token_urlsafe(32)
             session.add(UserSession(id=uuid.uuid4(), user_id=user.id, station_id=station.station_id if station else None,
                 token_sha256=_digest(token), last_seen_at=now, expires_at=now + timedelta(hours=24)))
-            _audit(session, "login", actor=user, station=station, factory_id=factory_id)
+            record_audit(session, "login", actor=user, station=station, factory_id=factory_id)
             outcome = "ok"
     if outcome != "ok":
         raise AccountError(outcome, 423 if outcome == "account_locked" else 401, seconds=seconds)
     return token, user
 
 
-def current_user(database, token, station=None):
+def current_user(database, token, station=None, *, nonblocking=False):
     if not isinstance(token, str) or len(token) != 43 or not token.isascii() or not all(c.isalnum() or c in "-_" for c in token):
         raise AccountError("session_required", 401)
     now = _now()
     with database.transaction() as session:
-        record = session.scalar(select(UserSession).where(UserSession.token_sha256 == _digest(token)).with_for_update())
+        if nonblocking:
+            # Optional scan attribution must not wait for a locked session row.
+            session.execute(text("SET LOCAL statement_timeout = '100ms'"))
+        record = session.scalar(
+            select(UserSession).where(UserSession.token_sha256 == _digest(token)).with_for_update(nowait=nonblocking)
+        )
         if record is None or record.ended_at is not None or record.expires_at <= now or record.station_id != (station.station_id if station else None):
             raise AccountError("session_required", 401)
         user = session.get(UserAccount, record.user_id)
@@ -105,6 +152,22 @@ def current_user(database, token, station=None):
             record.last_seen_at = now
             record.expires_at = now + timedelta(hours=24)
     return user, record.id
+
+
+
+def optional_scan_operator(database, token, station=None):
+    """Best-effort session lookup; an unavailable session never refuses a scan."""
+    if not token:
+        return None
+    try:
+        user, _ = current_user(database, token, station, nonblocking=True)
+        return user.id, user.username
+    except AccountError:
+        return None
+    except Exception:
+        # Attribution is optional; unexpected lookup failures must not reject a scan.
+        logger.warning("Optional scan operator lookup unavailable", extra={"fields": {"operation": "scan_operator_lookup"}})
+        return None
 
 
 def _end_sessions(session, user_id, reason, *, except_id=None):
@@ -120,7 +183,7 @@ def logout(database, actor, session_id, station=None):
         if record is None or record.user_id != actor.id or record.ended_at is not None:
             raise AccountError("session_required", 401)
         record.ended_at, record.end_reason = _now(), "logout"
-        _audit(session, "logout", actor=actor, station=station, factory_id=actor.factory_id)
+        record_audit(session, "logout", actor=actor, station=station, factory_id=actor.factory_id)
 
 
 def change_password(database, actor, session_id, current, new, station=None):
@@ -137,7 +200,7 @@ def change_password(database, actor, session_id, current, new, station=None):
         row.password_changed_at = row.updated_at = _now()
         row.version_number += 1
         _end_sessions(session, row.id, "password_changed", except_id=session_id)
-        _audit(session, "password_changed", actor=actor, station=station, factory_id=row.factory_id, target=row)
+        record_audit(session, "password_changed", actor=actor, station=station, factory_id=row.factory_id, target=row)
 
 
 def _target(session, actor, user_id, *, disabling=False):
@@ -162,7 +225,7 @@ def create_user(database, actor, factory_id, username, display_name, role, passw
                 can_export_history=can_export_history if role == "OPERATOR" else False)
             session.add(row)
             session.flush()
-            _audit(session, "user_created", actor=actor, username="management-command" if actor is None else None,
+            record_audit(session, "user_created", actor=actor, username="management-command" if actor is None else None,
                 station=station, factory_id=factory_id, target=row)
         return row
     except IntegrityError:
@@ -185,7 +248,7 @@ def update_user(database, actor, user_id, expected_version, changes, station=Non
         row.updated_at = _now()
         if changes.get("active") is False:
             _end_sessions(session, row.id, "disabled")
-        _audit(session, "user_updated", actor=actor, station=station, factory_id=row.factory_id, target=row, details={"fields": sorted(changes)})
+        record_audit(session, "user_updated", actor=actor, station=station, factory_id=row.factory_id, target=row, details={"fields": sorted(changes)})
     return row
 
 
@@ -199,7 +262,7 @@ def reset_password(database, actor, user_id, password, station=None):
         row.failed_attempts, row.locked_until = 0, None
         row.version_number += 1
         _end_sessions(session, row.id, "password_reset")
-        _audit(session, "password_reset", actor=actor, station=station, factory_id=row.factory_id, target=row)
+        record_audit(session, "password_reset", actor=actor, station=station, factory_id=row.factory_id, target=row)
 
 
 def list_users(database, actor, factory_id):
@@ -234,7 +297,7 @@ def management_super_set(database, username, password):
                 row.version_number += 1
                 _end_sessions(session, row.id, "password_reset")
                 action = "password_reset"
-            _audit(session, action, username="management-command", target=row)
+            record_audit(session, action, username="management-command", target=row)
     except IntegrityError:
         raise AccountError("duplicate_username", 409) from None
 
@@ -249,5 +312,5 @@ def management_unlock(database, username):
         row.failed_attempts, row.locked_until = 0, None
         row.version_number += 1
         row.updated_at = _now()
-        _audit(session, "user_updated", username="management-command", factory_id=row.factory_id,
+        record_audit(session, "user_updated", username="management-command", factory_id=row.factory_id,
                target=row, details={"fields": ["failed_attempts", "locked_until"]})

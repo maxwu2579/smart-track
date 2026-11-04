@@ -8,7 +8,7 @@ from app.domain.product_configuration import InvalidConfigurationValueError
 
 CORE_SOURCES = (
     "recorded_at", "captured_at", "factory", "product", "product_name", "batch", "barcode", "camera_score",
-    "camera_count", "score_threshold", "expected_count", "profile_version", "result", "reasons", "reject_status", "event_id",
+    "camera_count", "score_threshold", "expected_count", "profile_version", "result", "reasons", "reject_status", "operator", "event_id",
 )
 NUMERIC_SOURCES = frozenset({"camera_count", "expected_count", "profile_version"})
 

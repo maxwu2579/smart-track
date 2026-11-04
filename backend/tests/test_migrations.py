@@ -40,7 +40,7 @@ def test_alembic_ini_holds_no_connection_url() -> None:
 def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     scripts = ScriptDirectory.from_config(alembic_config())
 
-    assert scripts.get_heads() == ["0012"]
+    assert scripts.get_heads() == ["0013"]
     assert scripts.get_bases() == ["0001"]
     assert scripts.get_revision("0001").down_revision is None
     assert scripts.get_revision("0002").down_revision == "0001"
@@ -54,6 +54,7 @@ def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     assert scripts.get_revision("0010").down_revision == "0009"
     assert scripts.get_revision("0011").down_revision == "0010"
     assert scripts.get_revision("0012").down_revision == "0011"
+    assert scripts.get_revision("0013").down_revision == "0012"
 
 
 def test_only_the_reviewed_tables_are_defined() -> None:
@@ -150,7 +151,7 @@ def test_profile_limits_are_required_and_have_no_default_in_the_schema() -> None
     assert "expected_camera_count INTEGER NOT NULL" in sql
     # Defaults cover creation/change timestamps and the template's xlsx/version defaults. No
     # result, reason, state or History value is ever defaulted by the schema.
-    assert sql.count(" DEFAULT ") == 30  # Includes the account and audit defaults added in 0012.
+    assert sql.count(" DEFAULT ") == 31  # Includes the account and audit defaults added in 0012.
     assert sql.count("created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 17
     assert sql.count("\n    changed_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 1
     assert sql.count("first_seen_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 1
@@ -279,6 +280,8 @@ def test_scan_slice_revision_adds_four_tables_and_alters_nothing() -> None:
         "camera_fields",
         "camera_field_issues",
         "fixed_fields",
+        "operator_user_id",
+        "operator_username",
     }
     assert set(Base.metadata.tables["history_setting_changes"].columns.keys()) == {
         "id",

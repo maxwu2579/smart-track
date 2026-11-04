@@ -69,6 +69,19 @@ public static class ServiceCollectionExtensions
             .AddHttpMessageHandler<StationCredentialHandler>()
             .AddHttpMessageHandler<UserSessionHandler>()
             .RedactLoggedHeaders(_ => true);
+        services.AddHttpClient<AdminApiClient>(Configure)
+            .AddHttpMessageHandler<StationCredentialHandler>()
+            .AddHttpMessageHandler<UserSessionHandler>()
+            .RedactLoggedHeaders(_ => true);
+        // A named client: AuditReporter itself is one singleton (its send loop), not a transient typed client.
+        services.AddHttpClient(nameof(AuditReporter), Configure)
+            .AddHttpMessageHandler<StationCredentialHandler>()
+            .AddHttpMessageHandler<UserSessionHandler>()
+            .RedactLoggedHeaders(_ => true);
+        services.AddSingleton(provider => new AuditReporter(
+            provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(AuditReporter)),
+            provider.GetRequiredService<IOptions<ClientOptions>>(),
+            provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<AuditReporter>>()));
         // Phase 1.1G-M3-3B: the History Excel export has its own, longer, bounded timeout.
         services.AddHttpClient<HistoryExportClient>((provider, httpClient) =>
         {
@@ -155,7 +168,8 @@ public static class ServiceCollectionExtensions
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<CameraFeed>>(),
             provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SickCameraTcpAdapter>>(),
-            provider.GetRequiredService<CameraLineLog>()));
+            provider.GetRequiredService<CameraLineLog>(),
+            provider.GetRequiredService<AuditReporter>()));
         services.AddSingleton<ConfigurationEditor>();
         // Phase 1.1G-M2 operator fixed fields of the selected Factory.
         services.AddSingleton<FixedFieldEditor>();

@@ -101,6 +101,7 @@ class HistoryScanResponse(_Response):
     batch_code: str | None
     # Exactly as stored; empty for a NO_READ.
     barcode: str
+    operator: str | None
     # Text, scale as stored: "85.50" stays "85.50".
     camera_score: str
     camera_count: int

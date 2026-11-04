@@ -1,5 +1,6 @@
 using System.Globalization;
 using SmartTrack.Client.Ui;
+using SmartTrack.ClientCore.Api;
 using SmartTrack.ClientCore.Configuration;
 using SmartTrack.ClientCore.Dispatch;
 using SmartTrack.ClientCore.Presentation;
@@ -71,6 +72,7 @@ internal sealed class SystemPlcView : UserControl
     private readonly Label _fieldResult = new() { AutoSize = true, Font = Theme.Body(10f, FontStyle.Bold) };
     private readonly Label _fieldLock = new() { AutoSize = true };
     private PlcFieldConfiguration? _field;
+    private AuditReporter? _audit;
     private ProductionConsole? _console;
     private PlcOptions? _effective;
     private bool _mxAvailable;
@@ -302,6 +304,11 @@ internal sealed class SystemPlcView : UserControl
         RefreshFieldSettings();
     }
 
+    internal void BindAudit(AuditReporter audit)
+    {
+        _audit = audit;
+    }
+
     private void FieldEdited()
     {
         if (!_fieldRendering)
@@ -430,6 +437,7 @@ internal sealed class SystemPlcView : UserControl
             return;
         }
 
+        var previous = _field.SavedNow.Settings;
         var failed = _field.Save(settings);
         _fieldResult.ForeColor = failed is null ? Theme.GoodText : Theme.BadText;
         _fieldResult.Text = failed is null
@@ -437,6 +445,18 @@ internal sealed class SystemPlcView : UserControl
             : $"Not saved: the settings file could not be written ({failed}). The previous settings stay.";
         if (failed is null)
         {
+            try
+            {
+                var fields = AuditPresentation.ChangedFields(previous, settings);
+                if (fields.Count > 0 && _console.Factory is { } factory)
+                {
+                    _audit?.ReportSettingsChanged(factory.Id, "plc", fields);
+                }
+            }
+            catch (Exception)
+            {
+                // Audit reporting cannot change a successful save.
+            }
             _fieldEdited = false;
         }
 

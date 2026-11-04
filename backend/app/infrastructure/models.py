@@ -84,6 +84,7 @@ class Factory(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     code: Mapped[str] = mapped_column(String(CODE_MAX_LENGTH))
     name: Mapped[str] = mapped_column(String(NAME_MAX_LENGTH))
+    record_operator: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -355,6 +356,7 @@ class ScanHistory(Base):
     and capture time exactly as received. The Product, profile version, Batch,
     result and reasons are those of the receipt and the decision of the same
     event. The Barcode is not unique here: every observation is kept.
+    When enabled, the operator ID and username are saved as a scan-time snapshot.
     """
 
     __tablename__ = "scan_history"
@@ -391,6 +393,8 @@ class ScanHistory(Base):
     # "custom_field_id", "version"}] in name-key order. NULL when none applied,
     # for rows written before 0007, and never written while History is OFF (D16).
     fixed_fields: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
+    operator_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user_accounts.id", ondelete="RESTRICT"))
+    operator_username: Mapped[str | None] = mapped_column(String(64))
 
 
 class BatchFieldCatalog(Base):
