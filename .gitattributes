@@ -1,0 +1,3 @@
+# Written by tools/license_tool.py and tools/make_super_hash.py, which check the exact LF format.
+backend/app/domain/license_public_key.py text eol=lf
+backend/app/domain/builtin_super.py text eol=lf
