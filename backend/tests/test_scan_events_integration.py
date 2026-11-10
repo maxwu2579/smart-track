@@ -233,6 +233,8 @@ def test_new_tables_have_exactly_the_reviewed_constraints_and_no_index(
         ("scan_history", "ck_scan_history_camera_field_issues_is_array", "c"),
         # Revision 0007 (1.1G-M2): the fixed-field snapshot is a JSON array or NULL.
         ("scan_history", "ck_scan_history_fixed_fields_is_array", "c"),
+        # Revision 0013: the recorded operator refers to an account.
+        ("scan_history", "fk_scan_history_operator_user_id_user_accounts", "f"),
         ("history_setting_changes", "pk_history_setting_changes", "p"),
     }
     # H6: the operational records keep only their primary keys: nothing indexes a

@@ -336,11 +336,12 @@ def test_context_refusals_and_what_the_backend_does_not_require(api: TestClient)
     )
 
 
-def test_configuration_endpoints_are_not_offered_in_production(
+def test_configuration_endpoints_are_not_served_without_a_station_in_production(
     make_app: Callable[..., FastAPI],
 ) -> None:
-    # Unchanged since 1.1B: without authentication there is no configuration API
-    # in production. The operator screens are a development and test feature.
+    # Since the login step the configuration API is mounted in production, behind the station
+    # credential and a user session (test_accounts_integration). Without a database nothing
+    # can be verified, so nothing is served.
     app = make_app(environment="production", installation_id="synthetic-install-01")
     with loopback_client(app) as client:
         statuses = [
@@ -350,4 +351,4 @@ def test_configuration_endpoints_are_not_offered_in_production(
             client.get(f"{API}/products/{uuid.uuid4()}/barcode-profile").status_code,
         ]
 
-    assert statuses == [404, 404, 404, 404]
+    assert statuses == [503, 503, 503, 503]

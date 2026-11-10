@@ -28,10 +28,12 @@
 按提示输入 PostgreSQL 管理员密码（默认账号 `postgres`，可用 `-AdminUser` 指定）。初始化会：
 
 1. 创建专用普通账号 `smarttrack_v2_app` 和数据库 `smarttrack_v2`（随机密码，用当前 Windows 账户 DPAPI 加密保存）；
-2. 执行数据库迁移（到 0011）；
+2. 执行数据库迁移（到 0014）；
 3. 创建工厂和第一个工位，并把工位凭据用 DPAPI 保存给本机客户端。
 
 已存在的同名数据库只会在确认是本系统创建的情况下复用，任何数据都不会被删除。
+
+初始化后，由供应商用内置 SUPER 账号登录，在 Settings › ACCOUNTS 创建第一个 Factory admin，并在 Settings › LICENSE 输入授权码（见下文“登录、账号与授权”）。
 
 ## 第二步：日常启动与关闭
 
@@ -54,7 +56,18 @@
 
 ## PLC 现场配置（SETTINGS › PLC 页）
 
-客户端导航为 Console / Profiles / Batches / History / Settings；Settings 内含 Camera、PLC、Fixed Fields 和 Diagnostics。
+客户端导航为 Console / Profiles / Batches / History / Settings。Settings 内含：
+
+- Camera
+- PLC
+- Fixed Fields
+- Accounts
+- Audit Log
+- License
+- Diagnostics
+- Export Templates
+
+除 Console 和 History 外，其他页面只有 Factory admin 能打开。
 
 在 **SETTINGS › PLC** 页保存本实例的 PLC 参数（正式界面不提供 FakePLC 选项）：
 
@@ -127,8 +140,52 @@
 .\Manage-SmartTrack.cmd -Kind production history-setting --enabled off
 ```
 
+```powershell
+.\Manage-SmartTrack.cmd -Kind production account-list
+.\Manage-SmartTrack.cmd -Kind production account-unlock --username <用户名>
+.\Manage-SmartTrack.cmd -Kind production account-add --factory-code F01 --role FACTORY_ADMIN   # 或 --role OPERATOR；提示输入用户名、显示名和密码
+.\Manage-SmartTrack.cmd -Kind production license-status
+.\Manage-SmartTrack.cmd -Kind production license-clock-reset
+```
+
 - 重新签发（rekey）后旧凭据立即失效；撤销（revoke）后该工位所有请求被拒绝。
+- `account-unlock` 立即解除输错密码造成的锁定；`account-add` 的密码不回显，也不写进命令行或日志。
+- `license-status` 显示 Machine ID、授权状态和到期时间。
+- `license-clock-reset` 用于电脑时钟被调乱、又改正之后，让软件接受当前时间；到期时间不变。
 - 工位只能看到和修改本工厂的数据；Profile、Batch、Fixed Fields 编辑保留在客户端；创建工厂、工位管理、History 开关只能用管理命令。
+
+## 登录、账号与授权
+
+**账号**
+- Factory admin：可以使用所有页面，管理 Operator 账号，输入授权码。
+- Operator：在 Console 生产（选产品和批次、START、STOP）、查看 History；勾选 *Allow History export* 后才能导出。
+- 不登录只能查看 Console；STOP 始终可用。
+- 点右上角的用户按钮登录。登录后同一个按钮可以：
+  - Switch user…：换人登录，生产不停；
+  - Change password…：改自己的密码；
+  - Log out：退出。
+- 密码 8–128 位。连续输错 5 次锁定 5 分钟。24 小时无操作自动退出。
+- Settings › ACCOUNTS 管理账号：
+  - New account…：新建；
+  - Active：取消勾选即停用；
+  - Reset password…：重置密码；
+  - *Record the logged-in operator with each scan*：勾选后，扫描记录、History 和导出文件都会带上当时登录的操作员。默认关闭。
+- Settings › AUDIT LOG 记录以下事件，只能追加：
+  - 登录、退出；
+  - 账号变更；
+  - 开始和停止生产；
+  - 设置修改（只记录字段名，不记录值）；
+  - 授权变更。
+
+**授权**
+- 正式实例需要供应商的授权码才能 START。没有授权或授权过期时只拦 START；生产中途到期不停，STOP 始终可用。
+- 授权码绑定本机 Machine ID。开通步骤：
+  1. Settings › LICENSE → Copy Machine ID，发给供应商。
+  2. 收到授权码后，粘贴到 *Enter a license key* → Apply key。
+- 剩余不到 3 天时，顶部出现黄色提醒。续费时输入新码，时长接着原到期日往后加。
+- 每个码只能用一次，须在生成后 14 天内输入。
+- 电脑时间往回调超过 24 小时会拦住 START，改回正确时间即恢复。
+- 换电脑或重装 Windows 需要新码。
 
 ## Fake 验收实例（可选）
 

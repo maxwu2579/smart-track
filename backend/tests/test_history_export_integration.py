@@ -199,7 +199,7 @@ def test_over_the_limit_the_export_is_refused_before_anything_is_written(databas
         w.scan(f"SYN-LIM-{n}")
     appended: list[int] = []
     original = history_export.scan_row
-    monkeypatch.setattr(history_export, "scan_row", lambda sheet, scan: appended.append(1) or original(sheet, scan))
+    monkeypatch.setattr(history_export, "scan_row", lambda sheet, scan, include_operator: appended.append(1) or original(sheet, scan, include_operator))
 
     assert export_history(database, HistoryFilters(), limit=4).rows == 4
     appended.clear()

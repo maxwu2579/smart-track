@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Smart Track V2 客户使用说明</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm; }
+  body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; font-size: 10.5pt; line-height: 1.6; color: #1a1a1a; }
+  h1 { font-size: 20pt; margin: 0 0 4pt; }
+  .meta { color: #666; margin-bottom: 14pt; }
+  h2 { font-size: 13.5pt; margin: 18pt 0 6pt; padding-bottom: 3pt; border-bottom: 1px solid #ccc; break-after: avoid; }
+  h3 { font-size: 11pt; margin: 10pt 0 4pt; break-after: avoid; }
+  p { margin: 4pt 0; }
+  ul, ol { margin: 4pt 0; padding-left: 20pt; }
+  li { margin: 2pt 0; }
+  table { border-collapse: collapse; width: 100%; margin: 6pt 0; break-inside: avoid; }
+  th, td { border: 1px solid #bbb; padding: 4pt 6pt; text-align: left; vertical-align: top; }
+  th { background: #f0f0f0; }
+  td.c { text-align: center; }
+  code { font-family: Consolas, monospace; font-size: 9.5pt; background: #f4f4f4; padding: 0 2pt; }
+  .note { background: #f6f6f6; border-left: 3px solid #999; padding: 4pt 8pt; margin: 6pt 0; break-inside: avoid; }
+  .toc li { margin: 0; }
+  .contact { margin-top: 14pt; }
+</style>
+</head>
+<body>
+<h1>Smart Track V2 客户使用说明</h1>
+<div class="meta">2026-11-06</div>
+
+<p>Smart Track V2 在生产线上接收相机读到的每件产品的条码，按产品设定的门槛判定合格与否，不合格的通过 PLC 剔除，并保存全部扫描记录。软件界面为英文，本说明中的按钮和页面名称照界面原样写。</p>
+
+<ol class="toc">
+  <li>安装与首次启动</li>
+  <li>界面介绍</li>
+  <li>登录、账号与权限</li>
+  <li>产品设置（PROFILES）</li>
+  <li>批次（BATCHES）</li>
+  <li>生产（CONSOLE）</li>
+  <li>看懂扫描结果与剔除</li>
+  <li>扫描记录与导出（HISTORY）</li>
+  <li>设置（SETTINGS）</li>
+  <li>授权</li>
+  <li>常见问题</li>
+</ol>
+
+<h2>1. 安装与首次启动</h2>
+<p>每台电脑只做一次，完成后由供应商开通账号和授权。</p>
+<ol>
+  <li>由电脑管理员运行安装程序。程序自带专用数据库，不影响电脑上已有的软件。</li>
+  <li>用<b>日常操作的 Windows 账户</b>双击桌面“Smart Track V2”，填写工厂编码、工厂名称、工位编码、工位名称，点“完成设置”。</li>
+  <li>供应商登录后，为工厂创建第一个 Factory admin 账号，并输入授权码（见第 10 节）。</li>
+</ol>
+<ul>
+  <li>以后每次登录 Windows，程序会自动打开，但不会自动开始生产。</li>
+  <li>首次设置只能用一个 Windows 账户完成，以后也要用这个账户使用软件。</li>
+  <li>三菱 MX Component 不随本程序安装，由现场工程师另行安装，是 PLC 通信的前提。</li>
+  <li>关闭软件窗口即结束使用，后台服务会自动正常退出。</li>
+</ul>
+
+<h2>2. 界面介绍</h2>
+<table>
+  <tr><th style="width:24%">位置</th><th>内容</th></tr>
+  <tr><td>顶部栏</td><td>选择 <b>Factory</b>（工厂）；右上角是用户按钮（登录、换人、改密码、退出）</td></tr>
+  <tr><td><b>CONSOLE</b></td><td>生产主画面：选产品和批次、锁定、START / STOP、实时结果</td></tr>
+  <tr><td><b>PROFILES</b></td><td>建产品、设判定门槛、填产品资料</td></tr>
+  <tr><td><b>BATCHES</b></td><td>建批次、查看批次包含的产品</td></tr>
+  <tr><td><b>HISTORY</b></td><td>查询和导出扫描记录</td></tr>
+  <tr><td><b>SETTINGS</b></td><td>CAMERA、PLC、FIXED FIELDS、ACCOUNTS、AUDIT LOG、LICENSE、DIAGNOSTICS、EXPORT TEMPLATES</td></tr>
+</table>
+<p>相机或 PLC 处于模拟模式时，界面会明确显示 <i>SIMULATED</i> 或 <i>FakeCamera / FakePLC</i>，此时不会连接真实设备。</p>
+
+<h2>3. 登录、账号与权限</h2>
+<p>工厂有两种账号：Factory admin 负责设置和管理，Operator 只做日常生产。</p>
+<table>
+  <tr><th>能做什么</th><th>Factory admin</th><th>Operator</th><th>未登录</th></tr>
+  <tr><td>查看 Console</td><td class="c">✓</td><td class="c">✓</td><td class="c">✓</td></tr>
+  <tr><td>生产：选产品和批次、锁定、START、STOP</td><td class="c">✓</td><td class="c">✓</td><td class="c">只能 STOP</td></tr>
+  <tr><td>查看 History</td><td class="c">✓</td><td class="c">✓</td><td class="c">—</td></tr>
+  <tr><td>导出 History</td><td class="c">✓</td><td class="c">需勾选 <i>Allow History export</i></td><td class="c">—</td></tr>
+  <tr><td>PROFILES、BATCHES 和 SETTINGS 下所有页面</td><td class="c">✓</td><td class="c">—</td><td class="c">—</td></tr>
+</table>
+<h3>登录规则</h3>
+<ul>
+  <li>点右上角的用户按钮，输入 <i>Username</i> 和 <i>Password</i>，点 <b>Log in</b>。</li>
+  <li>换班时点用户按钮 → <b>Switch user…</b>，生产不会停。<b>Change password…</b> 改自己的密码，<b>Log out</b> 退出（生产也不会停）。</li>
+  <li>密码 8–128 位。连续输错 5 次锁定 5 分钟。24 小时没有任何操作会自动退出。</li>
+</ul>
+<h3>管理员管理账号（SETTINGS › ACCOUNTS）</h3>
+<ol>
+  <li>在顶部栏选好 Factory。</li>
+  <li>新建：点 <b>New account…</b>，填写 <i>Username</i>、<i>Display name</i>、<i>Password</i>、<i>Confirm password</i>，点 <b>Save</b>。要能导出 History 就勾选 <i>Allow History export</i>。</li>
+  <li>修改：在列表选中账号，在右边修改后点 <b>Save changes</b>。取消勾选 <i>Active</i> 即停用；<b>Reset password…</b> 为忘记密码的操作员设新密码。</li>
+  <li><i>Record the logged-in operator with each scan</i>：勾选后每条扫描记录都带上当时登录的人。默认不勾选。</li>
+</ol>
+<p>管理员只能新建和修改 Operator。新增或修改 Factory admin 请联系供应商。<b>SETTINGS › AUDIT LOG</b> 记录登录、账号变更、开始和停止生产、设置修改和授权变更，记录不能删除或修改。</p>
+
+<h2>4. 产品设置（PROFILES）</h2>
+<p>每个产品必须先建好并设定判定门槛，才能用来生产。只有 Factory admin 能修改，生产进行中此页为只读。</p>
+<h3>新建产品</h3>
+<ol>
+  <li>在 <i>Create Product (in the selected Factory)</i> 填写 <i>Product code</i>（可以点这个框，用扫码枪扫产品条码自动填入）和 <i>Product name</i>。</li>
+  <li>点 <b>Create Product</b>。产品编码在同一工厂内不能重复。</li>
+</ol>
+<h3>判定门槛（Barcode Profile）</h3>
+<p>在列表选中产品，在 <i>Limits of the Product selected in the list</i> 填写两项，点 <b>Save as new version</b>：</p>
+<table>
+  <tr><th style="width:24%">项目</th><th>意思</th></tr>
+  <tr><td><i>Minimum Score</i></td><td>相机读码分数的下限。低于它判为不合格（LOW_SCORE）</td></tr>
+  <tr><td><i>Expected Count</i></td><td>相机应读到的字符数。少于它判为不合格（COUNT_TOO_SHORT）</td></tr>
+</table>
+<ul>
+  <li>每次保存都会生成一个新版本，旧版本保留在 <i>Profile versions</i> 列表中供查看。</li>
+  <li><b>没有默认值。</b>没设门槛的产品显示 <i>NO BARCODE PROFILE</i>，不能开始生产。</li>
+</ul>
+<h3>产品资料（Product details）</h3>
+<ul>
+  <li>可填写 Brand、Model、Type、Rating、Pack size 等资料，点 <b>Save details</b>。这些资料会随每条扫描记录保存，可用于导出。</li>
+  <li>可用 <b>Add title</b> 增加资料项，或重命名、停用已有资料项。停用后，以前的扫描记录保留原值。</li>
+  <li><i>Product barcode</i>：点这个框，用扫码枪扫产线上操作员会扫的条码（纸箱或产品上的），保存后在 Console 扫同一个条码就会自动选中这个产品。条码须为 4–64 个字符、不含空格，且不能与其他产品重复。</li>
+</ul>
+
+<h2>5. 批次（BATCHES）</h2>
+<ol>
+  <li>在 <i>Create Batch (in the selected Factory)</i> 填写 <i>Batch code</i>，点 <b>Create Batch</b>。</li>
+  <li>在列表选中批次，点 <b>Use on Console</b>，Console 上就会选中这个批次。</li>
+</ol>
+<ul>
+  <li>批次包含哪些产品不需要手动添加：在 Console 用某个产品开始生产时，这个产品会自动加入该批次，并显示在 <i>Products in this Batch</i>。</li>
+  <li>扫描记录按批次保存，以后可以在 History 按批次查询和导出。</li>
+</ul>
+
+<h2>6. 生产（CONSOLE）</h2>
+<h3>开始生产</h3>
+<ol>
+  <li>登录。未登录只能查看，不能操作（STOP 除外）。</li>
+  <li>在顶部栏选择 Factory。</li>
+  <li>选择 <b>Product</b>：从下拉列表选，或用扫码枪扫产品的 <i>Product barcode</i>，界面显示 <i>Product … selected by scanner</i>。</li>
+  <li>选择 <b>Batch</b>，或在 BATCHES 页点 <b>Use on Console</b>。</li>
+  <li>点 <b>LOCK</b> 锁定批次，按钮显示 <i>LOCKED · 批次号</i>。</li>
+  <li>按 <b>START</b>。软件先向后台核对产品、批次和门槛，通过后开始接收相机结果。</li>
+</ol>
+<div class="note">START 不会自动锁定批次。没锁定时会提示 <i>Lock Batch first</i>。按 START 被拒绝时，界面会写出原因，例如没选产品、没设门槛、没有授权。</div>
+<h3>生产中</h3>
+<ul>
+  <li><b>LIMITS</b> 显示当前产品的最低分数和期望字数。</li>
+  <li><b>LIVE RESULTS</b> 显示最新结果；下方 <i>Recent results</i> 按时间列出最近的扫描，点一行可看 <i>Scan details</i>。</li>
+  <li>生产中不能换产品或批次。</li>
+</ul>
+<h3>停止与换批次</h3>
+<ul>
+  <li>按 <b>STOP</b> 停止。STOP 任何时候都能按，不受登录和授权影响。停止后批次<b>仍然锁定</b>。</li>
+  <li>要换批次：停止后点锁定按钮选 <b>Unlock Batch</b> 并确认，再选新的批次。已有的扫描记录留在原批次下。</li>
+</ul>
+
+<h2>7. 看懂扫描结果与剔除</h2>
+<table>
+  <tr><th style="width:18%">结果</th><th>意思</th><th style="width:22%">是否剔除</th></tr>
+  <tr><td><b>PASS</b></td><td>合格：分数和字数都达到门槛，条码以前没出现过</td><td>不剔除</td></tr>
+  <tr><td><b>RED</b></td><td>不合格，原因见下表（可能同时有多个原因）</td><td>剔除</td></tr>
+  <tr><td><b>NO_READ</b></td><td>相机没有读到任何条码文字</td><td>软件不发剔除信号（由 PLC 自行处理）</td></tr>
+</table>
+<table>
+  <tr><th style="width:24%">RED 原因</th><th>意思</th></tr>
+  <tr><td><code>DUPLICATE</code></td><td>同样的条码文字以前已经记录过（在所有产品和批次中检查）</td></tr>
+  <tr><td><code>LOW_SCORE</code></td><td>分数低于 <i>Minimum Score</i></td></tr>
+  <tr><td><code>COUNT_TOO_SHORT</code></td><td>读到的字符数少于 <i>Expected Count</i></td></tr>
+</table>
+<h3>剔除信号的状态</h3>
+<table>
+  <tr><th style="width:24%">状态</th><th>意思</th></tr>
+  <tr><td><code>DISPATCHED</code></td><td>剔除信号已发给 PLC，PLC 驱动已确认收到。这不等于产品一定已被物理剔除，请现场确认</td></tr>
+  <tr><td><code>DISPATCH_FAILED</code></td><td>剔除信号没有发出（例如 PLC 未连接或写入条件不满足）。请人工检查该产品</td></tr>
+  <tr><td><code>UNCERTAIN</code></td><td>发送了但结果未知。为安全起见，<b>之后的剔除信号会暂停</b>，见下文</td></tr>
+</table>
+<div class="note">出现 <i>REJECT OUTPUT BLOCKED — UNCERTAIN WRITE</i> 时：先检查对应的产品和机器，确认安全后，在 Console 点 <b>Resume Reject output…</b> 并确认。恢复后只对新的扫描发剔除信号，<b>以前的信号不会重发</b>。<i>REJECT WARNINGS</i> 列出需要注意的剔除记录。</div>
+
+<h2>8. 扫描记录与导出（HISTORY）</h2>
+<p>保存全部扫描记录，只能查看，不能修改。登录后即可查看。</p>
+<ol>
+  <li>在 <i>Filters</i> 设定条件：Batch、Product、Result（PASS / RED / NO_READ）、Reason、<i>Barcode (exact)</i>（完整条码）、<i>Recorded from (UTC)</i>（起始时间），点 <b>Search</b>。</li>
+  <li>记录按最新在前排列，点 <b>Load more</b> 加载更多。</li>
+  <li>导出：选择 <i>Template</i>（导出模板），点 <b>Export…</b>，选择保存位置。<i>Standard</i> 是内置的完整 Excel 格式。</li>
+</ol>
+<ul>
+  <li>Factory admin，以及勾选了 <i>Allow History export</i> 的 Operator 才能导出。</li>
+  <li>CSV 文件用 Excel 打开时，长数字可能显示成科学计数法或丢掉开头的 0；文件本身保存的是原始文字。需要保留格式时请选 Excel（.xlsx）模板。</li>
+</ul>
+
+<h2>9. 设置（SETTINGS）</h2>
+<p>以下页面只有 Factory admin 能打开。相机和 PLC 设置只能在<b>停止生产</b>时修改。</p>
+<table>
+  <tr><th style="width:20%">页面</th><th>内容</th><th style="width:24%">何时生效</th></tr>
+  <tr><td><b>CAMERA</b></td><td>相机（SICK TCP）的 IP 地址和端口。<b>Test connection</b> 可测试连接；<b>Save and apply</b> 保存。下方可显示相机实时画面（LIVE VIEW）</td><td>立即生效；开始生产时才连接相机</td></tr>
+  <tr><td><b>PLC</b></td><td>MX Component 逻辑站号、剔除信号地址（M 位）、信号方式（OnOnly 或 Pulse）。页面下方列出剔除写入的各项条件</td><td><b>重启软件后</b>生效</td></tr>
+  <tr><td><b>FIXED FIELDS</b></td><td>固定字段：为工厂或产品设定固定值（例如生产线号），随每条扫描记录保存，可用于导出</td><td>保存后用于之后的扫描</td></tr>
+  <tr><td><b>EXPORT TEMPLATES</b></td><td>导出模板：选择哪些列、列标题、时区和文件格式（CSV 或 Excel）。只影响导出文件，不改记录</td><td>立即</td></tr>
+  <tr><td><b>ACCOUNTS</b> / <b>AUDIT LOG</b></td><td>账号管理和操作记录，见第 3 节</td><td>—</td></tr>
+  <tr><td><b>LICENSE</b></td><td>授权，见第 10 节</td><td>—</td></tr>
+  <tr><td><b>DIAGNOSTICS</b></td><td>查看后台和工位状态；<b>Export diagnostics…</b> 导出诊断文件（ZIP），出问题时发给供应商</td><td>—</td></tr>
+</table>
+<div class="note"><b>PLC 页的 PLC Test</b> 会向真实 PLC 写入信号，仅供工程师调试使用。使用前须得到现场人员同意，并确认机器处于安全状态。剔除信号的工程设置由 PLC 工程师通过管理命令完成，界面上只读显示。</div>
+
+<h2>10. 授权</h2>
+<p>没有有效授权时不能按 START；生产中途到期不会停止，STOP 始终可用。</p>
+<ol>
+  <li>用 Factory admin 登录，打开 <b>SETTINGS › LICENSE</b>。</li>
+  <li>点 <b>Copy Machine ID</b>，把 Machine ID（格式 <code>XXXX-XXXX-XXXX-XXXX</code>）发给供应商。</li>
+  <li>收到授权码后，粘贴到 <i>Enter a license key</i>，点 <b>Apply key</b>。页面显示到期时间（<i>Expires</i>）和剩余时间（<i>Time remaining</i>）。</li>
+</ol>
+<ul>
+  <li>剩余不到 3 天时，顶部出现黄色提醒。续费时新授权码的时长接着原到期日往后加。</li>
+  <li>每个授权码只能用一次，须在供应商告知的日期前（生成后 14 天内）输入。</li>
+  <li>授权码绑定这台电脑。换电脑、重装 Windows 后需要新的授权码。</li>
+  <li><b>不要把电脑时间往回调。</b>往回调超过 24 小时会显示 <i>The computer's clock was set back</i>，START 被拦住，改回正确时间即可恢复。</li>
+</ul>
+
+<h2>11. 常见问题</h2>
+<table>
+  <tr><th style="width:32%">问题</th><th>怎么做</th></tr>
+  <tr><td>按 START 被拒绝</td><td>看界面上的原因：未登录、未选产品或批次、未锁定、产品没设门槛（<i>NO BARCODE PROFILE</i>）、没有授权</td></tr>
+  <tr><td>扫码枪扫到 <i>Unknown product code</i></td><td>这个条码还没设为任何产品的 Product barcode 或 Product code。请管理员在 PROFILES 设置</td></tr>
+  <tr><td>大量 DUPLICATE</td><td>同一个条码被重复读到。检查相机是否对同一件产品读了多次，或产品条码本身是否重复</td></tr>
+  <tr><td>大量 LOW_SCORE / COUNT_TOO_SHORT</td><td>检查相机对焦、光线和条码印刷质量；确认 PROFILES 里的门槛是否合适</td></tr>
+  <tr><td>RED 显示 <code>DISPATCH_FAILED</code></td><td>剔除信号没发出，请人工处理该产品，并检查 SETTINGS › PLC 页列出的写入条件</td></tr>
+  <tr><td>出现 <i>REJECT OUTPUT BLOCKED</i></td><td>检查产品和机器后，在 Console 点 <b>Resume Reject output…</b></td></tr>
+  <tr><td>相机连不上</td><td>在 SETTINGS › CAMERA 核对 IP 和端口，点 <b>Test connection</b>；检查网线和相机电源</td></tr>
+  <tr><td>账号被锁定</td><td>等 5 分钟再登录，或由管理员在安装目录运行 <code>Manage-SmartTrack.cmd -Kind production account-unlock --username &lt;用户名&gt;</code></td></tr>
+  <tr><td>操作员忘记密码</td><td>管理员在 SETTINGS › ACCOUNTS 选中该账号 → <b>Reset password…</b></td></tr>
+  <tr><td>管理员忘记密码</td><td>联系供应商</td></tr>
+  <tr><td>提示数据库服务未运行</td><td>重启电脑；仍不行请电脑管理员检查服务 SmartTrackV2-PostgreSQL</td></tr>
+  <tr><td>提示“已由其他 Windows 账户完成初始化”</td><td>改用最初设置的 Windows 账户登录</td></tr>
+  <tr><td>需要供应商协助</td><td>在 SETTINGS › DIAGNOSTICS 点 <b>Export diagnostics…</b>，把生成的 ZIP 文件发给供应商</td></tr>
+  <tr><td>升级 / 卸载</td><td>升级：运行新版安装程序，数据、账号和授权保留。卸载：控制面板 → 程序 → Smart Track V2，数据库文件默认保留在 <code>C:\ProgramData\SmartTrackV2</code></td></tr>
+</table>
+
+<p class="contact">供应商联系方式：________________________________</p>
+</body>
+</html>

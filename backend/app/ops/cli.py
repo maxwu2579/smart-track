@@ -14,7 +14,6 @@ instance folder only: never from the environment, `.env` or a command line secre
     station-revoke   revoke the station's credential; --disable also disables the station
     station-list     list stations (never a credential)
     history-setting  turn History recording on or off
-    account-super-set create or reset SUPER (JSON on stdin)
     account-add      create a Factory account (JSON on stdin)
     account-list     list accounts without credential material
     account-unlock   clear a user's login lock
@@ -517,15 +516,6 @@ def _account_input():
         raise InstanceRefused("account input must be one JSON object on stdin") from None
 
 
-def cmd_account_super_set(args):
-    from app.application import accounts
-    body = _account_input()
-    def run(instance, database):
-        accounts.management_super_set(database, body.get("username"), body.get("password"))
-        print("OK SUPER account set")
-    _with_database(args, run)
-
-
 def cmd_account_add(args):
     from app.application import accounts
     from app.infrastructure.models import Factory
@@ -780,7 +770,6 @@ def main(argv: list[str] | None = None) -> int:
 
     commands.add_parser("station-list").set_defaults(run=cmd_station_list)
 
-    commands.add_parser("account-super-set").set_defaults(run=cmd_account_super_set)
     account_add = commands.add_parser("account-add")
     account_add.add_argument("--factory-code", required=True)
     account_add.add_argument("--role", choices=["FACTORY_ADMIN", "OPERATOR"], required=True)

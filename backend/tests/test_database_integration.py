@@ -282,6 +282,8 @@ TABLES_1_1G_M2 = {"custom_fields", "custom_field_versions"}
 ALL_TABLES = TABLES_1_1B | TABLES_1_1C | TABLES_1_1D | TABLES_1_1E | TABLES_1_1G_M1 | TABLES_1_1G_M2
 # Revision 0009 (stations). ALL_TABLES keeps meaning "every table up to 0008".
 TABLES_0009 = {"stations", "station_credentials"}
+# Revisions 0010-0014 (export templates, accounts and audit, operator recording, license).
+TABLES_0014 = {"export_templates", "user_accounts", "user_sessions", "audit_events", "license_keys", "license_state"}
 
 
 def test_migrations_apply_and_revert(database: Database) -> None:
@@ -300,7 +302,7 @@ def test_migrations_apply_and_revert(database: Database) -> None:
             return list(session.execute(text("SELECT version_num FROM alembic_version")).scalars())
 
     before = default_schema_tables()
-    if before & ({"alembic_version"} | ALL_TABLES | TABLES_0009):
+    if before & ({"alembic_version"} | ALL_TABLES | TABLES_0009 | TABLES_0014):
         pytest.fail(
             "Refusing to run: the test database already holds migration history or"
             " application tables. It is not a clean test database.",
@@ -309,8 +311,8 @@ def test_migrations_apply_and_revert(database: Database) -> None:
 
     try:
         command.upgrade(alembic_config(settings), "head")
-        assert applied_revisions() == ["0009"]
-        assert default_schema_tables() - before == {"alembic_version"} | ALL_TABLES | TABLES_0009
+        assert applied_revisions() == ["0014"]
+        assert default_schema_tables() - before == {"alembic_version"} | ALL_TABLES | TABLES_0009 | TABLES_0014
 
         # The models and the migration describe the same schema.
         with database.engine.connect() as connection:
@@ -331,6 +333,11 @@ def test_migrations_apply_and_revert(database: Database) -> None:
                 )
 
         assert len(history_indexes()) == 4
+
+        # Back to 0009: the tables of 0010-0014 are gone, the station tables remain.
+        command.downgrade(alembic_config(settings), "0009")
+        assert applied_revisions() == ["0009"]
+        assert default_schema_tables() - before == {"alembic_version"} | ALL_TABLES | TABLES_0009
 
         # One step back: the station tables and event_receipts.station_id are gone (0009).
         command.downgrade(alembic_config(settings), "0008")
@@ -421,7 +428,7 @@ def test_migrations_apply_and_revert(database: Database) -> None:
 
         # And forward again, from the baseline.
         command.upgrade(alembic_config(settings), "head")
-        assert default_schema_tables() - before == {"alembic_version"} | ALL_TABLES | TABLES_0009
+        assert default_schema_tables() - before == {"alembic_version"} | ALL_TABLES | TABLES_0009 | TABLES_0014
 
         command.downgrade(alembic_config(settings), "base")
         assert applied_revisions() == []
