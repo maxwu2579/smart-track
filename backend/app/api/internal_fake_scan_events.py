@@ -105,6 +105,9 @@ class ScanEventCreate(_Request):
     # contract (positions, names, codes, limits) is app.domain.camera_fields.
     camera_fields: list[CameraFieldItem] | None = Field(default=None, max_length=32)
     camera_field_issues: list[CameraFieldIssueItem] | None = Field(default=None, max_length=32)
+    # The last 7 digits of the 20-digit carton barcode the Batch was selected with, when it was (Leschaco).
+    # Scan-time context like the operator: stored with the History row, not part of the fingerprint.
+    carton_extra: StrictStr | None = Field(default=None, pattern=r"^[0-9]{7}$")
 
     @field_validator("camera_score", mode="before")
     @classmethod
@@ -191,10 +194,10 @@ def process_scan_event(
 ) -> Any:
     # Safe to repeat: 201 when the event is new, 200 with the original outcome
     # when it was recorded before.
-    event = ScanEvent.create(**body.model_dump())
+    event = ScanEvent.create(**body.model_dump(exclude={"carton_extra"}))
     operator = accounts.optional_scan_operator(database, request.headers.get("X-SmartTrack-Session"))
     try:
-        processed = scan_events.process_scan_event(database, event, operator=operator)
+        processed = scan_events.process_scan_event(database, event, operator=operator, carton_extra=body.carton_extra)
     except DatabaseCommitOutcomeUnknownError as exc:
         logger.error(
             "Database commit outcome is unknown",

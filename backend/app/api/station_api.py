@@ -81,11 +81,12 @@ def process_scan_event(
             "This backend records real scans only. A FakeCamera or test-bench scan was refused; nothing was recorded.",
             error_code="synthetic_scan_refused",
         )
-    event = ScanEvent.create(**body.model_dump(exclude={"scan_source"}))
+    event = ScanEvent.create(**body.model_dump(exclude={"scan_source", "carton_extra"}))
     operator = accounts.optional_scan_operator(database, request.headers.get("X-SmartTrack-Session"), station)
     try:
         processed = scan_events.process_scan_event(
-            database, event, station_id=station.station_id, factory_id=station.factory_id, operator=operator
+            database, event, station_id=station.station_id, factory_id=station.factory_id, operator=operator,
+            carton_extra=body.carton_extra,
         )
     except DatabaseCommitOutcomeUnknownError as exc:
         logger.error(

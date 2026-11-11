@@ -132,6 +132,7 @@ public sealed class ProductionConsole
     private FactoryResponse? _factory;
     private ProductResponse? _product;
     private BatchResponse? _batch;
+    private (Guid BatchId, string Extra)? _carton;
     private BarcodeProfileVersionResponse? _profile;
     private ProfileState _profileState = ProfileState.None;
     private string _profileMessage = "";
@@ -593,6 +594,10 @@ public sealed class ProductionConsole
             // A Batch selection invalidates nothing that is being read: the
             // lists and the limits belong to the Factory and the Product.
             _batch = batch;
+            if (batch?.Id != _carton?.BatchId)
+            {
+                _carton = null;
+            }
         }
 
         return Notify(ConsoleResult.Done());
@@ -627,9 +632,42 @@ public sealed class ProductionConsole
         return Notify(ConsoleResult.Done("Batch selection locked in this window."));
     }
 
+    /// <summary>
+    /// The carton barcode the selected Batch came from (Leschaco): its last 7 digits are sent with every scan of
+    /// that Batch. Forgotten as soon as another Batch (or Factory) is selected.
+    /// </summary>
+    public ConsoleResult SetCarton(Guid batchId, string extra)
+    {
+        if (extra is not { Length: 7 } || !extra.All(char.IsAsciiDigit))
+        {
+            return ConsoleResult.Refused("The carton digits are not valid.");
+        }
+
+        lock (_gate)
+        {
+            if (_batch?.Id != batchId)
+            {
+                return ConsoleResult.Refused("The Batch changed.");
+            }
+
+            _carton = (batchId, extra);
+        }
+
+        return Notify(ConsoleResult.Done());
+    }
+
+    /// <summary>The last 7 digits of the carton the selected Batch came from, or null.</summary>
+    public string? CartonExtra { get { lock (_gate) { return CartonExtraLocked(); } } }
+
+    private string? CartonExtraLocked() => _carton is { } carton && carton.BatchId == _batch?.Id ? carton.Extra : null;
+
+    /// <summary>Raised after a Batch was unlocked, with its Factory and Batch (the automatic export queues it).</summary>
+    public event EventHandler<(Guid FactoryId, Guid BatchId)>? BatchUnlocked;
+
     /// <param name="confirmed">The operator's explicit confirmation. Without it nothing is unlocked.</param>
     public ConsoleResult UnlockBatch(bool confirmed)
     {
+        (Guid FactoryId, Guid BatchId)? unlocked = null;
         lock (_gate)
         {
             if (_running || _starting)
@@ -648,9 +686,27 @@ public sealed class ProductionConsole
             }
 
             _locked = false;
+            if (_factory is not null && _batch is not null)
+            {
+                unlocked = (_factory.Id, _batch.Id);
+            }
         }
 
-        return Notify(ConsoleResult.Done("Batch selection unlocked."));
+        var result = Notify(ConsoleResult.Done("Batch selection unlocked."));
+        if (unlocked is { } done)
+        {
+            try
+            {
+                BatchUnlocked?.Invoke(this, done);
+            }
+            catch (Exception ex)
+            {
+                // A subscriber (the export request) never changes the unlock.
+                _logger.LogWarning("Batch unlocked handler failed: {Type}", ex.GetType().Name);
+            }
+        }
+
+        return result;
     }
 
     // --- Start and Stop -----------------------------------------------------------
@@ -826,7 +882,7 @@ public sealed class ProductionConsole
             }
 
             var observation = camera.EmitScan(
-                new FakeTestContext(_product.Id, _batch.Id), barcode, cameraScore, cameraCount);
+                new FakeTestContext(_product.Id, _batch.Id), barcode, cameraScore, cameraCount) with { CartonExtra = CartonExtraLocked() };
             return new(observation, _session, _product, _batch, _profile);
         }
     }
@@ -857,7 +913,7 @@ public sealed class ProductionConsole
             }
             else
             {
-                emission = new(new(emitted.Observation!, _session, _product, _batch, _profile), null);
+                emission = new(new(emitted.Observation! with { CartonExtra = CartonExtraLocked() }, _session, _product, _batch, _profile), null);
             }
         }
 
@@ -904,7 +960,7 @@ public sealed class ProductionConsole
             }
             else
             {
-                emission = new(new(emitted.Observation!, _session, _product, _batch, _profile), null);
+                emission = new(new(emitted.Observation! with { CartonExtra = CartonExtraLocked() }, _session, _product, _batch, _profile), null);
             }
         }
 
@@ -1071,6 +1127,7 @@ public sealed class ProductionConsole
         _batches = [];
         _product = null;
         _batch = null;
+        _carton = null;
         _profile = null;
         _profileState = ProfileState.None;
         _profileMessage = "";

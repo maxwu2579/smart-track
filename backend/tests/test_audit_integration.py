@@ -68,6 +68,39 @@ def test_invalid_reports_do_not_write_or_echo_secrets(setup, make_app):
         assert count(database) == original
 
 
+def test_product_switched_report_is_recorded(setup, make_app):
+    database, factory, *_ = setup
+    client, station = _production_client(setup, make_app)
+    with client:
+        for unlocked in (False, True):
+            details = {"from_product_code": "P-OLD", "to_product_code": "P-NEW",
+                       "batch_code": "B-1", "unlocked": unlocked}
+            assert client.post("/api/v1/audit-events", headers=station,
+                json={"factory_id": str(factory.id), "action": "product_switched", "details": details}).status_code == 204
+    with database.session() as session:
+        events = session.scalars(select(AuditEvent).where(AuditEvent.action == "product_switched")).all()
+        assert len(events) == 2
+        assert {event.details["unlocked"] for event in events} == {False, True}
+        assert all(event.details["from_product_code"] == "P-OLD"
+                   and event.details["to_product_code"] == "P-NEW"
+                   and event.details["batch_code"] == "B-1" for event in events)
+
+
+def test_product_switched_invalid_details_are_refused(setup, make_app):
+    database, factory, *_ = setup
+    client, station = _production_client(setup, make_app)
+    with client:
+        original = count(database)
+        valid = {"from_product_code": "P-OLD", "to_product_code": "P-NEW", "unlocked": False}
+        cases = [{key: value for key, value in valid.items() if key != required}
+                 for required in ("from_product_code", "to_product_code")]
+        cases.extend({**valid, "unlocked": value} for value in (0, 1, "true", None, [], {}))
+        for details in cases:
+            assert client.post("/api/v1/audit-events", headers=station,
+                json={"factory_id": str(factory.id), "action": "product_switched", "details": details}).status_code == 422
+        assert count(database) == original
+
+
 def test_factory_scope_and_dev_missing_factory(setup, make_app):
     database, factory, other, *_ = setup
     client, station = _production_client(setup, make_app)

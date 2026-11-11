@@ -22,6 +22,8 @@ public sealed record ExportTemplateDelete;
 public sealed class ExportTemplateDraft
 {
     public static readonly string[] CoreSources = ["recorded_at", "captured_at", "factory", "product", "product_name", "batch", "barcode", "camera_score", "camera_count", "score_threshold", "expected_count", "profile_version", "result", "reasons", "reject_status", "event_id"];
+    /// <summary>The scan-time SAP snapshot (Leschaco): valid template columns, not in a new template by default.</summary>
+    public static readonly string[] SapSources = ["sap_code", "dn_number", "customer", "carton_extra"];
     public string Name { get; set; } = "";
     public int UtcOffsetMinutes { get; set; } = 480;
     public string FileFormat { get; set; } = "xlsx";
@@ -41,7 +43,7 @@ public sealed class ExportTemplateDraft
 
     public static bool ValidSource(string source)
     {
-        if (CoreSources.Contains(source, StringComparer.Ordinal))
+        if (CoreSources.Contains(source, StringComparer.Ordinal) || SapSources.Contains(source, StringComparer.Ordinal))
         {
             return true;
         }

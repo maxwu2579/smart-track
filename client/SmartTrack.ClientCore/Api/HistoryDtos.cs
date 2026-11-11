@@ -53,6 +53,11 @@ public sealed record HistoryScanView
     public string? BatchCode { get; init; }
     public required string Barcode { get; init; }
     public string? Operator { get; init; }
+    /// <summary>Scan-time snapshot (Leschaco): null when the Product code is not a SAP code, or nothing was mapped.</summary>
+    public string? SapCode { get; init; }
+    public string? DnNumber { get; init; }
+    public string? Customer { get; init; }
+    public string? CartonExtra { get; init; }
     /// <summary>Text with the stored scale ("85.50"). Never parsed into a number for display.</summary>
     public required string CameraScore { get; init; }
     public required int CameraCount { get; init; }

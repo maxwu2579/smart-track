@@ -212,6 +212,8 @@ internal static class Program
         builder.Services.AddTransient<AccountsView>();
         builder.Services.AddTransient<AuditLogView>();
         builder.Services.AddTransient<LicenseView>();
+        builder.Services.AddTransient<SapMappingsView>();
+        builder.Services.AddTransient<ProductionDataView>();
         builder.Services.AddTransient<CameraSettingsView>();
         builder.Services.AddTransient<MainForm>();
         return builder.Build();

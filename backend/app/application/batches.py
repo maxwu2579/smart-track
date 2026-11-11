@@ -15,10 +15,12 @@ A Batch has no effect on Barcode uniqueness, which is database-wide.
 
 import uuid
 from collections.abc import Sequence
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
+from app.application.accounts import record_audit
 from app.application.product_configuration import (
     FactoryNotFoundError,
     ProductNotFoundError,
@@ -41,6 +43,16 @@ class BatchNotFoundError(BatchError):
 class ProductFactoryMismatchError(BatchError):
     def __init__(self) -> None:
         super().__init__("The product belongs to a different factory than the batch.")
+
+
+class BatchProductMismatchError(BatchError):
+    def __init__(self) -> None:
+        super().__init__("The batch belongs to another product.")
+
+
+class InvalidCartonBatchError(BatchError):
+    def __init__(self) -> None:
+        super().__init__("A carton batch number is seven digits.")
 
 
 # --- Batch -----------------------------------------------------------------
@@ -111,6 +123,43 @@ def add_product_to_batch(
         association = session.get(BatchProduct, (batch_id, product_id))
         assert association is not None
     return association, created is not None
+
+
+def batch_for_carton(database: Database, *, product_id: uuid.UUID, batch_code: str, actor: Any = None,
+                     station: Any = None) -> tuple[Batch, bool]:
+    """The Batch a scanned carton names for its Product: created (and audited) when the Factory has none.
+
+    A carton barcode is SAP code (6) + batch number (7) + 7 more digits. Any signed-in user may call this,
+    which is the only way an operator creates a Batch. The Batch is associated with the Product; a Batch
+    of that code already associated with other Products only is refused (BatchProductMismatchError).
+    Returns the Batch and whether this call created it.
+    """
+    if not (isinstance(batch_code, str) and len(batch_code) == 7 and batch_code.isascii() and batch_code.isdigit()):
+        raise InvalidCartonBatchError()
+    with database.transaction() as session:
+        product = session.get(Product, product_id)
+        if product is None:
+            raise ProductNotFoundError()
+        created_id = session.execute(
+            insert(Batch).values(id=uuid.uuid4(), factory_id=product.factory_id, code=batch_code)
+            .on_conflict_do_nothing(index_elements=["factory_id", "code"]).returning(Batch.id)
+        ).scalar_one_or_none()
+        batch = session.scalars(select(Batch).where(Batch.factory_id == product.factory_id, Batch.code == batch_code)
+                                .with_for_update()).one()
+        linked = set(session.scalars(select(BatchProduct.product_id).where(BatchProduct.batch_id == batch.id)))
+        if linked and product.id not in linked:
+            raise BatchProductMismatchError()
+        if product.id not in linked:
+            session.execute(insert(BatchProduct).values(batch_id=batch.id, product_id=product.id,
+                                                        factory_id=product.factory_id)
+                            .on_conflict_do_nothing(index_elements=["batch_id", "product_id"]))
+        if created_id is not None:
+            record_audit(session, "batch_created_by_carton", actor=actor, station=station,
+                         factory_id=product.factory_id,
+                         details={"batch_code": batch_code, "product_code": product.code})
+        session.flush()
+        session.expunge(batch)
+    return batch, created_id is not None
 
 
 def list_batch_products(database: Database, batch_id: uuid.UUID) -> Sequence[Product]:

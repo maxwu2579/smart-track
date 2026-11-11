@@ -235,6 +235,11 @@ def test_new_tables_have_exactly_the_reviewed_constraints_and_no_index(
         ("scan_history", "ck_scan_history_fixed_fields_is_array", "c"),
         # Revision 0013: the recorded operator refers to an account.
         ("scan_history", "fk_scan_history_operator_user_id_user_accounts", "f"),
+        # Revision 0016: the scan-time SAP snapshot.
+        ("scan_history", "ck_scan_history_sap_code", "c"),
+        ("scan_history", "ck_scan_history_dn_number", "c"),
+        ("scan_history", "ck_scan_history_customer", "c"),
+        ("scan_history", "ck_scan_history_carton_extra", "c"),
         ("history_setting_changes", "pk_history_setting_changes", "p"),
     }
     # H6: the operational records keep only their primary keys: nothing indexes a

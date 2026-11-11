@@ -39,7 +39,7 @@ from app.application.batches import BatchNotFoundError
 from app.application.history import HistoryColumn, HistoryFilters, HistoryScan, StoredHistoryShapeError
 from app.application.product_configuration import ProductNotFoundError
 from app.domain.scan_event import RejectState
-from app.domain.export_templates import CORE_SOURCES, NUMERIC_SOURCES
+from app.domain.export_templates import CORE_SOURCES
 from app.infrastructure.database import Database
 from app.infrastructure.models import Batch, BatchFieldCatalog, Factory, Product
 
@@ -150,21 +150,32 @@ def core_values(scan: HistoryScan) -> dict[str, str | int]:
     )
     result = dict(zip((key for key in CORE_SOURCES if key != "operator"), values, strict=True))
     result["operator"] = scan.operator or ""
+    # SAP columns for templates and automatic CSV exports. Empty without a scan-time SAP snapshot.
+    result["sap_code"] = scan.sap_code or ""
+    result["dn_number"] = scan.dn_number or ""
+    result["customer"] = scan.customer or ""
+    result["carton_extra"] = scan.carton_extra or ""
     return result
 
 
-def scan_row(sheet: WriteOnlyWorksheet, scan: HistoryScan, include_operator: bool = False) -> list[WriteOnlyCell]:
+def row_values(scan: HistoryScan, include_operator: bool = False) -> list[str | int]:
+    """Recorded History values in header order, shared by Excel and automatic CSV exports."""
     values = core_values(scan)
-    cells = [number_cell(sheet, values[key]) if key in NUMERIC_SOURCES else text_cell(sheet, values[key]) for key in CORE_SOURCES if key not in ("operator", "event_id")]
+    cells = [values[key] for key in CORE_SOURCES if key not in ("operator", "event_id")]
     if include_operator:
-        cells.append(text_cell(sheet, scan.operator or MISSING))
+        cells.append(scan.operator or MISSING)
     cells.extend(
-        text_cell(sheet, value.value if value.present and value.value is not None else MISSING)
+        value.value if value.present and value.value is not None else MISSING
         for value in scan.column_values
     )
-    cells.append(text_cell(sheet, aggregate_text(scan)))
-    cells.append(text_cell(sheet, values["event_id"]))
+    cells.append(aggregate_text(scan))
+    cells.append(values["event_id"])
     return cells
+
+
+def scan_row(sheet: WriteOnlyWorksheet, scan: HistoryScan, include_operator: bool = False) -> list[WriteOnlyCell]:
+    return [number_cell(sheet, value) if isinstance(value, int) else text_cell(sheet, value)
+            for value in row_values(scan, include_operator)]
 
 
 def _describe(filters: HistoryFilters) -> list[tuple[str, str]]:

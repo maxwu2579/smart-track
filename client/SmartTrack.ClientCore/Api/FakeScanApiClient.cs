@@ -121,7 +121,9 @@ public sealed class FakeScanApiClient(
                     : null,
                 // The station API only: whether a real camera read it. A synthetic scan is refused by a
                 // production backend. The internal Fake endpoints do not take the member.
-                _options.StationApiEnabled ? (observation.Synthetic ? "FAKE" : "CAMERA") : null),
+                _options.StationApiEnabled ? (observation.Synthetic ? "FAKE" : "CAMERA") : null,
+                // Both the station API and the internal Fake endpoints take it (scan-time context, not content).
+                observation.CartonExtra),
             Json);
         return SendAsync<ScanEventResponse>(HttpMethod.Post, $"{BusinessPath}/scan-events", body, cancellationToken);
     }
@@ -444,7 +446,9 @@ public sealed class FakeScanApiClient(
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         IReadOnlyList<CameraFieldIssueBody>? CameraFieldIssues,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        string? ScanSource);
+        string? ScanSource,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? CartonExtra);
 
     private sealed record CameraFieldBody(int Position, string Name, string Value);
 

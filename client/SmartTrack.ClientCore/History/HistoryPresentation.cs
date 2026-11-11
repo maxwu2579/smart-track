@@ -26,6 +26,8 @@ public static class HistoryPresentation
     [
         "Recorded (UTC)", "Captured (UTC)", "Factory", "Product", "Batch", "Barcode", "Camera Score", "Camera Count",
         "Score Threshold", "Expected Count", "Result", "Reasons", "Reject Request Status", "Operator",
+        // The scan-time SAP snapshot (Leschaco); "—" for a Product whose code is not a SAP code.
+        "SAP", "DN", "Customer", "Carton extra",
     ];
 
     public static string Time(DateTimeOffset value) =>
@@ -103,6 +105,7 @@ public static class HistoryPresentation
         scan.Barcode, scan.CameraScore, scan.CameraCount.ToString(CultureInfo.InvariantCulture), scan.ScoreThreshold,
         scan.ExpectedCameraCount.ToString(CultureInfo.InvariantCulture), Result(scan.Result), Reasons(scan.Reasons),
         RejectStatus(scan.RejectRequestState), scan.Operator ?? Missing,
+        scan.SapCode ?? Missing, scan.DnNumber ?? Missing, scan.Customer ?? Missing, scan.CartonExtra ?? Missing,
         .. scan.ColumnValues.Select(Cell),
         string.Join(" ", new[] { Aggregate(scan.OtherFields), Issues(scan) }.Where(t => t.Length > 0)),
     ];

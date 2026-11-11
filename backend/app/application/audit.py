@@ -37,12 +37,19 @@ def _session_number(value: object) -> bool:
 _SCHEMAS: dict[str, dict[str, Callable[[object], bool]]] = {
     "production_started": {"product_code": _code, "batch_code": _code, "session": _session_number},
     "production_stopped": {"product_code": _code, "batch_code": _code, "session": _session_number},
+    "product_switched": {
+        "from_product_code": _code, "to_product_code": _code, "batch_code": _code,
+        "unlocked": lambda value: type(value) is bool,
+    },
     "settings_changed": {
         "area": lambda value: value in _SETTING_AREAS,
         "fields": lambda value: isinstance(value, str) and len(value) <= 300 and _FIELD_NAMES.fullmatch(value) is not None,
     },
 }
-_REQUIRED = {"settings_changed": frozenset({"area"})}
+_REQUIRED = {
+    "settings_changed": frozenset({"area"}),
+    "product_switched": frozenset({"from_product_code", "to_product_code"}),
+}
 
 
 def validate_report(action: str, details: dict[str, Any], secrets: tuple[str, ...]) -> None:

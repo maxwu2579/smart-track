@@ -95,6 +95,7 @@ public partial class MainForm : Form
         _userButton.Text = user is null ? "LOG IN" : $"{user.DisplayName} ▾";
         _tips.SetToolTip(_userButton, user is null ? "Log in" : RoleText(user.Role));
         _benchButton.Visible = _testEntry && CanOpenPage("bench");
+        _settingsView.SetTabVisible("production-data", CanOpenPage("production-data"));
         _railLayout = "";
         LayoutNav();
         LayoutRail();
@@ -220,7 +221,9 @@ public partial class MainForm : Form
         AuditLogView? auditLogView = null,
         AuditReporter? auditReporter = null,
         LicenseView? licenseView = null,
-        LicenseMonitor? licenseMonitor = null)
+        LicenseMonitor? licenseMonitor = null,
+        SapMappingsView? sapMappingsView = null,
+        ProductionDataView? productionDataView = null)
     {
         _healthClient = healthClient;
         _logStatus = logStatus;
@@ -284,6 +287,15 @@ public partial class MainForm : Form
         if (exportTemplatesView is not null)
         {
             _settingsView.Add("export-templates", "EXPORT TEMPLATES", exportTemplatesView);
+        }
+        if (sapMappingsView is not null)
+        {
+            _settingsView.Add("sap-mappings", "SAP MAPPINGS", sapMappingsView);
+        }
+        if (productionDataView is not null)
+        {
+            // SUPER only: the tab is hidden for every other role (RenderUser).
+            _settingsView.Add("production-data", "PRODUCTION DATA", productionDataView);
         }
         AddPage("settings", "SETTINGS", _settingsView);
         if (_testEntry)

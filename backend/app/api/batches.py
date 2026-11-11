@@ -172,10 +172,39 @@ def list_product_batches(product_id: uuid.UUID, database: Database = Depends(get
 
 # --- errors ----------------------------------------------------------------
 
+class CartonBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    batch_code: StrictStr
+
+
+class CartonBatchResponse(BatchResponse):
+    created: bool
+
+
+@router.post(
+    "/products/{product_id}/carton-batch",
+    response_model=CartonBatchResponse,
+    responses={**_NOT_FOUND, **_CONFLICT, **_UNAVAILABLE},
+)
+def batch_for_carton(product_id: uuid.UUID, body: CartonBatch, request: Request,
+                     database: Database = Depends(get_database)) -> Any:
+    """The Batch of a scanned carton for this Product, created when missing (any signed-in user)."""
+    batch, created = use_cases.batch_for_carton(
+        database, product_id=product_id, batch_code=body.batch_code,
+        actor=getattr(request.state, "user", None), station=getattr(request.state, "station", None))
+    if created:
+        logger.info("Batch created from a carton scan", extra={"fields": {"batch_id": str(batch.id)}})
+    return CartonBatchResponse(id=batch.id, factory_id=batch.factory_id, code=batch.code,
+                               created_at=batch.created_at, created=created)
+
+
 # Exception type -> (HTTP status, error code or None for the standard one).
 _ERRORS: dict[type[use_cases.BatchError], tuple[int, str | None]] = {
     use_cases.BatchNotFoundError: (404, None),
     use_cases.ProductFactoryMismatchError: (409, "product_factory_mismatch"),
+    use_cases.BatchProductMismatchError: (409, "batch_product_mismatch"),
+    use_cases.InvalidCartonBatchError: (422, "invalid_carton_batch"),
 }
 
 

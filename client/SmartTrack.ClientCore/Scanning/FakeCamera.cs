@@ -41,6 +41,12 @@ public sealed record ScanObservation(
     /// (the Reject time window). Null when unknown. <see cref="CapturedAt"/> stays the recorded time.
     /// </summary>
     public long? CapturedTimestamp { get; init; }
+
+    /// <summary>
+    /// The last 7 digits of the 20-digit carton barcode the Batch was selected with (Leschaco), or null. Scan-time
+    /// context like the operator: stored with the History row, not part of the event's content.
+    /// </summary>
+    public string? CartonExtra { get; init; }
 }
 
 /// <summary>A Camera line turned into a scan, or into an input fault (never both).</summary>

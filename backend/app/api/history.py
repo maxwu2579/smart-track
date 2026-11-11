@@ -102,6 +102,11 @@ class HistoryScanResponse(_Response):
     # Exactly as stored; empty for a NO_READ.
     barcode: str
     operator: str | None
+    # Scan-time snapshot (revision 0016); null when the Product code is not a SAP code or nothing was mapped.
+    sap_code: str | None = None
+    dn_number: str | None = None
+    customer: str | None = None
+    carton_extra: str | None = None
     # Text, scale as stored: "85.50" stays "85.50".
     camera_score: str
     camera_count: int

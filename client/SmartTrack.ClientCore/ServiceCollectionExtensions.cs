@@ -78,6 +78,15 @@ public static class ServiceCollectionExtensions
             .AddHttpMessageHandler<StationCredentialHandler>()
             .AddHttpMessageHandler<UserSessionHandler>()
             .RedactLoggedHeaders(_ => true);
+        // Clearing production data waits for a database backup: a long client timeout; every other SAP request has
+        // its own short timeout (SapApiClient.RequestTimeout).
+        services.AddHttpClient<SapApiClient>((provider, httpClient) =>
+        {
+            Configure(provider, httpClient);
+            httpClient.Timeout = TimeSpan.FromMinutes(10);
+        }).AddHttpMessageHandler<StationCredentialHandler>()
+          .AddHttpMessageHandler<UserSessionHandler>()
+          .RedactLoggedHeaders(_ => true);
         // A named client: AuditReporter itself is one singleton (its send loop), not a transient typed client.
         services.AddHttpClient(nameof(AuditReporter), Configure)
             .AddHttpMessageHandler<StationCredentialHandler>()

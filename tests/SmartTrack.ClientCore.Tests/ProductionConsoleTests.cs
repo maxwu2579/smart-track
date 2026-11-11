@@ -61,6 +61,58 @@ public class ProductionConsoleTests
         return await station.Console.ProcessAsync(scan, None);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Carton_digits_do_not_leak_after_changing_batch_or_factory(bool changeFactory)
+    {
+        var world = new World();
+        var otherFactory = world.Backend.AddFactory("OTHER");
+        var otherProduct = world.Backend.AddProduct(otherFactory, "113322");
+        var otherBatch = world.Backend.AddBatch(otherFactory, "OTHER-BATCH");
+        var station = world.Station();
+        await station.Console.LoadFactoriesAsync(None);
+        await station.Console.SelectFactoryAsync(world.Factory, None);
+        await station.Console.SelectProductAsync(world.Wide, None);
+        Assert.True(station.Console.SelectBatch(world.Batch1).Ok);
+        Assert.True(station.Console.SetCarton(world.Batch1, "0123456").Ok);
+        Assert.True(station.Console.LockBatch().Ok);
+        Assert.True((await station.Console.StartAsync(None)).Ok);
+        Assert.Equal("0123456", station.Console.Emit("CARTON-OLD", 90m, 12)!.Observation.CartonExtra);
+        station.Console.Stop();
+        Assert.True(station.Console.UnlockBatch(confirmed: true).Ok);
+
+        if (changeFactory)
+        {
+            Assert.True((await station.Console.SelectFactoryAsync(otherFactory, None)).Ok);
+            Assert.True((await station.Console.SelectProductAsync(otherProduct, None)).Ok);
+            Assert.True(station.Console.SelectBatch(otherBatch).Ok);
+        }
+        else
+        {
+            Assert.True(station.Console.SelectBatch(world.Batch2).Ok);
+        }
+        Assert.Null(station.Console.CartonExtra);
+        Assert.False(station.Console.SetCarton(world.Batch1, "7654321").Ok);
+        Assert.True(station.Console.LockBatch().Ok);
+        Assert.True((await station.Console.StartAsync(None)).Ok);
+        Assert.Null(station.Console.Emit("CARTON-NEW", 90m, 12)!.Observation.CartonExtra);
+    }
+
+    [Fact]
+    public async Task Clearing_batch_during_carton_selection_clears_digits_and_prevents_start()
+    {
+        var world = new World();
+        var station = await world.SelectedAsync();
+        Assert.True(station.Console.SetCarton(world.Batch1, "0123456").Ok);
+        Assert.True(station.Console.LockBatch().Ok);
+        Assert.True(station.Console.UnlockBatch(confirmed: true).Ok);
+        Assert.True(station.Console.SelectBatch(null).Ok);
+        Assert.Null(station.Console.CartonExtra);
+        Assert.False((await station.Console.StartAsync(None)).Ok);
+        Assert.False(station.Console.IsRunning);
+    }
+
     // --- Factory (G2, U8) ---------------------------------------------------------
 
     [Fact]

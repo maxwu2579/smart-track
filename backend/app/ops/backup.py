@@ -136,13 +136,21 @@ def _private_directory(path: Path) -> None:
         raise InstanceRefused("backup directory permissions could not be restricted; no dump was created") from None
 
 
-def create_backup(instance: Instance, database, output: Path, *, pg_bin: str | None = None) -> Path:
+def create_backup(instance: Instance, database, output: Path, *, pg_bin: str | None = None,
+                  allow_other_sessions: bool = False) -> Path:
+    """Dump the database into the new folder `output`, with a manifest written last.
+
+    Management commands require a quiet database. `allow_other_sessions` is only for the running backend
+    itself (before it clears production data), whose own pool holds other sessions: pg_dump reads one
+    consistent snapshot either way.
+    """
     if not output.is_absolute():
         raise InstanceRefused("backup directory must be an absolute new path")
     folder = tools_directory(pg_bin)
     with database.engine.connect() as connection:
         instance.verify(connection)
-        _quiet(connection)
+        if not allow_other_sessions:
+            _quiet(connection)
         revisions, tables = heads(connection), _tables(connection)
     try:
         output.mkdir(parents=True, exist_ok=False)

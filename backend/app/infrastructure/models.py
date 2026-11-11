@@ -197,6 +197,8 @@ class EventReceipt(Base):
     never changed or deleted afterwards. It is not scan history: it holds no
     Barcode text, Camera Score or Camera Count, only a digest of them. The
     Factory follows from the Product.
+
+    Exception: app/application/production_data.py, which SUPER uses to clear a Factory's production data.
     """
 
     __tablename__ = "event_receipts"
@@ -249,7 +251,7 @@ class GlobalBarcode(Base):
     no Factory, Product or Batch column: the scope is the whole database.
 
     Rows are never updated or deleted, whatever happens to Batches, History or
-    profiles.
+    profiles. Exception: app/application/production_data.py, which SUPER uses to clear a Factory's production data.
     """
 
     __tablename__ = "global_barcodes"
@@ -358,6 +360,9 @@ class ScanHistory(Base):
     result and reasons are those of the receipt and the decision of the same
     event. The Barcode is not unique here: every observation is kept.
     When enabled, the operator ID and username are saved as a scan-time snapshot.
+    Revision 0016: the SAP code (a six-digit Product code), the DN number and customer its SAP -> DN
+    mapping held at that moment, and the last 7 digits of the carton barcode the client selected the
+    Batch with, are saved as a scan-time snapshot too; a later mapping change never alters them.
     """
 
     __tablename__ = "scan_history"
@@ -368,6 +373,12 @@ class ScanHistory(Base):
             "jsonb_typeof(camera_field_issues) = 'array'", name="camera_field_issues_is_array"
         ),
         CheckConstraint("jsonb_typeof(fixed_fields) = 'array'", name="fixed_fields_is_array"),
+        CheckConstraint("sap_code IS NULL OR sap_code ~ '^[0-9]{6}$'", name="sap_code"),
+        CheckConstraint("carton_extra IS NULL OR carton_extra ~ '^[0-9]{7}$'", name="carton_extra"),
+        CheckConstraint("dn_number IS NULL OR (char_length(dn_number) BETWEEN 1 AND 64 AND dn_number IS NFC NORMALIZED"
+                        " AND dn_number !~ '[[:cntrl:]]')", name="dn_number"),
+        CheckConstraint("customer IS NULL OR (char_length(customer) BETWEEN 1 AND 200 AND customer IS NFC NORMALIZED"
+                        " AND customer !~ '[[:cntrl:]]')", name="customer"),
         # Revision 0008 (Phase 1.1G-M3-1): exact Barcode lookup in History (COLLATE "C").
         Index("ix_scan_history_barcode", "barcode"),
     )
@@ -396,6 +407,10 @@ class ScanHistory(Base):
     fixed_fields: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
     operator_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user_accounts.id", ondelete="RESTRICT"))
     operator_username: Mapped[str | None] = mapped_column(String(64))
+    sap_code: Mapped[str | None] = mapped_column(String(6))
+    dn_number: Mapped[str | None] = mapped_column(String(64))
+    customer: Mapped[str | None] = mapped_column(String(200))
+    carton_extra: Mapped[str | None] = mapped_column(String(7))
 
 
 class BatchFieldCatalog(Base):
@@ -403,6 +418,7 @@ class BatchFieldCatalog(Base):
 
     One row per name per Batch and source, added by the scan transaction that
     first records the name with History ON, and never changed or deleted.
+    Exception: app/application/production_data.py, which SUPER uses to clear a Factory's production data.
 
     Identity is case-insensitive and does not depend on the database locale:
     `name_key` is `lower(display_name COLLATE "C")` (ASCII A-Z to a-z only; a
@@ -679,3 +695,120 @@ class LicenseKeyRecord(Base):
     applied_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     applied_by_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("user_accounts.id", ondelete="RESTRICT"))
     applied_by_username: Mapped[str | None] = mapped_column(String(64))
+
+
+_MAPPING_TEXT = "char_length({0}) BETWEEN 1 AND {1} AND {0} IS NFC NORMALIZED AND {0} !~ '[[:cntrl:]]'"
+
+
+class SapMapping(Base):
+    """What a customer picklist says about one SAP code: its DN number and customer (revision 0015).
+
+    The latest import or manual change wins. A scan copies the values when it is recorded, so a later
+    change never alters History.
+    """
+
+    __tablename__ = "sap_mappings"
+    __table_args__ = (
+        CheckConstraint("sap_code ~ '^[0-9]{6}$'", name="sap_code"),
+        CheckConstraint(_MAPPING_TEXT.format("dn_number", 64), name="dn_number"),
+        CheckConstraint(_MAPPING_TEXT.format("customer", 200), name="customer"),
+        CheckConstraint("source IN ('IMPORT', 'MANUAL')", name="source"),
+    )
+
+    factory_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("factories.id", ondelete="RESTRICT"), primary_key=True)
+    sap_code: Mapped[str] = mapped_column(String(6), primary_key=True)
+    dn_number: Mapped[str] = mapped_column(String(64))
+    customer: Mapped[str] = mapped_column(String(200))
+    source: Mapped[str] = mapped_column(String(8))
+    source_file: Mapped[str | None] = mapped_column(String(255))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SapImportSettings(Base):
+    """Where a Factory's picklist files arrive, set by a management command only, and the importer's state."""
+
+    __tablename__ = "sap_import_settings"
+
+    factory_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("factories.id", ondelete="RESTRICT"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    incoming_folder: Mapped[str] = mapped_column(Text)
+    processed_folder: Mapped[str] = mapped_column(Text)
+    failed_folder: Mapped[str] = mapped_column(Text)
+    last_poll_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(64))
+    last_file: Mapped[str | None] = mapped_column(String(255))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SapExportSettings(Base):
+    """A Factory's automatic History export into the customer's `outgoing` folder (revisions 0017–0018).
+
+    Set by the management command `sap-export` only. Files are written in `staging_folder` (same drive)
+    and moved into `outgoing_folder` complete, with History columns or a CSV export template.
+    """
+
+    __tablename__ = "sap_export_settings"
+    __table_args__ = (
+        CheckConstraint("mode IN ('UNLOCK', 'INTERVAL')", name="mode"),
+        CheckConstraint("(mode = 'UNLOCK' AND interval_minutes IS NULL) OR "
+                        "(mode = 'INTERVAL' AND interval_minutes BETWEEN 1 AND 1440)", name="interval"),
+        CheckConstraint("columns_from IN ('history', 'template')", name="columns_from"),
+        CheckConstraint("utc_offset_minutes BETWEEN -720 AND 840 AND utc_offset_minutes % 15 = 0",
+                        name="utc_offset_minutes"),
+    )
+
+    factory_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("factories.id", ondelete="RESTRICT"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    outgoing_folder: Mapped[str] = mapped_column(Text)
+    staging_folder: Mapped[str] = mapped_column(Text)
+    template_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("export_templates.id", ondelete="SET NULL"))
+    columns_from: Mapped[str] = mapped_column(String(8), server_default=text("'history'"))
+    utc_offset_minutes: Mapped[int] = mapped_column(Integer, server_default=text("480"))
+    mode: Mapped[str] = mapped_column(String(8))
+    interval_minutes: Mapped[int | None] = mapped_column(Integer)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(64))
+    last_file: Mapped[str | None] = mapped_column(String(255))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SapExportRequest(Base):
+    """A Batch to export, queued when the client unlocks it (mode UNLOCK). Removed once exported."""
+
+    __tablename__ = "sap_export_requests"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    factory_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("factories.id", ondelete="RESTRICT"))
+    batch_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("batches.id", ondelete="RESTRICT"))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SapExportFile(Base):
+    """One exported file: STAGED (written, being moved) or DELIVERED (in `outgoing`)."""
+
+    __tablename__ = "sap_export_files"
+    __table_args__ = (
+        UniqueConstraint("factory_id", "file_name", name="uq_sap_export_files_factory_file"),
+        CheckConstraint("state IN ('STAGED', 'DELIVERED')", name="state"),
+        CheckConstraint("rows >= 1", name="rows"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    factory_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("factories.id", ondelete="RESTRICT"))
+    file_name: Mapped[str] = mapped_column(String(255))
+    rows: Mapped[int] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(String(10))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SapExportedScan(Base):
+    """A History row already in an export file, so it is never exported twice."""
+
+    __tablename__ = "sap_exported_scans"
+
+    source_event_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scan_history.source_event_id", ondelete="RESTRICT"), primary_key=True)
+    file_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sap_export_files.id", ondelete="RESTRICT"), index=True)

@@ -92,12 +92,15 @@ public sealed class ScannerInputAndProductSelectionTests
             ScannerProductSelector.Decide("p-100", [product], null, false, false, false).Kind);
     }
 
-    [Fact]
-    public void Already_selected_product_is_a_no_op()
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public void Already_selected_product_is_a_no_op(bool isRunning, bool isStarting, bool isBatchLocked)
     {
         var product = Product("P-100");
 
-        var decision = ScannerProductSelector.Decide("P-100", [product], product, false, false, false);
+        var decision = ScannerProductSelector.Decide("P-100", [product], product, isRunning, isStarting, isBatchLocked);
 
         Assert.Equal(ScannerProductSelectionKind.AlreadySelected, decision.Kind);
         Assert.Same(product, decision.Product);
@@ -106,8 +109,9 @@ public sealed class ScannerInputAndProductSelectionTests
     [Theory]
     [InlineData(true, false, false)]
     [InlineData(false, true, false)]
-    [InlineData(false, false, true)]
-    public void Product_change_is_refused_while_running_starting_or_batch_locked(
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public void Product_change_is_refused_while_running_or_starting(
         bool isRunning,
         bool isStarting,
         bool isBatchLocked)
@@ -123,20 +127,60 @@ public sealed class ScannerInputAndProductSelectionTests
             isStarting,
             isBatchLocked);
 
-        Assert.Equal(ScannerProductSelectionKind.Locked, decision.Kind);
+        Assert.Equal(ScannerProductSelectionKind.Running, decision.Kind);
         Assert.Same(next, decision.Product);
     }
 
     [Fact]
-    public void Product_change_is_allowed_when_unlocked()
+    public void Product_change_requires_confirmation_when_unlocked()
     {
         var current = Product("P-OLD");
         var next = Product("P-NEW");
 
         var decision = ScannerProductSelector.Decide("P-NEW", [current, next], current, false, false, false);
 
-        Assert.Equal(ScannerProductSelectionKind.Select, decision.Kind);
+        Assert.Equal(ScannerProductSelectionKind.ConfirmSwitch, decision.Kind);
         Assert.Same(next, decision.Product);
+    }
+
+    [Fact]
+    public void Stopped_locked_batch_requires_confirmation_to_unlock_and_switch()
+    {
+        var current = Product("P-OLD");
+        var next = Product("P-NEW");
+
+        var decision = ScannerProductSelector.Decide("P-NEW", [current, next], current, false, false, true);
+
+        Assert.Equal(ScannerProductSelectionKind.ConfirmUnlockAndSwitch, decision.Kind);
+        Assert.Same(next, decision.Product);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void First_product_is_selected_without_confirmation(bool isBatchLocked)
+    {
+        var product = Product("P-100");
+
+        var decision = ScannerProductSelector.Decide("P-100", [product], null, false, false, isBatchLocked);
+
+        Assert.Equal(ScannerProductSelectionKind.Select, decision.Kind);
+        Assert.Same(product, decision.Product);
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public void Unknown_product_does_not_change_the_selection(bool isRunning, bool isStarting, bool isBatchLocked)
+    {
+        var current = Product("P-OLD");
+
+        var decision = ScannerProductSelector.Decide("UNKNOWN", [current], current, isRunning, isStarting, isBatchLocked);
+
+        Assert.Equal(ScannerProductSelectionKind.UnknownProduct, decision.Kind);
+        Assert.Null(decision.Product);
     }
 
     private static ProductResponse Product(string code)

@@ -41,6 +41,32 @@ public sealed class AuditReporter : IDisposable
         Production(factoryId, "production_started", productCode, batchCode, session);
     public void ReportProductionStopped(Guid factoryId, string? productCode, string? batchCode, int session) =>
         Production(factoryId, "production_stopped", productCode, batchCode, session);
+
+    public void ReportProductSwitched(Guid factoryId, string fromProductCode, string toProductCode,
+        string? batchCode, bool unlocked)
+    {
+        if (!_enabled) return;
+        const string action = "product_switched";
+        try
+        {
+            if (string.IsNullOrEmpty(fromProductCode) || string.IsNullOrEmpty(toProductCode)
+                || !ValidCode(fromProductCode) || !ValidCode(toProductCode) || !ValidCode(batchCode))
+            {
+                Warn(action, null);
+                return;
+            }
+            var details = new Dictionary<string, object>
+            {
+                ["from_product_code"] = fromProductCode,
+                ["to_product_code"] = toProductCode,
+                ["unlocked"] = unlocked,
+            };
+            if (!string.IsNullOrEmpty(batchCode)) details["batch_code"] = batchCode;
+            Enqueue(new(factoryId, action, details));
+        }
+        catch (Exception) { Warn(action, null); }
+    }
+
     private void Production(Guid factoryId, string action, string? productCode, string? batchCode, int session)
     {
         if (!_enabled) return;

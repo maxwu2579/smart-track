@@ -648,7 +648,11 @@ public class HistoryTests
         Assert.Equal("Operator", HistoryPresentation.CoreHeaders[13]);
         Assert.Equal(HistoryPresentation.Missing, cells[13]);
         Assert.Equal("synthetic-operator", HistoryPresentation.Cells(scan with { Operator = "synthetic-operator" })[13]);
-        Assert.Equal(["00114503", HistoryPresentation.Missing, "A"], cells.Skip(14).Take(3));
+        // The scan-time SAP snapshot (SAP, DN, Customer, Carton extra) follows the operator; none was recorded here.
+        Assert.Equal(Enumerable.Repeat(HistoryPresentation.Missing, 4), cells.Skip(14).Take(4));
+        Assert.Equal(["113322", "S1", "C1", "6892629"], HistoryPresentation.Cells(scan with
+            { SapCode = "113322", DnNumber = "S1", Customer = "C1", CartonExtra = "6892629" }).Skip(14).Take(4));
+        Assert.Equal(["00114503", HistoryPresentation.Missing, "A"], cells.Skip(18).Take(3));
         Assert.Equal("CAMERA: Late=L Incomplete traceability: 1 issue(s)", cells[^1]);
         Assert.Equal(HistoryRowColour.Red, HistoryPresentation.Colour(scan.Result));
         Assert.Equal(HistoryPresentation.CoreHeaders.Count + page.Columns.Count + 1, cells.Count);

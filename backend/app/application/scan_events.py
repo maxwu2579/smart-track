@@ -55,6 +55,7 @@ from app.domain.scan_event import (
     ScanResult,
     evaluate,
 )
+from app.domain.sap_mapping import is_sap_code
 from app.domain.scan_observation import BarcodeClaim
 from app.infrastructure.database import (
     Database,
@@ -69,6 +70,7 @@ from app.infrastructure.models import (
     Factory,
     Product,
     RejectRequest,
+    SapMapping,
     ScanDecision,
     ScanHistory,
 )
@@ -126,6 +128,7 @@ def process_scan_event(
     station_id: uuid.UUID | None = None,
     factory_id: uuid.UUID | None = None,
     operator: tuple[uuid.UUID, str] | None = None,
+    carton_extra: str | None = None,
 ) -> ProcessedScan:
     """Evaluates and records one scan event in one transaction.
 
@@ -138,7 +141,8 @@ def process_scan_event(
     """
     try:
         with database.transaction() as session:
-            processed = process_in_transaction(session, event, station_id=station_id, factory_id=factory_id, operator=operator)
+            processed = process_in_transaction(session, event, station_id=station_id, factory_id=factory_id,
+                                               operator=operator, carton_extra=carton_extra)
     except DatabaseCommitOutcomeUnknownError:
         reconciled = _reconcile(database, event, station_id)
         if reconciled is None:
@@ -174,8 +178,14 @@ def process_in_transaction(
     station_id: uuid.UUID | None = None,
     factory_id: uuid.UUID | None = None,
     operator: tuple[uuid.UUID, str] | None = None,
+    carton_extra: str | None = None,
 ) -> ProcessedScan:
-    """Writes receipt, claim, decision, Reject Request and History in the caller's transaction."""
+    """Writes receipt, claim, decision, Reject Request and History in the caller's transaction.
+
+    `operator` and `carton_extra` (the last 7 digits of the carton barcode the client selected the Batch
+    with) are scan-time context, like the station: stored with the History row, not part of the
+    event's fingerprint.
+    """
     observation = event.observation
     recorded = claim_in_transaction(
         session,
@@ -233,6 +243,7 @@ def process_in_transaction(
         assert product is not None  # the receipt's foreign key
         factory = session.get(Factory, product.factory_id) if operator is not None else None
         recorded_operator = operator if factory is not None and factory.record_operator else None
+        sap_code, dn_number, customer = _sap_snapshot(session, product)
         fixed = [
             field.stored()
             for field in resolve_in_session(
@@ -256,6 +267,10 @@ def process_in_transaction(
                 fixed_fields=fixed or None,
                 operator_user_id=recorded_operator[0] if recorded_operator else None,
                 operator_username=recorded_operator[1] if recorded_operator else None,
+                sap_code=sap_code,
+                dn_number=dn_number,
+                customer=customer,
+                carton_extra=carton_extra if sap_code is not None else None,
             )
         )
     session.flush()
@@ -275,6 +290,16 @@ def process_in_transaction(
     processed = _load(session, recorded.source_event_id, replayed=False)
     assert processed is not None
     return processed
+
+
+def _sap_snapshot(session: Session, product: Product) -> tuple[str | None, str | None, str | None]:
+    """The SAP code (a six-digit Product code) and what its mapping says now; None where there is nothing."""
+    if not is_sap_code(product.code):
+        return None, None, None
+    mapping = session.get(SapMapping, (product.factory_id, product.code))
+    if mapping is None:
+        return product.code, None, None
+    return product.code, mapping.dn_number, mapping.customer
 
 
 def _profile_of(session: Session, recorded: RecordedObservation) -> BarcodeProfileVersion:

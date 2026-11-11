@@ -67,6 +67,10 @@ _ROUTE_RULES: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/history/scans/export.xlsx"): "export",
     ("GET", "/api/v1/history/scans/export.csv"): "export",
     ("PUT", "/api/v1/batches/{batch_id}/products/{product_id}"): "signed_in",
+    # A carton scan is the only way an operator creates a Batch (audited).
+    ("POST", "/api/v1/products/{product_id}/carton-batch"): "signed_in",
+    # Unlocking a Batch queues its automatic export; operators unlock Batches.
+    ("POST", "/api/v1/factories/{factory_id}/sap-export/requests"): "signed_in",
     # Refused earlier by station_auth (a management command); kept here so the policy never allows it.
     ("POST", "/api/v1/factories"): "super",
 }

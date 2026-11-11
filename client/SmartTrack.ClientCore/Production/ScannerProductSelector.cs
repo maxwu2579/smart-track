@@ -7,7 +7,9 @@ public enum ScannerProductSelectionKind
     Select,
     AlreadySelected,
     UnknownProduct,
-    Locked,
+    ConfirmSwitch,
+    ConfirmUnlockAndSwitch,
+    Running,
 }
 
 public sealed record ScannerProductSelectionDecision(
@@ -38,11 +40,16 @@ public static class ScannerProductSelector
             return new ScannerProductSelectionDecision(ScannerProductSelectionKind.AlreadySelected, product);
         }
 
-        if (isRunning || isStarting || isBatchLocked)
+        if (isRunning || isStarting)
         {
-            return new ScannerProductSelectionDecision(ScannerProductSelectionKind.Locked, product);
+            return new ScannerProductSelectionDecision(ScannerProductSelectionKind.Running, product);
         }
 
-        return new ScannerProductSelectionDecision(ScannerProductSelectionKind.Select, product);
+        var kind = currentProduct is null
+            ? ScannerProductSelectionKind.Select
+            : isBatchLocked
+                ? ScannerProductSelectionKind.ConfirmUnlockAndSwitch
+                : ScannerProductSelectionKind.ConfirmSwitch;
+        return new ScannerProductSelectionDecision(kind, product);
     }
 }

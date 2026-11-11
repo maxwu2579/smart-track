@@ -53,6 +53,21 @@ internal sealed class SettingsView : UserControl
         }
     }
 
+    /// <summary>Shows or hides a section's tab (a SUPER-only section for other roles); a hidden current section gives way to the first.</summary>
+    public void SetTabVisible(string key, bool visible)
+    {
+        if (!_sections.TryGetValue(key, out var section))
+        {
+            return;
+        }
+
+        section.Tab.Visible = visible;
+        if (!visible && Current == key)
+        {
+            Show(_sections.First(s => s.Value.Tab.Visible).Key);
+        }
+    }
+
     public void Show(string key)
     {
         if (!_sections.ContainsKey(key))

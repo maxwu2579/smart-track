@@ -280,6 +280,11 @@ class HistoryScan:
     batch_code: str | None
     barcode: str
     operator: str | None
+    # Revision 0016 snapshot: None when the Product code is not a SAP code, or the mapping was missing.
+    sap_code: str | None
+    dn_number: str | None
+    customer: str | None
+    carton_extra: str | None
     # Canonical fixed-point text of the stored numeric, scale as stored ("85.50").
     camera_score: str
     camera_count: int
@@ -454,6 +459,10 @@ def _query(filters: HistoryFilters) -> Select[Any]:
             ScanDecision.is_count_too_short,
             ScanHistory.barcode,
             ScanHistory.operator_username,
+            ScanHistory.sap_code,
+            ScanHistory.dn_number,
+            ScanHistory.customer,
+            ScanHistory.carton_extra,
             ScanHistory.camera_score,
             ScanHistory.camera_count,
             ScanHistory.captured_at,
@@ -566,6 +575,10 @@ def _scan(row: Any, columns: tuple[HistoryColumn, ...]) -> HistoryScan:
         batch_code=row.batch_code,
         barcode=row.barcode,
         operator=row.operator_username,
+        sap_code=row.sap_code,
+        dn_number=row.dn_number,
+        customer=row.customer,
+        carton_extra=row.carton_extra,
         camera_score=decimal_text(row.camera_score),
         camera_count=row.camera_count,
         result=ScanResult(row.result),

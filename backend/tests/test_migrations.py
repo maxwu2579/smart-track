@@ -15,7 +15,7 @@ from alembic.util import CommandError
 from app.config import Settings
 from app.infrastructure import models  # noqa: F401  (registers the tables on Base.metadata)
 from app.infrastructure.orm_base import Base
-from tests.database_support import DB_PASSWORD, full_exception_text, unreachable_database_url
+from tests.database_support import DB_PASSWORD, TEST_DATABASE_URL, full_exception_text, unreachable_database_url
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 ALEMBIC_INI = BACKEND_DIR / "alembic.ini"
@@ -40,7 +40,7 @@ def test_alembic_ini_holds_no_connection_url() -> None:
 def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     scripts = ScriptDirectory.from_config(alembic_config())
 
-    assert scripts.get_heads() == ["0014"]
+    assert scripts.get_heads() == ["0018"]
     assert scripts.get_bases() == ["0001"]
     assert scripts.get_revision("0001").down_revision is None
     assert scripts.get_revision("0002").down_revision == "0001"
@@ -56,6 +56,10 @@ def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     assert scripts.get_revision("0012").down_revision == "0011"
     assert scripts.get_revision("0013").down_revision == "0012"
     assert scripts.get_revision("0014").down_revision == "0013"
+    assert scripts.get_revision("0015").down_revision == "0014"
+    assert scripts.get_revision("0016").down_revision == "0015"
+    assert scripts.get_revision("0017").down_revision == "0016"
+    assert scripts.get_revision("0018").down_revision == "0017"
 
 
 def test_only_the_reviewed_tables_are_defined() -> None:
@@ -88,6 +92,14 @@ def test_only_the_reviewed_tables_are_defined() -> None:
         # Revision 0009: stations and their credential digests.
         "stations",
         "station_credentials",
+        # Revision 0015: SAP -> DN mappings and the picklist import settings.
+        "sap_mappings",
+        "sap_import_settings",
+        # Revision 0017: the automatic export into the outgoing folder.
+        "sap_export_settings",
+        "sap_export_requests",
+        "sap_export_files",
+        "sap_exported_scans",
     }
 
 
@@ -141,7 +153,7 @@ def test_offline_upgrade_generates_sql_without_any_database() -> None:
     ):
         assert f"CREATE TABLE {table} (" in sql
     # Alembic bookkeeping and the reviewed application tables; nothing else.
-    assert sql.count("CREATE TABLE") == 23
+    assert sql.count("CREATE TABLE") == 29  # 0015 adds the two SAP mapping tables, 0017 the four export tables.
     assert "DROP TABLE" not in sql
     assert sql.count("DROP CONSTRAINT") == 3  # 0010 replaces fixed-name checks.
 
@@ -156,8 +168,8 @@ def test_profile_limits_are_required_and_have_no_default_in_the_schema() -> None
     assert "expected_camera_count INTEGER NOT NULL" in sql
     # Defaults cover creation/change timestamps and the template's xlsx/version defaults. No
     # result, reason, state or History value is ever defaulted by the schema.
-    assert sql.count(" DEFAULT ") == 31  # Includes the account and audit defaults added in 0012.
-    assert sql.count("created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 17
+    assert sql.count(" DEFAULT ") == 40  # 0018 adds History-format and UTC+8 defaults for new export settings.
+    assert sql.count("created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 18  # 0017 adds sap_export_files.created_at.
     assert sql.count("\n    changed_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 1
     assert sql.count("first_seen_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 1
 
@@ -287,6 +299,11 @@ def test_scan_slice_revision_adds_four_tables_and_alters_nothing() -> None:
         "fixed_fields",
         "operator_user_id",
         "operator_username",
+        # Revision 0016: the scan-time SAP snapshot.
+        "sap_code",
+        "dn_number",
+        "customer",
+        "carton_extra",
     }
     assert set(Base.metadata.tables["history_setting_changes"].columns.keys()) == {
         "id",
@@ -543,3 +560,54 @@ def test_online_upgrade_reports_invalid_configuration_without_a_traceback(
         command.upgrade(alembic_config(), "head")
 
     assert DB_PASSWORD not in full_exception_text(excinfo.value)
+
+
+def test_history_export_revision_adds_explicit_source_offset_and_preserves_existing_templates() -> None:
+    config = alembic_config()
+    command.upgrade(config, "0017:0018", sql=True)
+    sql = config.output_buffer.getvalue()
+    assert "ADD COLUMN columns_from VARCHAR(8) DEFAULT 'history' NOT NULL" in sql
+    assert "ADD COLUMN utc_offset_minutes INTEGER DEFAULT 480 NOT NULL" in sql
+    assert "UPDATE sap_export_settings SET columns_from = 'template'" in sql
+    assert "columns_from IN ('history', 'template')" in sql
+    assert "utc_offset_minutes BETWEEN -720 AND 840 AND utc_offset_minutes % 15 = 0" in sql
+    assert "DROP " not in sql and "DELETE " not in sql
+    config = alembic_config()
+    command.downgrade(config, "0018:0017", sql=True)
+    sql = config.output_buffer.getvalue()
+    assert "ALTER TABLE sap_export_settings DROP COLUMN utc_offset_minutes" in sql
+    assert "ALTER TABLE sap_export_settings DROP COLUMN columns_from" in sql
+    assert "DROP TABLE" not in sql
+
+
+@pytest.mark.skipif(not TEST_DATABASE_URL, reason="STV2_TEST_DATABASE_URL is not set")
+def test_history_export_migration_keeps_deleted_template_configurations_in_template_mode(clean_database) -> None:
+    import uuid
+
+    from sqlalchemy import text
+
+    settings = Settings(_env_file=None, environment="test", database_url=TEST_DATABASE_URL)
+    config = alembic_config(settings)
+    # Only this test's guarded database is downgraded, then restored before fixture cleanup.
+    command.downgrade(config, "0017")
+    try:
+        first, second = uuid.uuid4(), uuid.uuid4()
+        template_id = uuid.uuid4()
+        with clean_database.transaction() as session:
+            for identifier, code in ((first, "OLD"), (second, "DELETED")):
+                session.execute(text("INSERT INTO factories (id, code, name) VALUES (:id, :code, :code)"),
+                                {"id": identifier, "code": code})
+            session.execute(text("INSERT INTO export_templates (id, factory_id, name, name_key, utc_offset_minutes, columns) "
+                                 "VALUES (:id, :factory, 'CSV', 'csv', -330, '[{\"source\":\"barcode\",\"header\":\"Code\"}]')"),
+                            {"id": template_id, "factory": first})
+            for identifier, template in ((first, template_id), (second, None)):
+                session.execute(text("INSERT INTO sap_export_settings (factory_id, outgoing_folder, staging_folder, template_id, mode) "
+                                     "VALUES (:id, 'synthetic-outgoing', 'synthetic-staging', :template, 'UNLOCK')"),
+                                {"id": identifier, "template": template})
+        command.upgrade(config, "head")
+        with clean_database.session() as session:
+            rows = session.execute(text("SELECT factory_id, columns_from, template_id, utc_offset_minutes FROM sap_export_settings")).all()
+            assert {row.factory_id: (row.columns_from, row.template_id, row.utc_offset_minutes) for row in rows} == {
+                first: ("template", template_id, 480), second: ("template", None, 480)}
+    finally:
+        command.upgrade(config, "head")

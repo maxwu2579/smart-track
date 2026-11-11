@@ -20,6 +20,10 @@ instance folder only: never from the environment, `.env` or a command line secre
     license-status   show the Machine ID and the license state
     license-clock-reset  accept the current system time after the clock was set far ahead
     plc-engineering  set or show the PLC engineering record (readiness confirmation, Reject time window)
+    sap-import       set a Factory's picklist folders and turn the SAP -> DN import on (--off: turn it off)
+    sap-import-status  show every Factory's SAP import settings, state and mapping count
+    sap-export       set a Factory's automatic CSV export into an outgoing folder (--off: turn it off)
+    sap-export-status  show every Factory's automatic export settings and state
 
 Output is fixed text, one result per line; a refusal is `REFUSED <reason>` and exit
 code 3. No password, URL or credential is ever printed or logged.
@@ -356,7 +360,7 @@ def cmd_serve(args: argparse.Namespace) -> None:
     from app.main import create_app  # noqa: PLC0415
 
     server = uvicorn.Server(uvicorn.Config(
-        create_app(settings), log_config=None, access_log=False, proxy_headers=False,
+        create_app(settings, instance=instance), log_config=None, access_log=False, proxy_headers=False,
         loop="asyncio", http="h11", ws="none"))
     thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
     thread.start()
@@ -584,6 +588,96 @@ def cmd_history_setting(args: argparse.Namespace) -> None:
     _with_database(args, run)
 
 
+# --- SAP -> DN picklist import ----------------------------------------------------------
+
+
+def cmd_sap_import(args: argparse.Namespace) -> None:
+    from app.application import sap_import  # noqa: PLC0415
+
+    def run(instance: Instance, database) -> None:  # type: ignore[no-untyped-def]
+        try:
+            if args.off:
+                sap_import.disable(database, args.factory_code)
+                print("OK SAP import OFF (folders kept)")
+                return
+            if not args.folder:
+                raise InstanceRefused("give --folder <absolute incoming folder> or --off")
+            row = sap_import.configure(database, args.factory_code, args.folder, args.processed, args.failed)
+        except sap_import.SapImportError as exc:
+            raise InstanceRefused(str(exc)) from None
+        print(f"incoming	{row.incoming_folder}")
+        print(f"processed	{row.processed_folder}")
+        print(f"failed	{row.failed_folder}")
+        print("OK SAP import ON: the folder is read every 60 seconds by the running backend")
+
+    _with_database(args, run)
+
+
+def cmd_sap_import_status(args: argparse.Namespace) -> None:
+    from app.application import sap_import  # noqa: PLC0415
+
+    def when(value) -> str:  # type: ignore[no-untyped-def]
+        return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if value else "-"
+
+    def run(instance: Instance, database) -> None:  # type: ignore[no-untyped-def]
+        for row in sap_import.management_status(database):
+            state = ("ON" if row["enabled"] else "OFF") if row["configured"] else "NOT SET"
+            print("	".join([row["factory_code"], state, row["incoming_folder"] or "-", row["processed_folder"] or "-",
+                             row["failed_folder"] or "-", "polled " + when(row["last_poll_at"]),
+                             "imported " + when(row["last_success_at"]), "error " + (row["last_error"] or "-"),
+                             "file " + (row["last_file"] or "-"), f"mappings {row['mappings']}"]))
+        print("OK")
+
+    _with_database(args, run)
+
+
+def cmd_sap_export(args: argparse.Namespace) -> None:
+    from app.application import sap_export  # noqa: PLC0415
+
+    def run(instance: Instance, database) -> None:  # type: ignore[no-untyped-def]
+        try:
+            if args.off:
+                sap_export.disable(database, args.factory_code)
+                print("OK automatic export OFF (settings kept)")
+                return
+            if not args.folder:
+                raise InstanceRefused("give --folder <absolute outgoing folder>, or --off")
+            staging = args.staging or str(instance.root / "sap-export-staging" / args.factory_code)
+            row = sap_export.configure(database, args.factory_code, args.folder, staging, args.template,
+                                       args.every_minutes, utc_offset_minutes=args.utc_offset_minutes)
+        except sap_export.SapExportError as exc:
+            raise InstanceRefused(str(exc)) from None
+        print(f"outgoing	{row.outgoing_folder}")
+        print(f"staging	{row.staging_folder}")
+        when = f"every {row.interval_minutes} minutes" if row.mode == "INTERVAL" else "when a Batch is unlocked"
+        print(f"OK automatic export ON: {when}; Smart Track never deletes files in the outgoing folder")
+
+    _with_database(args, run)
+
+
+def cmd_sap_export_status(args: argparse.Namespace) -> None:
+    from app.application import sap_export  # noqa: PLC0415
+    from app.application.template_export import zone_text  # noqa: PLC0415
+
+    def when(value) -> str:  # type: ignore[no-untyped-def]
+        return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if value else "-"
+
+    def run(instance: Instance, database) -> None:  # type: ignore[no-untyped-def]
+        for row in sap_export.management_status(database):
+            state = ("ON" if row["enabled"] else "OFF") if row["configured"] else "NOT SET"
+            mode = "-" if not row["configured"] else (
+                f"every {row['interval_minutes']} min" if row["mode"] == "INTERVAL" else "on unlock")
+            columns = (f"columns history {zone_text(row['utc_offset_minutes'])}" if row["columns_from"] == "history"
+                       else "template " + (row["template"] or "-"))
+            print("	".join([row["factory_code"], state, mode, row["outgoing_folder"] or "-", row["staging_folder"] or "-",
+                             columns, "ran " + when(row["last_run_at"]),
+                             "exported " + when(row["last_success_at"]), "error " + (row["last_error"] or "-"),
+                             "file " + (row["last_file"] or "-"), f"queued {row['pending_batches']}"]))
+        print("OK")
+
+    _with_database(args, run)
+
+
 # --- PLC engineering record (client gates, no database) ---------------------------------
 
 PLC_ENGINEERING_FILE = "plc-engineering.json"
@@ -806,6 +900,26 @@ def main(argv: list[str] | None = None) -> int:
     engineering.add_argument("--reject-window-ms")
     engineering.add_argument("--engineer")
     engineering.set_defaults(run=cmd_plc_engineering)
+
+    sap = commands.add_parser("sap-import")
+    sap.add_argument("--factory-code", required=True)
+    sap.add_argument("--folder", help="absolute incoming folder (must exist)")
+    sap.add_argument("--processed", help="absolute folder for imported files (default: 'processed' next to incoming)")
+    sap.add_argument("--failed", help="absolute folder for refused files (default: 'failed' next to incoming)")
+    sap.add_argument("--off", action="store_true", help="turn the import off; the folders are kept")
+    sap.set_defaults(run=cmd_sap_import)
+    commands.add_parser("sap-import-status").set_defaults(run=cmd_sap_import_status)
+    export = commands.add_parser("sap-export")
+    export.add_argument("--factory-code", required=True)
+    export.add_argument("--folder", help="absolute outgoing folder (must exist)")
+    export.add_argument("--template", help="optional CSV template name; omitted: History format with SAP columns")
+    export.add_argument("--utc-offset-minutes", type=int, default=480,
+                        help="History-format time offset, -720 to 840 in multiples of 15 (default: 480, UTC+08:00); templates use their own offset")
+    export.add_argument("--staging", help="absolute staging folder on the same drive (default: in the instance folder)")
+    export.add_argument("--every-minutes", type=int, help="export every N minutes instead of when a Batch is unlocked")
+    export.add_argument("--off", action="store_true", help="turn the export off; the settings are kept")
+    export.set_defaults(run=cmd_sap_export)
+    commands.add_parser("sap-export-status").set_defaults(run=cmd_sap_export_status)
 
     history = commands.add_parser("history-setting")
     history.add_argument("--enabled", choices=["on", "off"], required=True)

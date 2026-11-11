@@ -8,11 +8,7 @@ namespace SmartTrack.Client;
 /// <summary>Factory-scoped, read-only audit history.</summary>
 public sealed class AuditLogView : OperatorView
 {
-    private static readonly string[] Actions =
-    [
-        "login", "logout", "login_failed", "login_locked", "user_created", "user_updated", "password_changed",
-        "password_reset", "setting_changed", "settings_changed", "production_started", "production_stopped",
-    ];
+    private static readonly IReadOnlyList<string> Actions = AuditPresentation.FilterActions;
     private readonly AdminApiClient _api;
     private readonly ProductionConsole _console;
     private readonly UserSession _session;

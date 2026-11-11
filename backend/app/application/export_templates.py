@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.application.custom_fields import StaleVersionError
 from app.application.product_configuration import FactoryNotFoundError
-from app.domain.export_templates import CORE_SOURCES, validate
+from app.domain.export_templates import TEMPLATE_SOURCES, validate
 from app.domain.product_configuration import InvalidConfigurationValueError
 from app.infrastructure.models import Batch, BatchFieldCatalog, CustomField, ExportTemplate, Factory
 
@@ -88,7 +88,7 @@ def sources(database, factory_id):
     with database.session() as session:
         if session.get(Factory, factory_id) is None:
             raise FactoryNotFoundError()
-        found = {key: dict(source=key, name_key=key, display_name=key) for key in CORE_SOURCES}
+        found = {key: dict(source=key, name_key=key, display_name=key) for key in TEMPLATE_SOURCES}
         for key, name in session.execute(select(CustomField.name_key, CustomField.name).where(CustomField.factory_id == factory_id)):
             found[f"fixed:{key}"] = dict(source=f"fixed:{key}", name_key=key, display_name=name)
         for source, key, name in session.execute(select(BatchFieldCatalog.source, BatchFieldCatalog.name_key, BatchFieldCatalog.display_name).join(Batch, Batch.id == BatchFieldCatalog.batch_id).where(Batch.factory_id == factory_id)):

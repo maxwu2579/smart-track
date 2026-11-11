@@ -20,8 +20,26 @@ public static class AuditPresentation
         "settings_changed" => "Settings changed",
         "production_started" => "Production started",
         "production_stopped" => "Production stopped",
+        "product_switched" => "Product switched",
+        "batch_created_by_carton" => "Batch created by carton scan",
+        "sap_mappings_imported" => "SAP picklist imported",
+        "sap_mappings_rejected" => "SAP picklist refused",
+        "sap_mapping_changed" => "SAP mapping changed",
+        "sap_mapping_deleted" => "SAP mapping deleted",
+        "sap_export_written" => "Automatic export written",
+        "sap_export_failed" => "Automatic export failed",
+        "production_data_cleared" => "Production data cleared",
         _ => action,
     };
+
+    /// <summary>The actions offered in the Audit log filter, in display order.</summary>
+    public static readonly IReadOnlyList<string> FilterActions =
+    [
+        "login", "logout", "login_failed", "login_locked", "user_created", "user_updated", "password_changed",
+        "password_reset", "setting_changed", "settings_changed", "production_started", "production_stopped", "product_switched",
+        "batch_created_by_carton", "sap_mappings_imported", "sap_mappings_rejected", "sap_mapping_changed", "sap_mapping_deleted",
+        "sap_export_written", "sap_export_failed", "production_data_cleared",
+    ];
 
     public static string UserText(AuditEntry entry) => string.IsNullOrEmpty(entry.ActorUsername) ? "—" : entry.ActorUsername;
     public static string TargetText(AuditEntry entry) => entry.TargetUsername ?? "";
@@ -35,6 +53,63 @@ public static class AuditPresentation
         }
         string? Text(string key) => details.TryGetValue(key, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString() : null;
+        if (entry.Action == "product_switched")
+        {
+            var parts = new List<string>();
+            if (Text("from_product_code") is { Length: > 0 } from)
+            {
+                parts.Add("From " + from);
+            }
+            if (Text("to_product_code") is { Length: > 0 } to)
+            {
+                parts.Add("To " + to);
+            }
+            if (Text("batch_code") is { Length: > 0 } batch)
+            {
+                parts.Add("Batch " + batch);
+            }
+            if (details.TryGetValue("unlocked", out var unlocked)
+                && unlocked.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                parts.Add(unlocked.GetBoolean() ? "Batch unlocked" : "Batch not unlocked");
+            }
+            return string.Join(" · ", parts);
+        }
+        string? Number(string key) => details.TryGetValue(key, out var value) && value.ValueKind == JsonValueKind.Number
+            && value.TryGetInt64(out var number) ? number.ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
+        switch (entry.Action)
+        {
+            case "batch_created_by_carton":
+                return $"Batch {Text("batch_code")} · Product {Text("product_code")}";
+            case "sap_mappings_imported":
+                return $"{Text("file")} · {Number("rows")} rows";
+            case "sap_mappings_rejected":
+                var line = Number("line");
+                return $"{Text("file")} · {Presentation.SapPresentation.PicklistErrorText(Text("error") ?? "")}"
+                    + (line is null ? "" : $" (line {line})");
+            case "sap_mapping_changed":
+                return $"SAP {Text("sap_code")} · DN {Text("dn_number")}"
+                    + (Text("previous_dn_number") is { Length: > 0 } previous ? $" (was {previous})" : " (new)");
+            case "sap_mapping_deleted":
+                return $"SAP {Text("sap_code")} · DN {Text("dn_number")}";
+            case "sap_export_written":
+                return Text("file") ?? "";
+            case "sap_export_failed":
+                return Presentation.SapPresentation.ErrorText(Text("error"));
+            case "production_data_cleared":
+                var scans = Number("event_receipts") ?? "0";
+                var parts = new List<string> { $"{scans} scans deleted" };
+                if (details.TryGetValue("include_batches", out var batches) && batches.ValueKind == JsonValueKind.True)
+                {
+                    parts.Add($"{Number("batches") ?? "0"} batches");
+                }
+                if (details.TryGetValue("include_sap_mappings", out var mappings) && mappings.ValueKind == JsonValueKind.True)
+                {
+                    parts.Add($"{Number("sap_mappings") ?? "0"} SAP mappings");
+                }
+                parts.Add($"backup {Text("backup")}");
+                return string.Join(" · ", parts);
+        }
         if (entry.Action.StartsWith("production_", StringComparison.Ordinal))
         {
             var parts = new List<string>();

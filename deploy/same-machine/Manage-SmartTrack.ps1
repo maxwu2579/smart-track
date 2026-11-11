@@ -16,11 +16,17 @@
 #   Manage-SmartTrack.ps1 -Kind production account-unlock --username admin
 #   Manage-SmartTrack.ps1 -Kind production license-status
 #   Manage-SmartTrack.ps1 -Kind production license-clock-reset
+#   Manage-SmartTrack.ps1 -Kind production sap-import --factory-code F01 --folder C:\SFTP\sftp_leschaco\incoming [--processed <abs>] [--failed <abs>]
+#   Manage-SmartTrack.ps1 -Kind production sap-import --factory-code F01 --off
+#   Manage-SmartTrack.ps1 -Kind production sap-import-status
+#   Manage-SmartTrack.ps1 -Kind production sap-export --factory-code F01 --folder C:\SFTP\sftp_leschaco\outgoing --template <CSV template> [--every-minutes 30] [--staging <abs, same drive>]
+#   Manage-SmartTrack.ps1 -Kind production sap-export --factory-code F01 --off
+#   Manage-SmartTrack.ps1 -Kind production sap-export-status
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('production', 'acceptance')][string]$Kind,
     [string]$InstanceName = '',
-    [Parameter(Mandatory, Position = 0)][ValidateSet('station-list', 'station-add', 'station-rekey', 'station-revoke', 'factory-add', 'history-setting', 'plc-engineering', 'account-list', 'account-add', 'account-unlock', 'license-status', 'license-clock-reset', 'migrate', 'backup', 'restore')][string]$Command,
+    [Parameter(Mandatory, Position = 0)][ValidateSet('station-list', 'station-add', 'station-rekey', 'station-revoke', 'factory-add', 'history-setting', 'plc-engineering', 'account-list', 'account-add', 'account-unlock', 'license-status', 'license-clock-reset', 'sap-import', 'sap-import-status', 'sap-export', 'sap-export-status', 'migrate', 'backup', 'restore')][string]$Command,
     [Parameter(ValueFromRemainingArguments)][string[]]$Arguments = @()
 )
 

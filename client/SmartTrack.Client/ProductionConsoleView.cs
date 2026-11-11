@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SmartTrack.Client.Ui;
@@ -28,6 +28,17 @@ public sealed class ProductionConsoleView : OperatorView
     private readonly FakeScanApiClient _api;
     private readonly ProductionConsole _console;
     private readonly UserSession? _userSession;
+    private readonly AuditReporter? _audit;
+    private readonly SapApiClient? _sap;
+    private long _sapGeneration;
+    // SAP code, DN and customer of the selected Product (Leschaco); shown only when the Product code is a SAP code.
+    private readonly Label _sapLine = new()
+    {
+        AutoSize = false, AutoEllipsis = true, Height = 22, Width = 120,
+        Font = Theme.Body(9.5f), ForeColor = Theme.Ink2,
+        Margin = new Padding(0, 2, 0, 0),
+    };
+    private readonly NoteLabel _exportWarning = new() { Visible = false, Tone = Tone.Warn };
     private readonly FixedFieldEditor _fixedFields;
     private readonly ToolTip _productDetailsTip = new();
     private (Guid? Product, Guid? Batch) _detailsContext;
@@ -201,13 +212,17 @@ public sealed class ProductionConsoleView : OperatorView
         RejectInterlock interlock,
         IOptions<CameraOptions>? cameraOptions = null,
         Microsoft.Extensions.Logging.ILogger<ProductionConsoleView>? logger = null,
-        UserSession? userSession = null)
+        UserSession? userSession = null,
+        AuditReporter? audit = null,
+        SapApiClient? sap = null)
     {
+        _sap = sap;
         _rejectDriver = rejectDriver;
         _interlock = interlock;
         _api = api;
         _console = console;
         _userSession = userSession;
+        _audit = audit;
         _fixedFields = fixedFields;
         _camera = camera;
         _plc = plc;
@@ -283,6 +298,7 @@ public sealed class ProductionConsoleView : OperatorView
         _resumeButton.Click += (_, _) => ResumeRejectOutput();
         _interlockPoll.Tick += (_, _) => ShowInterlock();
         _console.Changed += Console_Changed;
+        _console.BatchUnlocked += Console_BatchUnlocked;
         if (_userSession is not null)
         {
             _userSession.Changed += UserSession_Changed;
@@ -342,6 +358,8 @@ public sealed class ProductionConsoleView : OperatorView
     protected override void OnClosing()
     {
         _console.Changed -= Console_Changed;
+        _console.BatchUnlocked -= Console_BatchUnlocked;
+        _sapGeneration++;
         if (_userSession is not null)
         {
             _userSession.Changed -= UserSession_Changed;
@@ -403,6 +421,7 @@ public sealed class ProductionConsoleView : OperatorView
         _detailsContextKnown = true;
         var generation = ++_detailsGeneration;
         ShowProductDetails("");
+        _ = ReadSapInfoAsync();
         if (productId is null)
         {
             return;
@@ -435,6 +454,83 @@ public sealed class ProductionConsoleView : OperatorView
                 _logger?.LogWarning("Could not read effective Product details.");
             }
         }
+    }
+
+    /// <summary>
+    /// Leschaco: the SAP code of the selected Product, its DN and customer (copied into every scan record), and an
+    /// automatic export failure. A missing DN does not stop production; it is shown so the operator notices.
+    /// </summary>
+    private async Task ReadSapInfoAsync()
+    {
+        var product = _console.Product;
+        var factoryId = _console.Factory?.Id;
+        var generation = ++_sapGeneration;
+        _sapLine.Text = "";
+        _productDetailsTip.SetToolTip(_sapLine, null);
+        _exportWarning.Visible = false;
+        if (_sap is null || product is null || factoryId is null || !CartonBarcode.IsSapCode(product.Code))
+        {
+            return;
+        }
+
+        try
+        {
+            await GuardedAsync(async token =>
+            {
+                var mapping = await _sap.LookupAsync(factoryId.Value, product.Code, token);
+                var export = await _sap.ExportStatusAsync(factoryId.Value, token);
+                if (IsDisposed || Disposing || generation != _sapGeneration || _console.Product?.Id != product.Id)
+                {
+                    return;
+                }
+
+                _sapLine.ForeColor = mapping.Ok && mapping.Value is not null
+                    ? Theme.Ink2 : Theme.Tone(Tone.Warn).Fore;
+                _sapLine.Text = !mapping.Ok ? "DN not read"
+                    : mapping.Value is { } found ? $"DN {found.DnNumber} · {found.Customer}"
+                    : "NO DN — recorded without DN";
+                _productDetailsTip.SetToolTip(_sapLine,
+                    $"SAP {product.Code}\nDN {mapping.Value?.DnNumber ?? "—"}\nCustomer {mapping.Value?.Customer ?? "—"}\nCarton extra {_console.CartonExtra ?? "—"}");
+                if (export.Ok && export.Value is { Enabled: true, LastError: { Length: > 0 } error })
+                {
+                    _exportWarning.Text = $"Automatic export failed: {SapPresentation.ErrorText(error)}. Production is not affected.";
+                    _exportWarning.Visible = true;
+                }
+            });
+        }
+        catch (Exception) when (!IsDisposed && !Disposing)
+        {
+            if (generation == _sapGeneration && _console.Product?.Id == product.Id)
+            {
+                _sapLine.Text = "DN not read";
+                _sapLine.ForeColor = Theme.Tone(Tone.Warn).Fore;
+                _productDetailsTip.SetToolTip(_sapLine,
+                    $"SAP {product.Code}\nDN not read\nCustomer —\nCarton extra {_console.CartonExtra ?? "—"}");
+            }
+            _logger?.LogWarning("Could not read the SAP mapping of the selected Product.");
+        }
+    }
+
+    /// <summary>Unlocking a Batch queues its automatic export (when the Factory exports on unlock). Never blocks.</summary>
+    private void Console_BatchUnlocked(object? sender, (Guid FactoryId, Guid BatchId) unlocked)
+    {
+        if (_sap is null)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var result = await _sap.RequestExportAsync(unlocked.FactoryId, unlocked.BatchId);
+                _logger?.LogInformation("Batch export request on unlock. Ok={Ok} Queued={Queued}", result.Ok, result.Ok && result.Value);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning("Batch export request on unlock failed: {Type}", ex.GetType().Name);
+            }
+        });
     }
 
     private void ShowProductDetails(string text)
@@ -650,19 +746,214 @@ public sealed class ProductionConsoleView : OperatorView
                 return;
             }
 
+            if (match.Kind == ProductBarcodeMatchKind.NotFound && CartonBarcode.FactoryUsesSapCodes(_console.Products))
+            {
+                switch (CartonBarcode.Classify(code, out var carton))
+                {
+                    case ScannedCodeKind.Carton:
+                        await SelectCartonAsync(code, carton!);
+                        return;
+                    case ScannedCodeKind.Ean:
+                        _logger?.LogInformation("Scanner Product selection outcome: EAN scanned.");
+                        Say(ConsoleResult.Refused(
+                            $"Wrong barcode: {code} is the 13-digit EAN product barcode. Scan the long 20-digit carton barcode below the label."));
+                        return;
+                    case ScannedCodeKind.WrongLength:
+                        _logger?.LogInformation("Scanner Product selection outcome: carton barcode length.");
+                        Say(ConsoleResult.Refused(
+                            $"Wrong barcode: {code.Length} digits scanned. The carton barcode has 20 digits; scan the whole barcode again."));
+                        return;
+                }
+            }
+
             await SelectResolvedProductAsync(code, match.Product?.Code ?? code);
         });
     }
 
+    /// <summary>
+    /// A 20-digit carton barcode (Leschaco): the first 6 digits select the Product by its code (= SAP code), the next 7
+    /// are the Batch, created by the backend when missing, then selected and locked; the last 7 are sent with every
+    /// scan. Asks before changing a selected Product or a locked Batch; never changes anything while production runs.
+    /// </summary>
+    private async Task SelectCartonAsync(string scannedCode, CartonCode carton)
+    {
+        CartonSelectionDecision Decide() => CartonBarcode.Decide(carton, _console.Products, _console.Product, _console.Batch,
+            _console.IsRunning, _console.IsStarting, _console.IsBatchLocked);
+        var decision = Decide();
+        var factoryId = _console.Factory?.Id;
+        var currentProduct = _console.Product;
+        var batch = _console.Batch;
+        var session = _console.Session;
+        var generation = _scannerLookupGeneration;
+        var confirmed = false;
+        switch (decision.Kind)
+        {
+            case CartonSelectionKind.UnknownSap:
+                _logger?.LogInformation("Scanner carton outcome: unknown SAP code.");
+                Say(ConsoleResult.Refused(
+                    $"Unknown SAP code {carton.SapCode} (carton {scannedCode}). Ask a factory admin to add a product with Product code {carton.SapCode}."));
+                return;
+            case CartonSelectionKind.AlreadySelected:
+                if (batch is not null && _console.CartonExtra != carton.Extra && !_console.IsRunning && !_console.IsStarting)
+                {
+                    _console.SetCarton(batch.Id, carton.Extra);
+                }
+                Say(ConsoleResult.Done($"Carton: product {decision.Product!.Code} and batch {carton.BatchCode} are already selected."));
+                return;
+            case CartonSelectionKind.Running:
+                _logger?.LogInformation("Scanner carton outcome: running.");
+                Say(ConsoleResult.Refused(
+                    $"Carton {carton.SapCode} / {carton.BatchCode} does not match the running product {currentProduct?.Code} / batch {batch?.Code}. Stop production before changing."));
+                return;
+            case CartonSelectionKind.ConfirmSwitch:
+            case CartonSelectionKind.ConfirmUnlockAndSwitch:
+                var target = decision.Product!;
+                var question = decision.Kind == CartonSelectionKind.ConfirmUnlockAndSwitch
+                    ? $"Batch {batch?.Code} is locked to product {currentProduct?.Code}. Scanned carton: product {target.Code}, batch {carton.BatchCode}. Unlock the batch and switch?"
+                    : $"Scanned carton: product {target.Code}, batch {carton.BatchCode}. Current product is {currentProduct!.Code}. Switch to {target.Code}?";
+                var answer = MessageBox.Show(this, question, "Switch product", MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+                if (!ScannerInputAvailable || generation != _scannerLookupGeneration || Decide() != decision
+                    || _console.Factory?.Id != factoryId || _console.Product?.Id != currentProduct?.Id
+                    || _console.Batch?.Id != batch?.Id || _console.Session != session)
+                {
+                    _logger?.LogInformation("Scanner carton outcome: console changed.");
+                    Say(ConsoleResult.Refused("The console changed while the question was open. Scan again."));
+                    return;
+                }
+                if (answer != DialogResult.Yes)
+                {
+                    _logger?.LogInformation("Scanner carton outcome: not changed.");
+                    Say(ConsoleResult.Done("Product not changed."));
+                    return;
+                }
+                confirmed = true;
+                break;
+            case CartonSelectionKind.Select:
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(carton));
+        }
+
+        var product = decision.Product!;
+        try
+        {
+            await GuardedAsync(async token =>
+            {
+                var unlocked = false;
+                if (_console.IsBatchLocked)
+                {
+                    var unlock = _console.UnlockBatch(confirmed: true);
+                    if (!unlock.Ok)
+                    {
+                        Say(unlock);
+                        return;
+                    }
+                    unlocked = true;
+                }
+
+                // Leave no old Batch or carton context available to START while the new Batch is being read.
+                var cleared = _console.SelectBatch(null);
+                if (!cleared.Ok)
+                {
+                    Say(cleared);
+                    return;
+                }
+                if (_console.Product?.Id != product.Id)
+                {
+                    var selecting = _console.SelectProductAsync(product.Id, token);
+                    if (confirmed && currentProduct is not null && factoryId is { } switchedFactory
+                        && _console.Factory?.Id == switchedFactory && _console.Product?.Id == product.Id)
+                    {
+                        _audit?.ReportProductSwitched(switchedFactory, currentProduct.Code, product.Code, batch?.Code, unlocked);
+                    }
+                    var selection = await selecting;
+                    if (_console.Product?.Id != product.Id)
+                    {
+                        SayIfRefused(selection);
+                        return;
+                    }
+                }
+
+                if (IsDisposed || Disposing || generation != _scannerLookupGeneration
+                    || _console.Factory?.Id != factoryId || _console.Product?.Id != product.Id
+                    || _console.Batch is not null || _console.IsRunning || _console.IsStarting || _console.IsBatchLocked)
+                {
+                    Say(ConsoleResult.Refused("The console changed meanwhile. Scan the carton again."));
+                    return;
+                }
+                if (_sap is null)
+                {
+                    Say(ConsoleResult.Refused("Carton batches need the backend connection."));
+                    return;
+                }
+                var found = await _sap.CartonBatchAsync(product.Id, carton.BatchCode, token);
+                if (!found.Ok || found.Value is null)
+                {
+                    _logger?.LogInformation("Scanner carton outcome: batch refused.");
+                    Say(ConsoleResult.Refused($"Carton batch {carton.BatchCode}: {found.Message}"));
+                    return;
+                }
+                if (_console.Batches.All(b => b.Id != found.Value.Id))
+                {
+                    var reload = await _console.ReloadListsAsync(token);
+                    if (!reload.Ok)
+                    {
+                        SayIfRefused(reload);
+                        return;
+                    }
+                }
+                if (IsDisposed || Disposing || generation != _scannerLookupGeneration
+                    || _console.Factory?.Id != factoryId || _console.Product?.Id != product.Id || _console.Batch is not null
+                    || _console.IsRunning || _console.IsStarting || _console.IsBatchLocked)
+                {
+                    Say(ConsoleResult.Refused("The console changed meanwhile. Scan the carton again."));
+                    return;
+                }
+                var selected = _console.SelectBatch(found.Value.Id);
+                if (!selected.Ok)
+                {
+                    Say(selected);
+                    return;
+                }
+                _console.SetCarton(found.Value.Id, carton.Extra);
+                var locked = _console.LockBatch();
+                if (!locked.Ok)
+                {
+                    Say(locked);
+                    return;
+                }
+                _logger?.LogInformation("Scanner carton outcome: selected. CreatedBatch={Created}", found.Value.Created);
+                Say(ConsoleResult.Done(
+                    $"Carton: product {product.Code}, batch {carton.BatchCode}{(found.Value.Created ? " (new batch)" : "")} selected and locked."));
+                _ = ReadSapInfoAsync();
+                Render();
+            });
+        }
+        catch (Exception exception) when (!IsDisposed && !Disposing)
+        {
+            _logger?.LogWarning(exception, "Scanner carton outcome: failed.");
+            Say(ConsoleResult.Refused("The carton could not be applied. Check the backend connection and try again."));
+        }
+    }
+
     private async Task SelectResolvedProductAsync(string scannedCode, string productCode)
     {
-        var decision = ScannerProductSelector.Decide(
+        ScannerProductSelectionDecision Decide() => ScannerProductSelector.Decide(
             productCode,
             _console.Products,
             _console.Product,
             _console.IsRunning,
             _console.IsStarting,
             _console.IsBatchLocked);
+        var decision = Decide();
+        var factoryId = _console.Factory?.Id;
+        var currentProduct = _console.Product;
+        var batch = _console.Batch;
+        var session = _console.Session;
+        var generation = _scannerLookupGeneration;
+        var confirmedSwitch = false;
+        var unlocked = false;
 
         switch (decision.Kind)
         {
@@ -690,10 +981,48 @@ public sealed class ProductionConsoleView : OperatorView
                 return;
             case ScannerProductSelectionKind.AlreadySelected:
                 return;
-            case ScannerProductSelectionKind.Locked:
-                _logger?.LogInformation("Scanner Product selection outcome: locked.");
-                Say(ConsoleResult.Refused("Product is locked: stop production and unlock to change"));
+            case ScannerProductSelectionKind.Running:
+                _logger?.LogInformation("Scanner Product selection outcome: running.");
+                Say(ConsoleResult.Refused(
+                    $"Scanned product {decision.Product!.Code} does not match the running product {currentProduct?.Code}. Stop production before changing the product."));
                 return;
+            case ScannerProductSelectionKind.ConfirmSwitch:
+            case ScannerProductSelectionKind.ConfirmUnlockAndSwitch:
+                var question = decision.Kind == ScannerProductSelectionKind.ConfirmUnlockAndSwitch
+                    ? $"Batch {batch?.Code} is locked to product {currentProduct!.Code}. Scanned product {decision.Product!.Code}. Unlock the batch and switch to {decision.Product.Code}?"
+                    : $"Scanned product {decision.Product!.Code}. Current product is {currentProduct!.Code}. Switch to {decision.Product.Code}?";
+                var switchAnswer = MessageBox.Show(this, question, "Switch product", MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+
+                var updated = Decide();
+                if (!ScannerInputAvailable || generation != _scannerLookupGeneration
+                    || updated != decision || _console.Factory?.Id != factoryId
+                    || _console.Product?.Id != currentProduct!.Id || _console.Batch?.Id != batch?.Id
+                    || _console.Session != session)
+                {
+                    _logger?.LogInformation("Scanner Product selection outcome: console changed.");
+                    Say(ConsoleResult.Refused("The console changed while the question was open. Scan again."));
+                    return;
+                }
+                if (switchAnswer != DialogResult.Yes)
+                {
+                    _logger?.LogInformation("Scanner Product selection outcome: not changed.");
+                    Say(ConsoleResult.Done("Product not changed."));
+                    return;
+                }
+                if (decision.Kind == ScannerProductSelectionKind.ConfirmUnlockAndSwitch)
+                {
+                    var unlockResult = _console.UnlockBatch(confirmed: true);
+                    if (!unlockResult.Ok)
+                    {
+                        _logger?.LogInformation("Scanner Product selection outcome: unlock refused.");
+                        Say(unlockResult);
+                        return;
+                    }
+                    unlocked = true;
+                }
+                confirmedSwitch = true;
+                break;
             case ScannerProductSelectionKind.Select:
                 break;
             default:
@@ -704,7 +1033,15 @@ public sealed class ProductionConsoleView : OperatorView
         {
             await GuardedAsync(async token =>
             {
-                var result = await _console.SelectProductAsync(decision.Product!.Id, token);
+                var selection = _console.SelectProductAsync(decision.Product!.Id, token);
+                // Selection is applied before limits are read; a limits error does not undo the switch.
+                if (confirmedSwitch && factoryId is { } switchedFactory
+                    && _console.Factory?.Id == switchedFactory && _console.Product?.Id == decision.Product.Id)
+                {
+                    _audit?.ReportProductSwitched(switchedFactory, currentProduct!.Code,
+                        decision.Product.Code, batch?.Code, unlocked);
+                }
+                var result = await selection;
                 if (IsDisposed || Disposing)
                 {
                     return;
@@ -1622,7 +1959,19 @@ public sealed class ProductionConsoleView : OperatorView
         _runSession.Margin = new Padding(0, 2, 0, 0);
         bar.Controls.Add(Group(null, _runState, _runSession), 0, 0);
         _productText.Visible = false;
-        bar.Controls.Add(Group("PRODUCT", _productBox, _productText, _productDetails), 1, 0);
+        _productText.AutoSize = false;
+        _productText.AutoEllipsis = true;
+        _productText.Height = 26;
+        var productGroup = Group("PRODUCT", _productBox, _productText, _productDetails, _sapLine);
+        // Hidden controls keep explicit cells, so locking cannot reorder the Product and DN.
+        for (var row = 0; row < productGroup.Controls.Count; row++)
+        {
+            productGroup.SetCellPosition(productGroup.Controls[row], new TableLayoutPanelCellPosition(0, row));
+        }
+        // Reserve the same one-line detail space for ordinary and SAP Products.
+        productGroup.RowStyles[3] = new RowStyle(SizeType.Absolute, 26);
+        productGroup.RowStyles[4] = new RowStyle(SizeType.Absolute, 24);
+        bar.Controls.Add(productGroup, 1, 0);
 
         _limitTiles.AutoSize = true;
         _limitTiles.AutoSizeMode = AutoSizeMode.GrowAndShrink;
@@ -1698,14 +2047,14 @@ public sealed class ProductionConsoleView : OperatorView
         messages.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         messages.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
         messages.Margin = new Padding(0, 6, 0, 0);
-        foreach (var label in new[] { _loginNotice, _contextFeedback, _plcPreparationLabel })
+        foreach (var label in new[] { _loginNotice, _contextFeedback, _exportWarning, _plcPreparationLabel })
         {
             label.Margin = new Padding(0, 0, 0, 4);
             messages.Controls.Add(label);
         }
 
         Finish(messages);
-        FitWidth(messages, _loginNotice, _contextFeedback, _plcPreparationLabel);
+        FitWidth(messages, _loginNotice, _contextFeedback, _exportWarning, _plcPreparationLabel);
         bar.Controls.Add(messages, 0, 1);
         bar.SetColumnSpan(messages, 7);
         return bar;
