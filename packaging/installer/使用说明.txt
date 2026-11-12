@@ -18,8 +18,11 @@ Smart Track V2 使用说明（安装版）
 三、登录与账号
 - 点右上角的用户按钮登录（Log in）。不登录只能查看 Console。
 - 账号分两种：
-  · Factory admin（工厂管理员）：可以使用所有页面，管理操作员账号，输入授权码。
-  · Operator（操作员）：在 Console 生产（选产品和批次、START、STOP）、查看 History；勾选“Allow History export”后才能导出。
+  · Factory admin（ADMIN，工厂管理员）：可以使用供应商为本工厂打开的功能（如管理操作员账号、输入授权码）。
+  · Operator（OP，操作员）：在 Console 生产（选产品和批次、START、STOP）、查看 History；其他功能由 ADMIN 在 Settings › PERMISSIONS 按工厂统一打开。
+- 每个功能（如 History 导出、Profiles、Batches、SAP MAPPINGS）是否可用，在 Settings › PERMISSIONS 设置：
+  供应商决定 ADMIN 可以用哪些，ADMIN 再决定 OP 可以用哪些（不能超过 ADMIN 自己的范围）。修改对全工厂所有账号生效。
+- 还没有工位凭据（未完成首次设置）时，任何人都不能登录，只能看 Console 和 Settings › DIAGNOSTICS。
 - 登录后点用户按钮：
   · Switch user… 换人登录，生产不会停；
   · Change password… 修改自己的密码；
@@ -52,6 +55,7 @@ Smart Track V2 使用说明（安装版）
 - 相机：在 SETTINGS › Camera 保存一次相机 IP 和端口，之后每次按 START 时连接相机。
 - PLC：参数在 SETTINGS › PLC 页配置（停止生产时可改，重启生效）。真实写入仍需 PLC 工程师的就绪确认和工厂提供的 Reject 时间窗，缺一项就不写，详见安装目录 README_ZH.md。
 - 相机图片：在开始菜单“Smart Track V2 › 相机图片接收设置”单独设置一次（需管理员权限），设置后重新打开 Smart Track 即自动启用图片配对。
+- SAP 拣货单导入和自动导出（使用 SFTP 的工厂）：按《SFTP 安装说明》设置。文件夹检查脚本在安装目录 sap-sftp\Setup-SapFolders.cmd。
 
 六、文件位置
 - 程序：C:\Program Files\SmartTrackV2

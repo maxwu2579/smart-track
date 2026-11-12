@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Smart Track V2 User Manual</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm; }
+  body { font-family: "Segoe UI", Arial, sans-serif; font-size: 10.5pt; line-height: 1.55; color: #1a1a1a; }
+  h1 { font-size: 20pt; margin: 0 0 4pt; }
+  .meta { color: #666; margin-bottom: 14pt; }
+  h2 { font-size: 13.5pt; margin: 18pt 0 6pt; padding-bottom: 3pt; border-bottom: 1px solid #ccc; break-after: avoid; }
+  h3 { font-size: 11pt; margin: 10pt 0 4pt; break-after: avoid; }
+  p { margin: 4pt 0; }
+  ul, ol { margin: 4pt 0; padding-left: 20pt; }
+  li { margin: 2pt 0; }
+  table { border-collapse: collapse; width: 100%; margin: 6pt 0; break-inside: avoid; }
+  th, td { border: 1px solid #bbb; padding: 4pt 6pt; text-align: left; vertical-align: top; }
+  th { background: #f0f0f0; }
+  code { font-family: Consolas, monospace; font-size: 9.5pt; background: #f4f4f4; padding: 0 2pt; }
+  .note { background: #f6f6f6; border-left: 3px solid #999; padding: 4pt 8pt; margin: 6pt 0; break-inside: avoid; }
+  .toc li { margin: 0; }
+  .contact { margin-top: 14pt; }
+  figure { margin: 6pt 0 10pt; break-inside: avoid; }
+  figure img { width: 100%; border: 1px solid #ccc; display: block; }
+  figcaption { color: #666; font-size: 9pt; margin-top: 2pt; }
+</style>
+</head>
+<body>
+<h1>Smart Track V2 User Manual</h1>
+<div class="meta">2026-11-06 (2026-11-10: section 11 SAP picklists and carton barcodes added; 2026-11-12: feature switches and screenshots added). English translation of the Chinese manual; if the two differ, the Chinese version applies.</div>
+
+<p>Smart Track V2 receives the barcode the camera reads from every product on the production line, decides pass or fail against the limits set for the product, rejects failed products through the PLC, and keeps every scan record. The software interface is in English; buttons and page names in this manual are written exactly as they appear on screen.</p>
+
+<ol class="toc">
+  <li>Installation and first start</li>
+  <li>The interface</li>
+  <li>Login, accounts and permissions</li>
+  <li>Product setup (PROFILES)</li>
+  <li>Batches (BATCHES)</li>
+  <li>Production (CONSOLE)</li>
+  <li>Understanding scan results and rejects</li>
+  <li>Scan records and export (HISTORY)</li>
+  <li>Settings (SETTINGS)</li>
+  <li>License</li>
+  <li>SAP picklists and carton barcodes</li>
+  <li>Frequently asked questions</li>
+</ol>
+
+<h2>1. Installation and first start</h2>
+<p>Done once per computer; afterwards the supplier sets up the accounts and the license.</p>
+<ol>
+  <li>The computer administrator runs the installer. The program comes with its own database and does not affect other software on the computer.</li>
+  <li>Using <b>the Windows account used for daily work</b>, double-click "Smart Track V2" on the desktop, fill in the factory code, factory name, station code and station name, and click "Finish setup".</li>
+  <li>The supplier logs in, creates the factory's first Factory admin account and enters the license key (see section 10).</li>
+</ol>
+<ul>
+  <li>From then on the program opens automatically each time you log in to Windows, but it never starts production by itself.</li>
+  <li>First-time setup can only be done with one Windows account, and the software must be used with that account afterwards.</li>
+  <li>Mitsubishi MX Component is not installed with this program; the site engineer installs it separately. It is required for PLC communication.</li>
+  <li>Closing the software window ends the session; the background service shuts down normally by itself.</li>
+</ul>
+
+<h2>2. The interface</h2>
+<table>
+  <tr><th style="width:24%">Where</th><th>What it contains</th></tr>
+  <tr><td>Top bar</td><td>Select the <b>Factory</b>; at the top right is the user button (log in, switch user, change password, log out)</td></tr>
+  <tr><td><b>CONSOLE</b></td><td>Main production screen: select product and batch, lock, START / STOP, live results</td></tr>
+  <tr><td><b>PROFILES</b></td><td>Create products, set the limits, fill in product details</td></tr>
+  <tr><td><b>BATCHES</b></td><td>Create batches, see the products in a batch</td></tr>
+  <tr><td><b>HISTORY</b></td><td>Search and export scan records</td></tr>
+  <tr><td><b>SETTINGS</b></td><td>CAMERA, PLC, FIXED FIELDS, ACCOUNTS, AUDIT LOG, LICENSE, DIAGNOSTICS, EXPORT TEMPLATES, SAP MAPPINGS, PERMISSIONS (SUPER also has PRODUCTION DATA). Only the pages you have permission for are shown</td></tr>
+</table>
+<figure><img src="images/manual_20261112/console-running.png" alt="CONSOLE during production"><figcaption>The CONSOLE during production. The screenshots in this manual come from a test environment, so they show a yellow SIMULATION · CAM + PLC tag at the top and TEST BENCH at the bottom right; a production installation shows neither.</figcaption></figure>
+<p>When the camera or PLC is in simulation mode, the interface clearly shows <i>SIMULATED</i> or <i>FakeCamera / FakePLC</i>; no real device is connected then.</p>
+
+<h2>3. Login, accounts and permissions</h2>
+<p>The supplier uses SUPER, the customer's supervisors use Factory admin (ADMIN), and line staff use Operator (OP). Available features are set per factory and per role; all accounts of the same role in the same factory share one set of switches.</p>
+<table>
+  <tr><th>Action</th><th>SUPER</th><th>ADMIN</th><th>OP</th></tr>
+  <tr><td>Console production, view History</td><td>Yes</td><td>Yes, after login</td><td>Yes, after login</td></tr>
+  <tr><td>History export, Profiles, Batches, SAP mappings, export templates, fixed fields, Diagnostics</td><td>Yes</td><td>Turned on by SUPER</td><td>Turned on by ADMIN or SUPER, within what ADMIN has</td></tr>
+  <tr><td>Camera, PLC, account management, audit log, license</td><td>Yes</td><td>Turned on by SUPER</td><td>Never</td></tr>
+  <tr><td>PERMISSIONS page</td><td>Can change ADMIN and OP</td><td>Can change OP</td><td>No</td></tr>
+  <tr><td>Create ADMIN, clear production data</td><td>Yes</td><td>No</td><td>No</td></tr>
+</table>
+<h3>Feature switches (SETTINGS › PERMISSIONS)</h3>
+<p>Select the Factory, tick features in the table, then click <b>Save ADMIN</b> or <b>Save OP</b> to save one column. OP can only get features ADMIN already has. When SUPER turns off a feature for ADMIN, the same feature is also removed from OP; if it is later turned on again for ADMIN, it must be given to OP again separately. Every save is written to the audit log, including any OP features turned off as a result. If someone else saved in the meantime, click <b>Reload</b> and make the change again.</p>
+<p>A new factory starts with every switch off; SUPER configures them. After an upgrade, existing factories have every ADMIN feature on; if at least one OP was previously allowed to export History, every OP in that factory gets History export. Changes take effect immediately: people already logged in see updated menus after switching pages once, without logging in again. Features without permission have no menu or tab at all.</p>
+<figure><img src="images/manual_20261112/permissions-admin.png" alt="PERMISSIONS as seen by ADMIN"><figcaption>SETTINGS › PERMISSIONS as seen by ADMIN: the ADMIN column is read-only, the OP column can be ticked; the last column says whether the feature can be given to OP.</figcaption></figure>
+<figure><img src="images/manual_20261112/op-settings.png" alt="What OP sees"><figcaption>OP with only Export History and Diagnostics: the top bar shows only CONSOLE, HISTORY and SETTINGS; SETTINGS shows only DIAGNOSTICS.</figcaption></figure>
+<h3>Login rules</h3>
+<ul>
+  <li>Click the user button at the top right, enter <i>Username</i> and <i>Password</i>, click <b>Log in</b>.</li>
+  <li>At shift change click the user button → <b>Switch user…</b>; production does not stop. <b>Change password…</b> changes your own password; <b>Log out</b> logs out (production does not stop either).</li>
+  <li>Passwords are 8–128 characters. Five wrong passwords in a row lock the account for 5 minutes. After 24 hours without activity the user is logged out automatically.</li>
+</ul>
+<figure><img src="images/manual_20261112/login.png" alt="Login window" style="width:200px"><figcaption>Login window</figcaption></figure>
+<h3>Managing accounts (SETTINGS › ACCOUNTS)</h3>
+<ol>
+  <li>Select the Factory in the top bar.</li>
+  <li>Create: click <b>New account…</b>, fill in <i>Username</i>, <i>Display name</i>, <i>Password</i>, <i>Confirm password</i>, click <b>Save</b>.</li>
+  <li>Change: select an account in the list, change it on the right and click <b>Save changes</b>. Untick <i>Active</i> to disable an account; <b>Reset password…</b> sets a new password for an operator who has forgotten it.</li>
+  <li><i>Record the logged-in operator with each scan</i>: when ticked, every scan record stores the person logged in at the time. Off by default.</li>
+</ol>
+<figure><img src="images/manual_20261112/accounts.png" alt="SETTINGS › ACCOUNTS"><figcaption>SETTINGS › ACCOUNTS</figcaption></figure>
+<p>Admins with the Accounts feature can create and change Operators. To add or change a Factory admin, contact the supplier. <b>SETTINGS › AUDIT LOG</b> records logins, account changes, production start and stop, settings changes and license changes; records cannot be deleted or changed.</p>
+
+<h2>4. Product setup (PROFILES)</h2>
+<p>Every product must be created and given limits before it can be produced. Users with the Products and profiles feature can make changes; this page is read-only while production is running.</p>
+<h3>Create a product</h3>
+<ol>
+  <li>Under <i>Create Product (in the selected Factory)</i>, fill in <i>Product code</i> (you can click the box and scan the product barcode with a scanner to fill it in) and <i>Product name</i>.</li>
+  <li>Click <b>Create Product</b>. Product codes cannot repeat within one factory.</li>
+</ol>
+<h3>Limits (Barcode Profile)</h3>
+<p>Select a product in the list, fill in two values under <i>Limits of the Product selected in the list</i>, and click <b>Save as new version</b>:</p>
+<table>
+  <tr><th style="width:24%">Item</th><th>Meaning</th></tr>
+  <tr><td><i>Minimum Score</i></td><td>Lowest acceptable camera read score. Below it the product fails (LOW_SCORE)</td></tr>
+  <tr><td><i>Expected Count</i></td><td>Number of characters the camera should read. Fewer than this and the product fails (COUNT_TOO_SHORT)</td></tr>
+</table>
+<ul>
+  <li>Each save creates a new version; older versions stay in the <i>Profile versions</i> list for reference.</li>
+  <li><b>There are no defaults.</b> A product without limits shows <i>NO BARCODE PROFILE</i> and cannot be produced.</li>
+</ul>
+<h3>Product details</h3>
+<ul>
+  <li>You can fill in details such as Brand, Model, Type, Rating and Pack size, then click <b>Save details</b>. These details are stored with every scan record and can be used in exports.</li>
+  <li>Use <b>Add title</b> to add a detail, or rename or retire an existing one. After retiring, older scan records keep their values.</li>
+  <li><i>Product barcode</i>: click this box and scan the barcode the operator will scan on the line (on the carton or the product). After saving, scanning the same barcode on the Console selects this product automatically. The barcode must be 4–64 characters, without spaces, and not used by another product.</li>
+</ul>
+<figure><img src="images/manual_20261112/profiles.png" alt="PROFILES"><figcaption>PROFILES: on the left, the product list and limit versions; on the right, product details, product barcode and limits.</figcaption></figure>
+
+<h2>5. Batches (BATCHES)</h2>
+<ol>
+  <li>Under <i>Create Batch (in the selected Factory)</i>, fill in <i>Batch code</i> and click <b>Create Batch</b>.</li>
+  <li>Select a batch in the list and click <b>Use on Console</b>; the Console then selects this batch.</li>
+</ol>
+<ul>
+  <li>Products do not need to be added to a batch by hand: when production starts on the Console with a product, that product is added to the batch automatically and shown under <i>Products in this Batch</i>.</li>
+  <li>Scan records are stored by batch and can later be searched and exported by batch in History.</li>
+</ul>
+<figure><img src="images/manual_20261112/batches.png" alt="BATCHES"><figcaption>BATCHES: when a batch is selected, the products it contains are listed on the right.</figcaption></figure>
+
+<h2>6. Production (CONSOLE)</h2>
+<h3>Starting production</h3>
+<ol>
+  <li>Log in. Without logging in you can only look, not operate (except STOP).</li>
+  <li>Select the Factory in the top bar.</li>
+  <li>Select the <b>Product</b>: from the drop-down list, or by scanning the product's <i>Product barcode</i>; the screen then shows <i>Product … selected by scanner</i>.</li>
+  <li>Select the <b>Batch</b>, or click <b>Use on Console</b> on the BATCHES page.</li>
+  <li>Click <b>LOCK</b> to lock the batch; the button shows <i>LOCKED · batch code</i>.</li>
+  <li>Press <b>START</b>. The software first checks the product, batch and limits with the backend, then starts receiving camera results.</li>
+</ol>
+<div class="note">START does not lock the batch by itself. If the batch is not locked, the message <i>Lock Batch first</i> appears. When START is refused, the screen gives the reason, for example no product selected, no limits set or no license.</div>
+<h3>During production</h3>
+<ul>
+  <li><b>LIMITS</b> shows the current product's minimum score and expected count.</li>
+  <li><b>LIVE RESULTS</b> shows the latest results; <i>Recent results</i> lists the latest scans in time order, and clicking a row shows its <i>Scan details</i>.</li>
+  <li>The product or batch cannot be changed during production.</li>
+</ul>
+<h3>Stopping and changing batch</h3>
+<ul>
+  <li>Press <b>STOP</b> to stop. STOP can be pressed at any time, regardless of login and license. After stopping, the batch <b>stays locked</b>.</li>
+  <li>To change batch: after stopping, click the lock button, choose <b>Unlock Batch</b> and confirm, then select the new batch. Existing scan records stay under their original batch.</li>
+</ul>
+<figure><img src="images/manual_20261112/unlock-batch.png" alt="Unlock Batch confirmation" style="width:360px"><figcaption>Unlock Batch confirmation</figcaption></figure>
+
+<h2>7. Understanding scan results and rejects</h2>
+<table>
+  <tr><th style="width:18%">Result</th><th>Meaning</th><th style="width:22%">Rejected?</th></tr>
+  <tr><td><b>PASS</b></td><td>Good: score and count both meet the limits, and the barcode has not been seen before</td><td>No</td></tr>
+  <tr><td><b>RED</b></td><td>Failed; reasons in the table below (there may be several)</td><td>Yes</td></tr>
+  <tr><td><b>NO_READ</b></td><td>The camera read no barcode text at all</td><td>The software sends no reject signal (the PLC handles it)</td></tr>
+</table>
+<table>
+  <tr><th style="width:24%">RED reason</th><th>Meaning</th></tr>
+  <tr><td><code>DUPLICATE</code></td><td>The same barcode text has been recorded before (checked across all products and batches)</td></tr>
+  <tr><td><code>LOW_SCORE</code></td><td>Score below <i>Minimum Score</i></td></tr>
+  <tr><td><code>COUNT_TOO_SHORT</code></td><td>Fewer characters read than <i>Expected Count</i></td></tr>
+</table>
+<h3>Reject signal status</h3>
+<table>
+  <tr><th style="width:24%">Status</th><th>Meaning</th></tr>
+  <tr><td><code>DISPATCHED</code></td><td>The reject signal was sent to the PLC and the PLC driver confirmed it. This does not guarantee the product was physically rejected; please check on site</td></tr>
+  <tr><td><code>DISPATCH_FAILED</code></td><td>The reject signal was not sent (for example the PLC is not connected or the write conditions were not met). Check this product by hand</td></tr>
+  <tr><td><code>UNCERTAIN</code></td><td>Sent, but the result is unknown. For safety, <b>further reject signals are paused</b>; see below</td></tr>
+</table>
+<div class="note">When <i>REJECT OUTPUT BLOCKED — UNCERTAIN WRITE</i> appears: first check the product and the machine; once it is safe, click <b>Resume Reject output…</b> on the Console and confirm. After resuming, reject signals are only sent for new scans; <b>earlier signals are not resent</b>. <i>REJECT WARNINGS</i> lists reject records that need attention.</div>
+
+<h2>8. Scan records and export (HISTORY)</h2>
+<p>All scan records are kept; they can be viewed but not changed. Any logged-in user can view them.</p>
+<ol>
+  <li>Set the conditions under <i>Filters</i>: Batch, Product, Result (PASS / RED / NO_READ), Reason, <i>Barcode (exact)</i> (full barcode), <i>Recorded from (UTC)</i> (start time), then click <b>Search</b>.</li>
+  <li>Records are listed newest first; click <b>Load more</b> to load more.</li>
+  <li>Export: choose a <i>Template</i> (export template), click <b>Export…</b> and choose where to save. <i>Standard</i> is the built-in full Excel format.</li>
+</ol>
+<ul>
+  <li>Exporting needs the Export History feature, which is controlled by the factory's role switches.</li>
+  <li>When a CSV file is opened in Excel, long numbers may appear in scientific notation or lose leading zeros; the file itself keeps the original text. Choose an Excel (.xlsx) template when the format must be kept.</li>
+</ul>
+<figure><img src="images/manual_20261112/history.png" alt="HISTORY"><figcaption>HISTORY: set the conditions and click Search; PASS is green, RED is red, NO_READ is yellow.</figcaption></figure>
+
+<h2>9. Settings (SETTINGS)</h2>
+<p>The pages below are available according to the feature switches. Camera and PLC settings can only be changed while <b>production is stopped</b>.</p>
+<table>
+  <tr><th style="width:20%">Page</th><th>Contents</th><th style="width:24%">When it takes effect</th></tr>
+  <tr><td><b>CAMERA</b></td><td>Camera (SICK TCP) IP address and port. <b>Test connection</b> tests the connection; <b>Save and apply</b> saves. A live camera image (LIVE VIEW) can be shown below</td><td>Immediately; the camera is connected when production starts</td></tr>
+  <tr><td><b>PLC</b></td><td>MX Component logical station number, reject signal address (M bit), signal mode (OnOnly or Pulse). The lower part of the page lists the conditions for reject writes</td><td><b>After restarting the software</b></td></tr>
+  <tr><td><b>FIXED FIELDS</b></td><td>Fixed fields: fixed values for the factory or a product (for example the line number), stored with every scan record and usable in exports</td><td>For scans after saving</td></tr>
+  <tr><td><b>EXPORT TEMPLATES</b></td><td>Export templates: which columns, column headings, time zone and file format (CSV or Excel). Affects exported files only, not the records</td><td>Immediately</td></tr>
+  <tr><td><b>ACCOUNTS</b> / <b>AUDIT LOG</b></td><td>Account management and audit log; see section 3</td><td>—</td></tr>
+  <tr><td><b>LICENSE</b></td><td>License; see section 10</td><td>—</td></tr>
+  <tr><td><b>SAP MAPPINGS</b></td><td>SAP code → DN number and customer mappings, plus the status of picklist import and automatic export; see section 11</td><td>Immediately; affects later scans only</td></tr>
+  <tr><td><b>PRODUCTION DATA</b></td><td>Visible to SUPER only: clears commissioning scan data before go-live; see section 11.5</td><td>—</td></tr>
+  <tr><td><b>DIAGNOSTICS</b></td><td>Backend and station status; <b>Export diagnostics…</b> exports a diagnostics file (ZIP) to send to the supplier when there is a problem</td><td>—</td></tr>
+</table>
+<div class="note"><b>PLC Test on the PLC page</b> writes signals to the real PLC and is for engineers' commissioning only. Get permission from site staff first and make sure the machine is in a safe state. The engineering settings for the reject signal are made by the PLC engineer with management commands; the interface shows them read-only.</div>
+<figure><img src="images/manual_20261112/diagnostics.png" alt="DIAGNOSTICS"><figcaption>SETTINGS › DIAGNOSTICS: Export diagnostics… at the top left exports a diagnostics file.</figcaption></figure>
+
+<h2>10. License</h2>
+<p>Without a valid license START cannot be pressed; if the license expires during production, production does not stop, and STOP always works.</p>
+<ol>
+  <li>Log in as SUPER or as a Factory admin with the License feature and open <b>SETTINGS › LICENSE</b>.</li>
+  <li>Click <b>Copy Machine ID</b> and send the Machine ID (format <code>XXXX-XXXX-XXXX-XXXX</code>) to the supplier.</li>
+  <li>When you receive the license key, paste it into <i>Enter a license key</i> and click <b>Apply key</b>. The page shows the expiry (<i>Expires</i>) and the time remaining (<i>Time remaining</i>).</li>
+</ol>
+<ul>
+  <li>When less than 3 days remain, a yellow notice appears at the top. On renewal, the new key's duration is added to the current expiry date.</li>
+  <li>Each license key can be used only once and must be entered before the date given by the supplier (within 14 days of generation).</li>
+  <li>The key is bound to this computer. A new key is needed after changing the computer or reinstalling Windows.</li>
+  <li><b>Do not set the computer clock back.</b> Setting it back by more than 24 hours shows <i>The computer's clock was set back</i> and blocks START; setting the correct time again restores it.</li>
+</ul>
+<figure><img src="images/manual_20261112/license.png" alt="LICENSE"><figcaption>SETTINGS › LICENSE: on the left, the Machine ID and license status; on the right, enter the license key.</figcaption></figure>
+
+<h2>11. SAP picklists and carton barcodes</h2>
+<p>This section applies to factories whose product code is the SAP code (6 digits), such as Leschaco. Other factories work as before.</p>
+
+<h3>11.1 Picklists (DN mappings)</h3>
+<ul>
+  <li>When the customer's system transfers a picklist CSV (<code>Picklist_&lt;picklist number&gt;.csv</code>, three columns: SAP, DN NUMBER, CUSTOMER) to this computer, Smart Track reads it automatically every 60 seconds. Files that were read are moved to <code>processed</code>; files with a wrong format are moved to <code>failed</code>, with a <code>.error.txt</code> next to them explaining why.</li>
+  <li>When the same SAP code arrives again, the new DN and customer replace the old ones. If one file maps the same SAP code to two different DNs, the whole file is rejected.</li>
+  <li>In <b>SETTINGS › SAP MAPPINGS</b> you can view and search the mappings; admins can add, change or delete one by hand, and every change is written to the audit log. The right side of the page shows the time and any problem of the last import.</li>
+</ul>
+<figure><img src="images/manual_20261112/sap-mappings.png" alt="SAP MAPPINGS"><figcaption>SETTINGS › SAP MAPPINGS: on the left, the mappings; on the right, the status of picklist import (PICKLIST IMPORT) and automatic export (AUTOMATIC EXPORT). Last problem "none" means everything is fine.</figcaption></figure>
+
+<h3>11.2 Which barcode to scan</h3>
+<table>
+  <tr><th style="width:30%">Barcode</th><th>Result</th></tr>
+  <tr><td>The <b>long barcode (20 digits) at the bottom</b> of the carton label</td><td>Correct. The first 6 digits are the SAP code and select the product with the same Product code; digits 7–13 are the batch code — if the batch does not exist it is created — and the batch is then selected and locked; the last 7 digits are stored as they are in every scan record (<i>Carton extra</i>)</td></tr>
+  <tr><td>The 13-digit EAN product barcode at the top right</td><td>Shows <i>Wrong barcode … is the 13-digit EAN product barcode</i> and changes nothing. Scan the long barcode at the bottom</td></tr>
+  <tr><td>Only part of the barcode scanned (wrong number of digits)</td><td>Shows <i>Wrong barcode: N digits scanned</i>; scan the full barcode again</td></tr>
+  <tr><td>No product for the SAP code</td><td>Shows <i>Unknown SAP code</i>; an admin creates the product in PROFILES with this SAP code as Product code</td></tr>
+  <tr><td>The batch code already belongs to another product</td><td>Refused, with a message that batch and product do not match. Check the carton</td></tr>
+</table>
+<ul>
+  <li>If another product is already selected, or the batch is locked, you are first asked <i>Switch product</i>; the default button is <b>No</b>. Only Yes unlocks and switches.</li>
+  <li><b>No switching during production</b>: the message asks you to press STOP first.</li>
+  <li>All logged-in users can create a batch by scanning a carton; with the Batches feature it can also be created by hand on the BATCHES page. Every automatically created batch is written to the audit log.</li>
+</ul>
+
+<h3>11.3 SAP, DN and customer on the Console</h3>
+<p>Once a product is selected, one line under the product code and product details below PRODUCT shows <i>DN … · customer name</i>; if it is too long it ends with an ellipsis, and hovering over it shows the full SAP, DN, customer and Carton extra. If no mapping is found, it shows a yellow <i>NO DN — recorded without DN</i>: production can continue, but scan records made meanwhile have no DN or customer, so ask the customer to resend the picklist or add the mapping by hand as soon as possible. If the mappings cannot be read, it shows a yellow <i>DN not read</i>. DN and customer are copied into the record at the moment of the scan; later changes to the mappings do not change existing records.</p>
+<figure><img src="images/manual_20261112/console-dn.png" alt="DN line on the Console"><figcaption>The line under PRODUCT: DN number · customer name, with an ellipsis when too long.</figcaption></figure>
+
+<h3>11.4 Scan records and automatic export</h3>
+<ul>
+  <li>By default the automatic CSV export uses the History export columns plus four more: <b>SAP</b>, <b>DN</b>, <b>Customer</b> and <b>Carton extra</b>. Record times and the time in the file name use local time (default UTC+8), and the header states the offset; the manual History export (.xlsx) still uses UTC. For custom columns, the engineer can set a CSV export template, whose own time setting is then used.</li>
+  <li>The automatic export is set up by the engineer: by default, after every <b>Unlock Batch</b>, the batch's records not yet exported are written to one CSV file in <code>outgoing</code>, named <code>SmartTrack_&lt;factory&gt;_&lt;batch&gt;_&lt;date-time&gt;.csv</code>; it can also be set to export every N minutes. Each record is exported only once.</li>
+  <li>A failed export <b>does not affect production</b>: a yellow <i>Automatic export failed: … Production is not affected.</i> appears on the second line at the top of the Console, the SAP MAPPINGS page shows the reason, and the export catches up automatically once the problem is solved. Smart Track never deletes files in <code>outgoing</code>; the customer's system collects them.</li>
+</ul>
+
+<h3>11.5 Clearing commissioning data before go-live (SUPER)</h3>
+<ol>
+  <li>Press STOP and wait for reject requests to finish. Open <b>SETTINGS › PRODUCTION DATA</b> with the SUPER account.</li>
+  <li>You can also clear the batches (<i>Also clear the Batches</i>) and the SAP mappings. Click <b>Clear production data…</b> and enter the factory code to confirm.</li>
+  <li>The software backs up the database first; if the backup fails, nothing is cleared. After clearing, <b>barcodes scanned before no longer count as duplicates</b> (DUPLICATE) and are treated as new. Products, settings, accounts, the license and the audit log are not cleared.</li>
+</ol>
+<figure><img src="images/manual_20261112/production-data.png" alt="PRODUCTION DATA"><figcaption>SETTINGS › PRODUCTION DATA (visible to SUPER only): shows how many scans, batches and SAP mappings exist now.</figcaption></figure>
+
+<h2>12. Frequently asked questions</h2>
+<table>
+  <tr><th style="width:32%">Problem</th><th>What to do</th></tr>
+  <tr><td>START is refused</td><td>Read the reason on screen: not logged in, no product or batch selected, batch not locked, product has no limits (<i>NO BARCODE PROFILE</i>), no license</td></tr>
+  <tr><td>Scanning a carton shows <i>Wrong barcode</i> or <i>Unknown SAP code</i></td><td>See section 11.2</td></tr>
+  <tr><td>The scanner gives <i>Unknown product code</i></td><td>This barcode is not set as any product's Product barcode or Product code yet. An admin sets it in PROFILES</td></tr>
+  <tr><td>Many DUPLICATE results</td><td>The same barcode is read repeatedly. Check whether the camera reads the same product several times, or whether the product barcodes themselves repeat</td></tr>
+  <tr><td>Many LOW_SCORE / COUNT_TOO_SHORT results</td><td>Check camera focus, lighting and barcode print quality; check that the limits in PROFILES are suitable</td></tr>
+  <tr><td>RED shows <code>DISPATCH_FAILED</code></td><td>The reject signal was not sent. Handle the product by hand and check the write conditions listed on SETTINGS › PLC</td></tr>
+  <tr><td><i>REJECT OUTPUT BLOCKED</i> appears</td><td>After checking the product and the machine, click <b>Resume Reject output…</b> on the Console</td></tr>
+  <tr><td>Camera cannot connect</td><td>Check the IP and port in SETTINGS › CAMERA and click <b>Test connection</b>; check the network cable and camera power</td></tr>
+  <tr><td>Account locked</td><td>Wait 5 minutes and log in again, or an administrator runs <code>Manage-SmartTrack.cmd -Kind production account-unlock --username &lt;username&gt;</code> in the installation folder</td></tr>
+  <tr><td>An operator forgot the password</td><td>An admin selects the account in SETTINGS › ACCOUNTS → <b>Reset password…</b></td></tr>
+  <tr><td>An admin forgot the password</td><td>Contact the supplier</td></tr>
+  <tr><td>Message that the database service is not running</td><td>Restart the computer; if that does not help, the computer administrator checks the service SmartTrackV2-PostgreSQL</td></tr>
+  <tr><td>Message "already initialized by another Windows account"</td><td>Log in with the Windows account used for the first setup</td></tr>
+  <tr><td>Need help from the supplier</td><td>In SETTINGS › DIAGNOSTICS click <b>Export diagnostics…</b> and send the ZIP file to the supplier</td></tr>
+  <tr><td>Upgrade / uninstall</td><td>Upgrade: run the new installer; data, accounts and license are kept. Uninstall: Control Panel → Programs → Smart Track V2; the database files stay in <code>C:\ProgramData\SmartTrackV2</code> by default</td></tr>
+</table>
+
+<p class="contact">Supplier contact: ________________________________</p>
+</body>
+</html>

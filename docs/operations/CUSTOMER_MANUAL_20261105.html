@@ -21,11 +21,14 @@
   .note { background: #f6f6f6; border-left: 3px solid #999; padding: 4pt 8pt; margin: 6pt 0; break-inside: avoid; }
   .toc li { margin: 0; }
   .contact { margin-top: 14pt; }
+  figure { margin: 6pt 0 10pt; break-inside: avoid; }
+  figure img { width: 100%; border: 1px solid #ccc; display: block; }
+  figcaption { color: #666; font-size: 9pt; margin-top: 2pt; }
 </style>
 </head>
 <body>
 <h1>Smart Track V2 客户使用说明</h1>
-<div class="meta">2026-11-06（2026-11-10 增加第 11 节：SAP 拣货单与纸箱条码）</div>
+<div class="meta">2026-11-06（2026-11-10 增加第 11 节：SAP 拣货单与纸箱条码；2026-11-12 增加功能开关和界面截图）</div>
 
 <p>Smart Track V2 在生产线上接收相机读到的每件产品的条码，按产品设定的门槛判定合格与否，不合格的通过 PLC 剔除，并保存全部扫描记录。软件界面为英文，本说明中的按钮和页面名称照界面原样写。</p>
 
@@ -66,8 +69,9 @@
   <tr><td><b>PROFILES</b></td><td>建产品、设判定门槛、填产品资料</td></tr>
   <tr><td><b>BATCHES</b></td><td>建批次、查看批次包含的产品</td></tr>
   <tr><td><b>HISTORY</b></td><td>查询和导出扫描记录</td></tr>
-  <tr><td><b>SETTINGS</b></td><td>CAMERA、PLC、FIXED FIELDS、ACCOUNTS、AUDIT LOG、LICENSE、DIAGNOSTICS、EXPORT TEMPLATES</td></tr>
+  <tr><td><b>SETTINGS</b></td><td>CAMERA、PLC、FIXED FIELDS、ACCOUNTS、AUDIT LOG、LICENSE、DIAGNOSTICS、EXPORT TEMPLATES、SAP MAPPINGS、PERMISSIONS（SUPER 另有 PRODUCTION DATA）。只显示你有权限的页面</td></tr>
 </table>
+<figure><img src="images/manual_20261112/console-running.png" alt="生产中的 CONSOLE。本说明的截图来自测试环境，所以顶部有黄色的 SIMULATION · CAM + PLC、右下角有 TEST BENCH，正式安装的界面没有这两项。"><figcaption>生产中的 CONSOLE。本说明的截图来自测试环境，所以顶部有黄色的 SIMULATION · CAM + PLC、右下角有 TEST BENCH，正式安装的界面没有这两项。</figcaption></figure>
 <p>相机或 PLC 处于模拟模式时，界面会明确显示 <i>SIMULATED</i> 或 <i>FakeCamera / FakePLC</i>，此时不会连接真实设备。</p>
 
 <h2>3. 登录、账号与权限</h2>
@@ -82,13 +86,16 @@
 </table>
 <h3>功能开关（SETTINGS › PERMISSIONS）</h3>
 <p>选好 Factory，在表格中勾选功能，然后点 <b>Save ADMIN</b> 或 <b>Save OP</b> 保存一列。OP 只能得到 ADMIN 已开放的功能。SUPER 关闭 ADMIN 的某项功能时，OP 的同项功能也会被清除；以后重新打开 ADMIN 时，需要另行给 OP 开放。每次保存都记入操作记录，包括连带关闭的 OP 功能。版本冲突时点 <b>Reload</b> 重新读取再修改。</p>
-<p>新建工厂的开关全部关闭，由 SUPER 配置。已有工厂升级后 ADMIN 的功能全部开放；原先只要有一个 OP 被允许导出 History，该工厂的全部 OP 都会获得 History 导出功能。权限在后端下一次请求时生效，已登录客户端切换页面后刷新菜单。Camera 和 PLC 的本机设置由客户端按读到的权限控制。</p>
+<p>新建工厂的开关全部关闭，由 SUPER 配置。已有工厂升级后 ADMIN 的功能全部开放；原先只要有一个 OP 被允许导出 History，该工厂的全部 OP 都会获得 History 导出功能。修改马上生效：已经登录的人切换一次页面，菜单就会更新，不用重新登录。没有权限的功能，菜单和页签直接不显示。</p>
+<figure><img src="images/manual_20261112/permissions-admin.png" alt="ADMIN 看到的 SETTINGS › PERMISSIONS：ADMIN 列只能看，OP 列可以勾选；最后一列说明这一项能不能开给 OP。"><figcaption>ADMIN 看到的 SETTINGS › PERMISSIONS：ADMIN 列只能看，OP 列可以勾选；最后一列说明这一项能不能开给 OP。</figcaption></figure>
+<figure><img src="images/manual_20261112/op-settings.png" alt="OP 只有 Export History 和 Diagnostics 时：顶部只有 CONSOLE、HISTORY、SETTINGS，SETTINGS 里只有 DIAGNOSTICS。"><figcaption>OP 只有 Export History 和 Diagnostics 时：顶部只有 CONSOLE、HISTORY、SETTINGS，SETTINGS 里只有 DIAGNOSTICS。</figcaption></figure>
 <h3>登录规则</h3>
 <ul>
   <li>点右上角的用户按钮，输入 <i>Username</i> 和 <i>Password</i>，点 <b>Log in</b>。</li>
   <li>换班时点用户按钮 → <b>Switch user…</b>，生产不会停。<b>Change password…</b> 改自己的密码，<b>Log out</b> 退出（生产也不会停）。</li>
   <li>密码 8–128 位。连续输错 5 次锁定 5 分钟。24 小时没有任何操作会自动退出。</li>
 </ul>
+<figure><img src="images/manual_20261112/login.png" alt="登录窗口" style="width:200px"><figcaption>登录窗口</figcaption></figure>
 <h3>管理员管理账号（SETTINGS › ACCOUNTS）</h3>
 <ol>
   <li>在顶部栏选好 Factory。</li>
@@ -96,6 +103,7 @@
   <li>修改：在列表选中账号，在右边修改后点 <b>Save changes</b>。取消勾选 <i>Active</i> 即停用；<b>Reset password…</b> 为忘记密码的操作员设新密码。</li>
   <li><i>Record the logged-in operator with each scan</i>：勾选后每条扫描记录都带上当时登录的人。默认不勾选。</li>
 </ol>
+<figure><img src="images/manual_20261112/accounts.png" alt="SETTINGS › ACCOUNTS"><figcaption>SETTINGS › ACCOUNTS</figcaption></figure>
 <p>有 Accounts 功能的管理员可以新建和修改 Operator。新增或修改 Factory admin 请联系供应商。<b>SETTINGS › AUDIT LOG</b> 记录登录、账号变更、开始和停止生产、设置修改和授权变更，记录不能删除或修改。</p>
 
 <h2>4. 产品设置（PROFILES）</h2>
@@ -123,6 +131,7 @@
   <li><i>Product barcode</i>：点这个框，用扫码枪扫产线上操作员会扫的条码（纸箱或产品上的），保存后在 Console 扫同一个条码就会自动选中这个产品。条码须为 4–64 个字符、不含空格，且不能与其他产品重复。</li>
 </ul>
 
+<figure><img src="images/manual_20261112/profiles.png" alt="PROFILES：左边是产品列表和门槛版本，右边填产品资料、产品条码和门槛。"><figcaption>PROFILES：左边是产品列表和门槛版本，右边填产品资料、产品条码和门槛。</figcaption></figure>
 <h2>5. 批次（BATCHES）</h2>
 <ol>
   <li>在 <i>Create Batch (in the selected Factory)</i> 填写 <i>Batch code</i>，点 <b>Create Batch</b>。</li>
@@ -133,6 +142,7 @@
   <li>扫描记录按批次保存，以后可以在 History 按批次查询和导出。</li>
 </ul>
 
+<figure><img src="images/manual_20261112/batches.png" alt="BATCHES：选中批次后，右边列出这个批次包含的产品。"><figcaption>BATCHES：选中批次后，右边列出这个批次包含的产品。</figcaption></figure>
 <h2>6. 生产（CONSOLE）</h2>
 <h3>开始生产</h3>
 <ol>
@@ -156,6 +166,7 @@
   <li>要换批次：停止后点锁定按钮选 <b>Unlock Batch</b> 并确认，再选新的批次。已有的扫描记录留在原批次下。</li>
 </ul>
 
+<figure><img src="images/manual_20261112/unlock-batch.png" alt="Unlock Batch 的确认窗口" style="width:360px"><figcaption>Unlock Batch 的确认窗口</figcaption></figure>
 <h2>7. 看懂扫描结果与剔除</h2>
 <table>
   <tr><th style="width:18%">结果</th><th>意思</th><th style="width:22%">是否剔除</th></tr>
@@ -190,6 +201,7 @@
   <li>CSV 文件用 Excel 打开时，长数字可能显示成科学计数法或丢掉开头的 0；文件本身保存的是原始文字。需要保留格式时请选 Excel（.xlsx）模板。</li>
 </ul>
 
+<figure><img src="images/manual_20261112/history.png" alt="HISTORY：设好条件点 Search；PASS 绿色、RED 红色、NO_READ 黄色。"><figcaption>HISTORY：设好条件点 Search；PASS 绿色、RED 红色、NO_READ 黄色。</figcaption></figure>
 <h2>9. 设置（SETTINGS）</h2>
 <p>以下页面按功能开关开放。相机和 PLC 设置只能在<b>停止生产</b>时修改。</p>
 <table>
@@ -206,6 +218,7 @@
 </table>
 <div class="note"><b>PLC 页的 PLC Test</b> 会向真实 PLC 写入信号，仅供工程师调试使用。使用前须得到现场人员同意，并确认机器处于安全状态。剔除信号的工程设置由 PLC 工程师通过管理命令完成，界面上只读显示。</div>
 
+<figure><img src="images/manual_20261112/diagnostics.png" alt="SETTINGS › DIAGNOSTICS：左上角 Export diagnostics… 导出诊断文件。"><figcaption>SETTINGS › DIAGNOSTICS：左上角 Export diagnostics… 导出诊断文件。</figcaption></figure>
 <h2>10. 授权</h2>
 <p>没有有效授权时不能按 START；生产中途到期不会停止，STOP 始终可用。</p>
 <ol>
@@ -220,6 +233,7 @@
   <li><b>不要把电脑时间往回调。</b>往回调超过 24 小时会显示 <i>The computer's clock was set back</i>，START 被拦住，改回正确时间即可恢复。</li>
 </ul>
 
+<figure><img src="images/manual_20261112/license.png" alt="SETTINGS › LICENSE：左边是 Machine ID 和授权状态，右边输入授权码。"><figcaption>SETTINGS › LICENSE：左边是 Machine ID 和授权状态，右边输入授权码。</figcaption></figure>
 <h2>11. SAP 拣货单与纸箱条码</h2>
 <p>本节适用于产品编码就是 SAP 编码（6 位数字）的工厂，例如 Leschaco。其他工厂的用法不变。</p>
 
@@ -230,6 +244,7 @@
   <li>在 <b>SETTINGS › SAP MAPPINGS</b> 可以查看、搜索对照表，管理员可以手动新增、修改或删除一条，每次修改都记入操作记录。页面右侧显示最后一次导入的时间和问题。</li>
 </ul>
 
+<figure><img src="images/manual_20261112/sap-mappings.png" alt="SETTINGS › SAP MAPPINGS：左边是对照表；右边是拣货单导入（PICKLIST IMPORT）和自动导出（AUTOMATIC EXPORT）的状态，Last problem 是 none 表示正常。"><figcaption>SETTINGS › SAP MAPPINGS：左边是对照表；右边是拣货单导入（PICKLIST IMPORT）和自动导出（AUTOMATIC EXPORT）的状态，Last problem 是 none 表示正常。</figcaption></figure>
 <h3>11.2 扫哪个条码</h3>
 <table>
   <tr><th style="width:30%">条码</th><th>结果</th></tr>
@@ -248,6 +263,7 @@
 <h3>11.3 Console 上的 SAP、DN、客户</h3>
 <p>选中产品后，PRODUCT 下方的产品编码和产品资料下面，用一行显示 <i>DN … · 客户名</i>；太长时末尾显示省略号，鼠标停在上面可以看到完整的 SAP、DN、客户和 Carton extra。对照表里查不到时显示黄色的 <i>NO DN — recorded without DN</i>：仍可生产，但这期间的扫描记录没有 DN 和客户，请尽快让客户补发拣货单或手动补上。读取对照表失败时显示黄色的 <i>DN not read</i>。DN 和客户在扫描那一刻抄进记录，以后修改对照表不会改变已有记录。</p>
 
+<figure><img src="images/manual_20261112/console-dn.png" alt="PRODUCT 下方的一行：DN 号 · 客户名，太长时显示省略号。"><figcaption>PRODUCT 下方的一行：DN 号 · 客户名，太长时显示省略号。</figcaption></figure>
 <h3>11.4 扫描记录与自动导出</h3>
 <ul>
   <li>自动导出 CSV 默认使用 History 导出的列，另外加 <b>SAP</b>、<b>DN</b>、<b>Customer</b>、<b>Carton extra</b> 四列。记录时间和文件名时间使用本地时间（默认 UTC+8），表头标明时差；History 手动导出（.xlsx）仍使用 UTC。需要自定义列时，工程师可指定 CSV 导出模板，时间按模板设置。</li>
@@ -262,6 +278,7 @@
   <li>软件先备份数据库，备份失败就不清空。清空后，<b>以前扫过的条码不再算重复</b>（DUPLICATE），会被当作新条码。产品、设置、账号、授权和操作记录不会被清空。</li>
 </ol>
 
+<figure><img src="images/manual_20261112/production-data.png" alt="SETTINGS › PRODUCTION DATA（只有 SUPER 能看到）：显示现在有多少条扫描、批次和 SAP 对照。"><figcaption>SETTINGS › PRODUCTION DATA（只有 SUPER 能看到）：显示现在有多少条扫描、批次和 SAP 对照。</figcaption></figure>
 <h2>12. 常见问题</h2>
 <table>
   <tr><th style="width:32%">问题</th><th>怎么做</th></tr>

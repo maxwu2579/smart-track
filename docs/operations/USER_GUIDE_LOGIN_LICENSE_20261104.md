@@ -1,8 +1,10 @@
 # Smart Track V2 使用文档：登录、账号、授权（Owner 版）— 2026-11-04
 
-本文给 Owner（我们公司）用，包含私钥和 SUPER 的内容，**不随安装包发给工厂**。工厂看到的说明在安装目录的 `使用说明.txt` 和 `README_ZH.md`。
+本文给 Owner（我们公司）用，包含私钥和 SUPER 的内容，**不随安装包发给工厂**。工厂看到的说明在安装目录的 `使用说明.txt` 和 `README_ZH.md`，以及客户使用说明 `CUSTOMER_MANUAL_20261105.html`。
 
 软件界面是英文，下文中的按钮和页面名称照界面原样写。
+
+> 2026-11-12 更新：权限改成按功能开关（第 2 节、第 4A 节），新装工厂的开关默认全关，装机时必须先打开（第 6.2 节第 3 步）。文中截图来自测试环境，所以顶部有黄色的 *SIMULATION · CAM + PLC* 标记、右下角有 *TEST BENCH*，正式安装没有。
 
 ---
 
@@ -18,25 +20,59 @@
 
 ---
 
-## 2. 三种角色
+## 2. 三种角色和功能开关
 
-| 能做什么 | SUPER（只在我们公司） | Factory admin（工厂管理员） | Operator（操作员） | 未登录 |
+还是三种角色，但 Factory admin 和 Operator 能用什么，由**每个工厂的功能开关**决定（第 4A 节）：
+
+- **SUPER**（只在我们公司）：什么都能用，开关管不到 SUPER。
+- **Factory admin**（工厂管理员）：SUPER 给这个工厂的 ADMIN 打开了哪些功能，就能用哪些。
+- **Operator**（操作员）：ADMIN 在自己有的功能里，再给 OP 打开哪些，就能用哪些。
+
+**固定规则，开关改不了：**
+
+| 能做什么 | SUPER | Factory admin | Operator | 未登录 |
 |---|---|---|---|---|
-| 看 Console | ✓ | ✓ | ✓ | ✓ |
-| 生产：选产品/批次、START、STOP | ✓ | ✓ | ✓ | — |
+| 看 Console、按 STOP | ✓ | ✓ | ✓ | ✓ |
+| 生产：选产品/批次、锁定和解锁批次、START | ✓ | ✓ | ✓ | — |
 | 看 History | ✓ | ✓ | ✓ | — |
-| 导出 History | ✓ | ✓ | 需勾选 *Allow History export* | — |
-| Profiles、Batches、Settings 下所有页面（Camera、PLC、Fixed Fields、Diagnostics、Export Templates、Accounts、Audit Log、License） | ✓ | ✓ | — | — |
-| 新建账号 | Operator、Factory admin | 只能 Operator | — | — |
-| 修改账号（停用、重置密码、导出权限） | 所有工厂账号 | 只能改 Operator | — | — |
+| Settings › PERMISSIONS（设开关） | ✓ 两列都能改 | ✓ 只能改 OP 那一列 | — | — |
+| Settings › PRODUCTION DATA（清空生产数据） | ✓ | — | — | — |
+| 新建、修改 Factory admin 账号 | ✓ | — | — | — |
+| 顶部切换工厂 | ✓ | ✓ | — | — |
+| TEST BENCH（只在测试入口） | ✓ | 需 Diagnostics 开关 | — | — |
 
+**按开关的功能（12 个）：**
+
+| 功能 | 界面上的位置 | 可以开给 ADMIN | 可以开给 OP |
+|---|---|---|---|
+| Export History | HISTORY 页的 **Export…** | ✓ | ✓ |
+| Products and profiles | PROFILES 页 | ✓ | ✓ |
+| Batches | BATCHES 页 | ✓ | ✓ |
+| SAP mappings | Settings › SAP MAPPINGS | ✓ | ✓ |
+| Export templates | Settings › EXPORT TEMPLATES | ✓ | ✓ |
+| Fixed fields | Settings › FIXED FIELDS | ✓ | ✓ |
+| Diagnostics | Settings › DIAGNOSTICS | ✓ | ✓ |
+| Camera settings | Settings › CAMERA | ✓ | **永远不行** |
+| PLC settings | Settings › PLC | ✓ | **永远不行** |
+| Accounts | Settings › ACCOUNTS（管理 Operator 账号） | ✓ | **永远不行** |
+| Audit log | Settings › AUDIT LOG | ✓ | **永远不行** |
+| License | Settings › LICENSE | ✓ | **永远不行** |
+
+- 功能关掉时，对应的菜单和页签直接不显示。后端也按同样的开关检查，不只是界面上藏起来。
+- Camera 和 PLC 的设置存在工厂电脑本机的文件里，后端管不到，只能在界面上挡住。懂电脑的人直接改文件还是能改。
 - **SUPER 内置在软件里**，用户名 `super`，密码由 Owner 打包前设置（第 7 节）。工厂没有 SUPER，最多是 Factory admin。
 - 新装的电脑上只有 SUPER 一个账号。第一个 Factory admin 由我们用 SUPER 创建。
-- STOP 永远可以按，不受登录或授权影响。
+- STOP 永远可以按，不受登录、开关或授权影响。
+
+下图是 Operator 只有 *Export History* 和 *Diagnostics* 时看到的界面：顶部只有 CONSOLE、HISTORY、SETTINGS，Settings 里只有 DIAGNOSTICS，没有 TEST BENCH。
+
+![Operator 登录后的界面](images/manual_20261112/op-settings.png)
 
 ---
 
 ## 3. 登录
+
+![登录窗口](images/manual_20261112/login.png)
 
 - 点右上角的用户按钮 → 输入 *Username* 和 *Password* → **Log in**。
 - 登录后点同一个按钮，可以选：
@@ -51,6 +87,10 @@
 
 ## 4. 账号管理（Settings › ACCOUNTS）
 
+Factory admin 要有 *Accounts* 开关才能打开这一页，而且只能管 Operator。SUPER 永远能打开。
+
+![ACCOUNTS 页面](images/manual_20261112/accounts.png)
+
 **新建账号**
 1. 用 SUPER 或 Factory admin 登录。
 2. 顶部栏先选好 Factory。
@@ -58,14 +98,16 @@
 4. 填写以下几项，然后点 **Save**：
    - *Username*、*Display name*；
    - *Role*：Operator 或 Factory admin。只有 SUPER 能看到 Factory admin 选项。
-   - *Password*、*Confirm password*；
-   - Operator 要能导出，就勾选 *Allow History export*。
+   - *Password*、*Confirm password*。
+
+<img src="images/manual_20261112/new-account.png" alt="New account 窗口" width="240">
+
+- 以前每个 Operator 单独勾选的 *Allow History export* **已经取消**。Operator 能不能导出，改成整个工厂一起设：PERMISSIONS 里 OP 那一列的 *Export History*（第 4A 节）。升级时，原来只要有一个 Operator 勾了导出，这个工厂的 OP 就打开导出。
 
 **修改账号**
 - 在 *Accounts* 列表里选中一个账号，右边 *Selected account* 可以改：
   - *Display name*；
-  - *Active*：取消勾选即停用，这个账号马上不能再登录；
-  - *Allow History export*。
+  - *Active*：取消勾选即停用，这个账号马上不能再登录。
 - 改完点 **Save changes**。
 - 忘记密码：选中账号 → **Reset password…**，设一个新密码。
 
@@ -76,6 +118,36 @@
 
 ---
 
+## 4A. 功能开关（Settings › PERMISSIONS）
+
+每个工厂一张表：行是 12 个功能，列是 ADMIN 和 OP。打勾、点保存，马上生效。
+
+![SUPER 看到的 PERMISSIONS 页面](images/manual_20261112/permissions-super.png)
+
+**SUPER 怎么用**
+1. 顶部栏先选好 Factory（开关是每个工厂分开的）。
+2. 打开 **Settings › PERMISSIONS**。
+3. 在 *ADMIN* 列勾选这个工厂的 Factory admin 能用的功能 → **Save ADMIN**。
+4. 需要的话，在 *OP* 列勾选 Operator 能用的功能 → **Save OP**。工厂还没有 Factory admin 时（例如装机时），SUPER 可以直接设好 OP。
+5. 一次只保存一列。两列都改了，要分别点两个保存按钮。
+
+**Factory admin 看到的样子**：ADMIN 列是灰色的，只能看不能改；只有 **Save OP** 按钮；OP 列只能勾 ADMIN 列已经有的功能。
+
+![Factory admin 看到的 PERMISSIONS 页面](images/manual_20261112/permissions-admin.png)
+
+**规则**
+- OP 列只能勾 ADMIN 列已经打开的功能。最后一列 *Operator availability* 会写明：*Available*（可以开给 OP）、*Enable ADMIN first*（ADMIN 还没有）、*Never available to operators*（OP 永远不行，格子是暗的）。
+- **SUPER 关掉 ADMIN 的某个功能时，OP 的同一个功能也一起被关掉。** 以后 SUPER 再给 ADMIN 打开，OP 不会自动拿回来，要 ADMIN 再勾一次。
+- 已经登录的人，在下一次点菜单、切换页面时拿到新的权限，不用重新登录。正停在一个刚被关掉的页面上时，下一次操作会被后端拒绝；切换页面后，这个页面就不再显示。
+- 两个人同时改同一个工厂的开关，后保存的人会被提示数据已过期，按 **Reload** 重新读取再改。
+- 每次保存都记进操作记录（第 5 节），写明哪个角色开了什么、关了什么，以及连带关掉的 OP 功能。
+
+**默认值**
+- **新装的工厂：全部关闭。** Factory admin 登录后什么设置都没有，连 History 导出也没有，直到 SUPER 打开。所以装机时一定要做第 6.2 节第 3 步。
+- **从旧版升级的工厂：ADMIN 全部打开**，和升级前一样；OP 只在原来有人勾过导出时打开 *Export History*。
+
+---
+
 ## 5. 操作记录（Settings › AUDIT LOG）
 
 自动记录以下事件，记录只能追加，界面里不能删除，也不能修改：
@@ -83,8 +155,12 @@
 - 登录、登录失败、因输错被锁定、退出；
 - 新建账号、修改账号、改密码、重置密码；
 - 开始生产、停止生产（带产品、批次和生产场次编号）；
+- 改功能开关（*Role permissions changed*）；
+- SAP 拣货单导入、自动导出写出文件、清空生产数据；
 - 改设置：只记录改了哪个页面和哪些字段名，不记录值；
 - 输入授权码、管理命令重置授权时钟。
+
+![AUDIT LOG 页面](images/manual_20261112/audit-log.png)
 
 ---
 
@@ -110,11 +186,15 @@
 
 1. 安装，然后第一次双击桌面图标，填写工厂和工位（见 `使用说明.txt`）。
 2. 用 **SUPER** 登录 → **Settings › ACCOUNTS** → 给工厂建一个 **Factory admin**，需要的话再建几个 Operator。
-3. 打开 **Settings › LICENSE** → **Copy Machine ID**（格式 `XXXX-XXXX-XXXX-XXXX`）→ 发给 Owner。
-4. Owner 生成授权码（6.3），发回现场。
-5. 在 *Enter a license key* 里粘贴授权码 → **Apply key**。页面会显示 *License updated. It now expires on …*，以及 *Time remaining*。
+3. **打开功能开关**：**Settings › PERMISSIONS** → 按和客户谈好的范围勾 ADMIN 列 → **Save ADMIN**；需要的话再勾 OP 列 → **Save OP**（第 4A 节）。**不做这一步，客户的 Factory admin 什么都改不了。**
+4. 打开 **Settings › LICENSE** → **Copy Machine ID**（格式 `XXXX-XXXX-XXXX-XXXX`）→ 发给 Owner。
+5. Owner 生成授权码（6.3），发回现场。
+6. 在 *Enter a license key* 里粘贴授权码 → **Apply key**。页面会显示 *License updated. It now expires on …*，以及 *Time remaining*。
+7. 用客户的 Factory admin 账号登录一次，确认看到的菜单和谈好的一致。
 
-续费时只做第 3–5 步。
+续费时只做第 4–6 步。
+
+![LICENSE 页面](images/manual_20261112/license.png)
 
 ### 6.3 生成授权码（Owner 电脑）
 
@@ -189,6 +269,22 @@ backend\.venv\Scripts\python.exe tools\make_super_hash.py
 | `license-status` | 显示 Machine ID、授权状态和到期时间（UTC） |
 | `license-clock-reset` | 电脑时钟被调乱、又改正以后，让软件接受当前时间；到期时间不变 |
 
+### 8A. 没有 station 凭据时（现场排查）
+
+客户端启动后，顶部显示黄色的 *No backend business connection is configured (no station credential). The operator areas are inactive.*，就是这台电脑的 station 凭据文件丢了或没配好。这时：
+
+- 登录按钮不显示，谁都不能登录；
+- 只能打开 CONSOLE 和 **Settings › DIAGNOSTICS**。Camera、PLC 等其他设置页都打不开；
+- 让现场在 DIAGNOSTICS 点 **Export diagnostics…**，把诊断包发给我们（步骤见 `现场出问题时如何发送诊断包.md`）。诊断包里没有数据库、密码和图片。
+
+![没有 station 凭据时只能打开 DIAGNOSTICS](images/manual_20261112/no-credential.png)
+
+### 8B. 清空生产数据（只有 SUPER）
+
+上线前清掉调试时的扫描记录：**Settings › PRODUCTION DATA**。先停生产；页面显示现在有多少条扫描、批次和 SAP 对照；可以选择一起清掉批次和 SAP 对照；清之前会自动备份数据库。产品、判定门槛、设置、账号、授权、导出模板和操作记录都保留。详细说明见客户使用说明第 11.5 节。
+
+![PRODUCTION DATA 页面](images/manual_20261112/production-data.png)
+
 ---
 
 ## 9. 打包前清单
@@ -199,9 +295,11 @@ backend\.venv\Scripts\python.exe tools\make_super_hash.py
 | 内置 SUPER 密码（`make_super_hash.py`） | **待 Owner 运行** |
 | 管理脚本加入账号、授权命令 | 已完成 |
 | 安装包内 `使用说明.txt`、`安装前说明.txt`、`README_ZH.md` 更新 | 已完成 |
-| 版本号 `0.10.0-sm`，迁移 0014 | 已完成 |
+| 版本号 `0.10.0-sm`，迁移 0014 | 已完成（0.10.0-sm 那一版） |
+| 下一版：迁移到 0019（SAP 0015–0018、功能开关 0019），版本号 | **打包时定** |
 | 打包环境安装 `cryptography==44.0.3` | 已完成 |
-| 全量测试跑一次 | 打包前做 |
+| 全量测试跑一次 | 打包前做。功能开关那一轮完整跑过一次，有 5 项失败，修好后只重跑了相关的 176 项 |
+| 安装包内 `使用说明.txt` 写上"装机后先在 PERMISSIONS 打开 ADMIN 开关" | **打包时做** |
 | 备用电脑安装测试 | 打包后做 |
 
 ---
@@ -210,5 +308,6 @@ backend\.venv\Scripts\python.exe tools\make_super_hash.py
 
 - 双击 `C:\Dev\SmartTrackV2-RealPlcTest\启动相机测试-完整版2.cmd`。
 - 测试账号是 `super`、`admin`、`op1`（不能导出）、`op2`（能导出），密码都是 `test1234`。
+- **注意：** 这是功能开关之前的测试版。按人勾选导出已经取消，这个启动脚本下次用新代码之前要先改，否则可能起不来，或者 `op1`、`op2` 的导出权限不再不同。
 - 每次启动都是全新的测试数据库：授权、新建的账号和扫描记录关掉后都会清空。
 - 测完先关软件窗口，再在命令行窗口按回车。

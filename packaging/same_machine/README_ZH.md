@@ -66,8 +66,10 @@
 - License
 - Diagnostics
 - Export Templates
+- SAP Mappings
+- Permissions（SUPER 另有 Production Data）
 
-除 Console 和 History 外，其他页面只有 Factory admin 能打开。
+每个页面是否可用由 Settings › Permissions 的功能开关决定：供应商（SUPER）为 ADMIN 打开，ADMIN 再为 OP 打开。只显示有权限的页面。
 
 在 **SETTINGS › PLC** 页保存本实例的 PLC 参数（正式界面不提供 FakePLC 选项）：
 
@@ -157,9 +159,9 @@
 ## 登录、账号与授权
 
 **账号**
-- Factory admin：可以使用所有页面，管理 Operator 账号，输入授权码。
-- Operator：在 Console 生产（选产品和批次、START、STOP）、查看 History；勾选 *Allow History export* 后才能导出。
-- 不登录只能查看 Console；STOP 始终可用。
+- Factory admin（ADMIN）：使用 SUPER 为本工厂打开的功能（如管理 Operator 账号、输入授权码）。
+- Operator（OP）：在 Console 生产（选产品和批次、START、STOP）、查看 History；导出等其他功能由 ADMIN 在 *Settings › Permissions* 按工厂打开（不能超过 ADMIN 自己的范围）。
+- 不登录只能查看 Console；STOP 始终可用。没有工位凭据时任何人都不能登录，只开放 Console 和 Settings › Diagnostics。
 - 点右上角的用户按钮登录。登录后同一个按钮可以：
   - Switch user…：换人登录，生产不停；
   - Change password…：改自己的密码；

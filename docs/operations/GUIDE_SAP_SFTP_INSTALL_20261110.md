@@ -1,12 +1,14 @@
-﻿# 安装说明：SFTP 服务器、SAP 拣货单导入和自动导出（Leschaco）— 2026-11-10，2026-11-11 更新
+﻿# 安装说明：SFTP 服务器、SAP 拣货单导入和自动导出（Leschaco）— 2026-11-10，2026-11-12 更新
 
 需求见 `REQ_LESCHACO_SAP_DN_SFTP_20261106.md`。第 2 节照旧版的 *Sftp_setup.docx* 逐步检查 SFTP 服务器，其余几节是 V2 的设置。
 
-本说明不含任何密码。
+本说明不含任何密码。文中 Smart Track 的截图来自测试环境（文件夹和数据是演示用的），所以顶部有黄色的 *SIMULATION · CAM + PLC*，正式安装没有。
 
 ## 0. 和旧版的区别
 
 客户的 EDI 系统（Seeburger）从外网用 SFTP 把拣货单 CSV 上传到工控机，再从工控机取走导出文件。**SFTP 服务器是工控机上 Windows 自带的 OpenSSH**，不属于 Smart Track。旧版和 V2 都和它装在同一台工控机上。
+
+![SFTP、文件夹和 Smart Track 的关系](images/manual_20261112/sftp-flow.png)
 
 | | 旧版 | V2 |
 |---|---|---|
@@ -22,7 +24,8 @@
 - 能操作工控机，有一个**管理员** Windows 账号。
 - 经批准的 SFTP 账号和密码。只在新建账号、重设密码或测试登录时才需要；V2 本身不需要。
 - 如果要测试外网连接，需要客户网络的资料。
-- 已安装包含本功能的 Smart Track V2，并完成首次设置；数据库迁移到 `0017`，升级后运行一次 `migrate`。
+- 已安装包含本功能的 Smart Track V2，并完成首次设置；数据库迁移到 `0017` 或以上（含功能开关的版本是 `0019`），升级后运行一次 `migrate`。
+- **功能开关：** 客户的 Factory admin 要看 **SETTINGS › SAP MAPPINGS**（对照表、导入和导出状态），SUPER 要在 **SETTINGS › PERMISSIONS** 给这个工厂的 ADMIN 打开 *SAP mappings*；要让操作员也能看，再给 OP 打开。新装的工厂默认全关。
 - 每个产品的 **Product code 填 SAP 编码**（6 位数字，例如 `113322`）。
 
 以管理员身份打开 PowerShell：开始菜单输入 PowerShell，右键 *以管理员身份运行*。
@@ -135,7 +138,7 @@ sftp sftp_leschaco@localhost
 
 ## 3. 建文件夹、给 Smart Track 授权
 
-用**运行 Smart Track 的 Windows 账号**登录，双击 `deploy\sftp\Setup-SapFolders.cmd`（会请求管理员权限）。脚本会：
+用**运行 Smart Track 的 Windows 账号**登录，双击安装目录里的 `sap-sftp\Setup-SapFolders.cmd`（默认 `C:\Program Files\SmartTrackV2\sap-sftp\`，会请求管理员权限）。脚本会：
 
 | 步骤 | 内容 |
 |---|---|
@@ -190,6 +193,10 @@ Seeburger 登录 SFTP 后看到的路径是 `/incoming` 和 `/outgoing`。
 
 Seeburger 上传到 `incoming`（已确认）。`test` 文件夹是以前测试时建的，Smart Track 不读它。
 
+导入以后，在 **SETTINGS › SAP MAPPINGS** 能看到对照表；右边 *PICKLIST IMPORT* 显示状态、最后导入的文件和最后的问题，*AUTOMATIC EXPORT* 显示导出的状态和最后写出的文件。*Last problem* 是 `none` 就是正常。
+
+![SETTINGS › SAP MAPPINGS](images/manual_20261112/sap-mappings.png)
+
 ## 6. 打开自动导出
 
 用 Smart Track 的运行账号运行，默认使用 History 格式的 CSV，另外加 SAP、DN、Customer、Carton extra 四列：
@@ -211,6 +218,14 @@ Seeburger 上传到 `incoming`（已确认）。`test` 文件夹是以前测试�
 - Smart Track **不删除** `outgoing` 里的文件，由 Seeburger 取走或删除。
 - 关闭：`sap-export --factory-code F01 --off`。
 
+默认格式的导出文件，表头是这样的（一行，测试环境导出的样本）：
+
+```
+"Recorded (UTC+08:00)","Captured (UTC+08:00)","Factory","Product","Product Name","Batch","Barcode","Camera Score","Camera Count","Score Threshold","Expected Count","Profile Version","Result","Reasons","Reject Request Status","SAP","DN","Customer","Carton extra","Other fields (CAMERA / FIXED)","Event ID"
+```
+
+其中 *Profile Version*、*Reasons*、*Reject Request Status*、*Event ID* 是内部用的列。客户不要这些列时，按上面的方法建一个 CSV 模板。
+
 ## 7. 测试
 
 1. 准备一个测试文件 `Picklist_TEST.csv`（UTF-8）：
@@ -227,6 +242,9 @@ Seeburger 上传到 `incoming`（已确认）。`test` 文件夹是以前测试�
    - **SETTINGS › SAP MAPPINGS** 能搜到 `113322`。
 4. 上传一个故意出错的文件（例如表头写成 `SAP,DN,CUSTOMER`），它应该出现在 `failed`，旁边的 `.error.txt` 写着 `error: bad_header`。
 5. 在 Console 扫纸箱条码（20 位），确认产品、批次自动选中并锁定，PRODUCT 下方一行显示 `DN TEST-DN-001 · TEST CUSTOMER`，鼠标停在上面能看到完整的 SAP、DN、客户和 Carton extra。
+
+   ![PRODUCT 下方的 DN 和客户](images/manual_20261112/console-dn.png)
+
 6. 扫几件产品，按 STOP，再 **Unlock Batch**。约 1 分钟内 `outgoing` 里出现 `SmartTrack_F01_<批次>_….csv`。以 `sftp_leschaco` 登录 SFTP，能下载，也能删除。
 7. 测试完：在 SAP MAPPINGS 删除测试的对照行；上线前由 SUPER 在 **SETTINGS › PRODUCTION DATA** 清空调试扫描（会先自动备份）。
 
