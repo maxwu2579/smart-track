@@ -39,7 +39,7 @@ public class LicenseTests
     private static UserSession SignedIn()
     {
         var session = new UserSession();
-        session.Start(new string('A', 43), new CurrentUser(Guid.NewGuid(), "synthetic", "Synthetic", UserRole.Operator, Guid.NewGuid(), false));
+        session.Start(new string('A', 43), new CurrentUser(Guid.NewGuid(), "synthetic", "Synthetic", UserRole.Operator, Guid.NewGuid(), []));
         return session;
     }
 

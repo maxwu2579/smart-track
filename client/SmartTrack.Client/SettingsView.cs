@@ -32,6 +32,10 @@ internal sealed class SettingsView : UserControl
     /// <summary>The section shown now.</summary>
     public string Current { get; private set; } = "";
 
+    private readonly HashSet<string> _visibleTabs = [];
+    public IEnumerable<string> Keys => _sections.Keys;
+    public event EventHandler<string>? PageRequested;
+
     public bool Has(string key) => _sections.ContainsKey(key);
 
     public void Add(string key, string title, Control view)
@@ -44,9 +48,10 @@ internal sealed class SettingsView : UserControl
             AutoSize = true, Margin = new Padding(0, 0, 4, 0), Padding = new Padding(16, 0, 16, 0), TouchHeight = 48, UseMnemonic = false,
             AccessibleName = $"Settings: {title}",
         };
-        tab.Click += (_, _) => Show(key);
+        tab.Click += (_, _) => PageRequested?.Invoke(this, key);
         _tabs.Controls.Add(tab);
         _sections[key] = (view, tab);
+        _visibleTabs.Add(key);
         if (Current.Length == 0)
         {
             Show(key);
@@ -62,15 +67,20 @@ internal sealed class SettingsView : UserControl
         }
 
         section.Tab.Visible = visible;
+        if (visible) _visibleTabs.Add(key); else _visibleTabs.Remove(key);
+        if (visible && Current.Length == 0) Show(key);
         if (!visible && Current == key)
         {
-            Show(_sections.First(s => s.Value.Tab.Visible).Key);
+            var next = _sections.Keys.FirstOrDefault(_visibleTabs.Contains);
+            Current = "";
+            foreach (var value in _sections.Values) value.View.Visible = false;
+            if (next is not null) Show(next);
         }
     }
 
     public void Show(string key)
     {
-        if (!_sections.ContainsKey(key))
+        if (!_sections.ContainsKey(key) || !_visibleTabs.Contains(key))
         {
             return;
         }

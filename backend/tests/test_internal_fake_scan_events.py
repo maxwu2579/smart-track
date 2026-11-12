@@ -493,7 +493,7 @@ def test_new_event_is_201_and_a_replay_is_200(
     seen: list[ScanEvent] = []
     answers = [_processed(), _processed(replayed=True)]
 
-    def process(database: object, event: ScanEvent, operator: object = None) -> scan_events.ProcessedScan:
+    def process(database: object, event: ScanEvent, operator: object = None, carton_extra: object = None) -> scan_events.ProcessedScan:
         seen.append(event)
         return answers[len(seen) - 1]
 
@@ -548,7 +548,7 @@ def test_pass_and_no_read_carry_no_reject_request(
     api: TestClient, monkeypatch: pytest.MonkeyPatch, result: ScanResult
 ) -> None:
     monkeypatch.setattr(
-        scan_events, "process_scan_event", lambda database, event, operator=None: _processed(result)
+        scan_events, "process_scan_event", lambda database, event, operator=None, carton_extra=None: _processed(result)
     )
 
     body = api.post(EVENTS, json=BODY).json()

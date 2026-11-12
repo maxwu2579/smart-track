@@ -18,7 +18,6 @@ public sealed class AccountsView : OperatorView
     private readonly ListView _users;
     private readonly TextBox _display = new() { Width = 300, BackColor = Theme.Well, ForeColor = Theme.Ink };
     private readonly CheckBox _active = new() { Text = "Active", AutoSize = true, ForeColor = Theme.Ink };
-    private readonly CheckBox _export = new() { Text = "Allow History export", AutoSize = true, ForeColor = Theme.Ink };
     private readonly DarkButton _save = new("Save changes", ButtonKind.Primary) { AutoSize = true };
     private readonly DarkButton _reset = new("Reset password…", ButtonKind.Neutral) { AutoSize = true };
     private readonly DarkButton _refresh = new("Refresh", ButtonKind.Neutral) { AutoSize = true };
@@ -39,7 +38,7 @@ public sealed class AccountsView : OperatorView
         _session = session;
         BackColor = Theme.Bg;
         ForeColor = Theme.Ink;
-        _users = NewList(("Username", 120), ("Display name", 150), ("Role", 120), ("Active", 80), ("History export", 110));
+        _users = NewList(("Username", 120), ("Display name", 150), ("Role", 120), ("Active", 80));
         _users.Dock = DockStyle.None;
         _users.Height = 260;
         _users.Width = 580;
@@ -56,7 +55,6 @@ public sealed class AccountsView : OperatorView
         editor.Add(_editMessage);
         editor.Add(PageKit.Field("Display name", _display));
         editor.Add(_active);
-        editor.Add(_export);
         editor.Add(PageKit.Buttons(_save, _reset));
         left.Finish();
         right.Finish();
@@ -104,7 +102,7 @@ public sealed class AccountsView : OperatorView
             ChangeContext(force: false);
             return;
         }
-        var available = _factory is not null && Permissions.CanEditConfiguration(_actor) && !_busy;
+        var available = _factory is not null && Permissions.Has(_actor, "accounts") && !_busy;
         var editable = available && _selected is not null
             && (_actor!.Role == UserRole.Super || _selected.Role == UserRole.Operator);
         _record.Enabled = available && _recordKnown;
@@ -113,8 +111,6 @@ public sealed class AccountsView : OperatorView
         _new.Enabled = available;
         _display.Enabled = editable;
         _active.Enabled = editable && _selected!.Id != _actor!.Id;
-        _export.Visible = _selected?.Role == UserRole.Operator;
-        _export.Enabled = editable;
         _save.Enabled = editable;
         _reset.Enabled = editable && _selected!.Id != _actor!.Id;
         _editMessage.Text = _selected is not null && _actor?.Role == UserRole.FactoryAdmin && _selected.Role != UserRole.Operator
@@ -145,7 +141,6 @@ public sealed class AccountsView : OperatorView
             _record.Checked = false;
             _display.Clear();
             _active.Checked = false;
-            _export.Checked = false;
         }
         finally
         {
@@ -153,7 +148,7 @@ public sealed class AccountsView : OperatorView
         }
         _message.Text = factory is null ? "Select a Factory in the top bar first." : "";
         RenderNow();
-        if (Visible && factory is not null && Permissions.CanEditConfiguration(actor))
+        if (Visible && factory is not null && Permissions.Has(actor, "accounts"))
         {
             _ = GuardedAsync(token => LoadAsync(token));
         }
@@ -164,7 +159,7 @@ public sealed class AccountsView : OperatorView
 
     private async Task LoadAsync(CancellationToken token, Guid? select = null)
     {
-        if (_factory is not { } factory || _actor is not { } actor || !Permissions.CanEditConfiguration(actor))
+        if (_factory is not { } factory || _actor is not { } actor || !Permissions.Has(actor, "accounts"))
         {
             return;
         }
@@ -191,7 +186,6 @@ public sealed class AccountsView : OperatorView
                     item.SubItems.Add(user.DisplayName);
                     item.SubItems.Add(RoleName(user.Role));
                     item.SubItems.Add(user.Active ? "Yes" : "No");
-                    item.SubItems.Add(user.Role == UserRole.Operator ? (user.CanExportHistory ? "Allowed" : "No") : "—");
                     _users.Items.Add(item);
                     if (user.Id == chosen)
                     {
@@ -231,7 +225,6 @@ public sealed class AccountsView : OperatorView
         _selected = _users.SelectedItems.Count == 0 ? null : _users.SelectedItems[0].Tag as ManagedUser;
         _display.Text = _selected?.DisplayName ?? "";
         _active.Checked = _selected?.Active ?? false;
-        _export.Checked = _selected?.CanExportHistory ?? false;
         RenderNow();
     }
 
@@ -277,14 +270,13 @@ public sealed class AccountsView : OperatorView
     private async Task SaveAsync(CancellationToken token)
     {
         if (_busy || _selected is not { } selected || _factory is not { } factory || _actor is not { } actor
-            || !Permissions.CanEditConfiguration(actor) || (actor.Role != UserRole.Super && selected.Role != UserRole.Operator))
+            || !Permissions.Has(actor, "accounts") || (actor.Role != UserRole.Super && selected.Role != UserRole.Operator))
         {
             return;
         }
         var display = _display.Text == selected.DisplayName ? null : _display.Text;
         bool? active = _active.Checked == selected.Active || selected.Id == actor.Id ? null : _active.Checked;
-        bool? export = selected.Role != UserRole.Operator || _export.Checked == selected.CanExportHistory ? null : _export.Checked;
-        if (display is null && active is null && export is null)
+        if (display is null && active is null)
         {
             return;
         }
@@ -293,7 +285,7 @@ public sealed class AccountsView : OperatorView
         RenderNow();
         try
         {
-            var result = await _api.UpdateUserAsync(selected.Id, selected.VersionNumber, display, active, export, token);
+            var result = await _api.UpdateUserAsync(selected.Id, selected.VersionNumber, display, active, token);
             if (!Current(generation, factory, actor))
             {
                 return;
@@ -327,7 +319,7 @@ public sealed class AccountsView : OperatorView
 
     private async Task NewAsync(CancellationToken token)
     {
-        if (_busy || _factory is not { } factory || _actor is not { } actor || !Permissions.CanEditConfiguration(actor))
+        if (_busy || _factory is not { } factory || _actor is not { } actor || !Permissions.Has(actor, "accounts"))
         {
             return;
         }
@@ -482,7 +474,6 @@ internal sealed class NewAccountDialog : AccountDialog
     private readonly TextBox _username = Input();
     private readonly TextBox _display = Input();
     private readonly ComboBox _role = new DarkCombo { Width = 220, BackColor = Theme.Well, ForeColor = Theme.Ink };
-    private readonly CheckBox _export = new() { Text = "Allow History export", AutoSize = true, ForeColor = Theme.Ink };
     public Guid? CreatedId { get; private set; }
 
     public NewAccountDialog(AdminApiClient api, Guid factory, UserRole actorRole, Func<bool> current, CancellationToken token)
@@ -498,11 +489,9 @@ internal sealed class NewAccountDialog : AccountDialog
             _role.Items.Add("Factory admin");
         }
         _role.SelectedIndex = 0;
-        _role.SelectedIndexChanged += (_, _) => _export.Visible = _role.SelectedIndex == 0;
         Add(PageKit.Field("Username", _username));
         Add(PageKit.Field("Display name", _display));
         Add(PageKit.Field("Role", _role));
-        Add(_export);
         Finish();
         Submit.Click += async (_, _) => await SaveAsync();
     }
@@ -539,8 +528,7 @@ internal sealed class NewAccountDialog : AccountDialog
         try
         {
             var role = _role.SelectedIndex == 0 ? UserRole.Operator : UserRole.FactoryAdmin;
-            var result = await _api.CreateUserAsync(_factory, _username.Text, display, role, Password.Text,
-                role == UserRole.Operator && _export.Checked, _token);
+            var result = await _api.CreateUserAsync(_factory, _username.Text, display, role, Password.Text, _token);
             if (!_current())
             {
                 Error.Text = "The Factory or signed-in user changed. Close and refresh.";

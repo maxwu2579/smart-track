@@ -210,6 +210,7 @@ internal static class Program
         builder.Services.AddTransient<HistoryView>();
         builder.Services.AddTransient<ExportTemplatesView>();
         builder.Services.AddTransient<AccountsView>();
+        builder.Services.AddTransient<PermissionsView>();
         builder.Services.AddTransient<AuditLogView>();
         builder.Services.AddTransient<LicenseView>();
         builder.Services.AddTransient<SapMappingsView>();

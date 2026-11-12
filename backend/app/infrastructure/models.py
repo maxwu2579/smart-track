@@ -48,6 +48,7 @@ from app.domain.product_configuration import CODE_MAX_LENGTH, NAME_MAX_LENGTH
 from app.domain.scan_event import RejectState, ScanResult
 from app.domain.scan_observation import BARCODE_MAX_LENGTH, BarcodeClaim
 from app.infrastructure.orm_base import Base
+from app.domain.permissions import FEATURES, OPERATOR_FEATURES, sql_choices
 
 
 class ExportTemplate(Base):
@@ -86,6 +87,7 @@ class Factory(Base):
     code: Mapped[str] = mapped_column(String(CODE_MAX_LENGTH))
     name: Mapped[str] = mapped_column(String(NAME_MAX_LENGTH))
     record_operator: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    role_features_version: Mapped[int] = mapped_column(Integer, server_default=text("1"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -633,7 +635,6 @@ class UserAccount(Base):
     display_name: Mapped[str] = mapped_column(String(64))
     role: Mapped[str] = mapped_column(String(16))
     password_hash: Mapped[str] = mapped_column(Text)
-    can_export_history: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     failed_attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -812,3 +813,16 @@ class SapExportedScan(Base):
     source_event_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("scan_history.source_event_id", ondelete="RESTRICT"), primary_key=True)
     file_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sap_export_files.id", ondelete="RESTRICT"), index=True)
+
+
+class FactoryRoleFeature(Base):
+    """An enabled feature in one factory's ADMIN or OP column."""
+    __tablename__ = "factory_role_features"
+    __table_args__ = (
+        CheckConstraint("role IN ('FACTORY_ADMIN', 'OPERATOR')", name="role"),
+        CheckConstraint(f"feature IN ({sql_choices(FEATURES)})", name="feature"),
+        CheckConstraint(f"role <> 'OPERATOR' OR feature IN ({sql_choices(sorted(OPERATOR_FEATURES))})", name="operator_feature"),
+    )
+    factory_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("factories.id", ondelete="RESTRICT"), primary_key=True)
+    role: Mapped[str] = mapped_column(String(16), primary_key=True)
+    feature: Mapped[str] = mapped_column(String(32), primary_key=True)

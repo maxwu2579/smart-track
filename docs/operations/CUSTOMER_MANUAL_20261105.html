@@ -71,15 +71,18 @@
 <p>相机或 PLC 处于模拟模式时，界面会明确显示 <i>SIMULATED</i> 或 <i>FakeCamera / FakePLC</i>，此时不会连接真实设备。</p>
 
 <h2>3. 登录、账号与权限</h2>
-<p>工厂有两种账号：Factory admin 负责设置和管理，Operator 只做日常生产。</p>
+<p>供应商使用 SUPER，客户主管使用 Factory admin（ADMIN），产线人员使用 Operator（OP）。可用功能按工厂和角色设置，同一工厂的同角色账号共用一组开关。</p>
 <table>
-  <tr><th>能做什么</th><th>Factory admin</th><th>Operator</th><th>未登录</th></tr>
-  <tr><td>查看 Console</td><td class="c">✓</td><td class="c">✓</td><td class="c">✓</td></tr>
-  <tr><td>生产：选产品和批次、锁定、START、STOP</td><td class="c">✓</td><td class="c">✓</td><td class="c">只能 STOP</td></tr>
-  <tr><td>查看 History</td><td class="c">✓</td><td class="c">✓</td><td class="c">—</td></tr>
-  <tr><td>导出 History</td><td class="c">✓</td><td class="c">需勾选 <i>Allow History export</i></td><td class="c">—</td></tr>
-  <tr><td>PROFILES、BATCHES 和 SETTINGS 下所有页面</td><td class="c">✓</td><td class="c">—</td><td class="c">—</td></tr>
+  <tr><th>能做什么</th><th>SUPER</th><th>ADMIN</th><th>OP</th></tr>
+  <tr><td>Console 生产、History 查看</td><td>可以</td><td>登录后可以</td><td>登录后可以</td></tr>
+  <tr><td>History 导出、Profiles、Batches、SAP 对照、导出模板、固定字段、Diagnostics</td><td>可以</td><td>由 SUPER 开放</td><td>由 ADMIN 或 SUPER 在 ADMIN 已有的范围内开放</td></tr>
+  <tr><td>Camera、PLC、账号管理、操作记录、授权</td><td>可以</td><td>由 SUPER 开放</td><td>永远不可用</td></tr>
+  <tr><td>PERMISSIONS 页面</td><td>可以修改 ADMIN 和 OP</td><td>可以修改 OP</td><td>不可用</td></tr>
+  <tr><td>新建 ADMIN、清空生产数据</td><td>可以</td><td>不可用</td><td>不可用</td></tr>
 </table>
+<h3>功能开关（SETTINGS › PERMISSIONS）</h3>
+<p>选好 Factory，在表格中勾选功能，然后点 <b>Save ADMIN</b> 或 <b>Save OP</b> 保存一列。OP 只能得到 ADMIN 已开放的功能。SUPER 关闭 ADMIN 的某项功能时，OP 的同项功能也会被清除；以后重新打开 ADMIN 时，需要另行给 OP 开放。每次保存都记入操作记录，包括连带关闭的 OP 功能。版本冲突时点 <b>Reload</b> 重新读取再修改。</p>
+<p>新建工厂的开关全部关闭，由 SUPER 配置。已有工厂升级后 ADMIN 的功能全部开放；原先只要有一个 OP 被允许导出 History，该工厂的全部 OP 都会获得 History 导出功能。权限在后端下一次请求时生效，已登录客户端切换页面后刷新菜单。Camera 和 PLC 的本机设置由客户端按读到的权限控制。</p>
 <h3>登录规则</h3>
 <ul>
   <li>点右上角的用户按钮，输入 <i>Username</i> 和 <i>Password</i>，点 <b>Log in</b>。</li>
@@ -89,14 +92,14 @@
 <h3>管理员管理账号（SETTINGS › ACCOUNTS）</h3>
 <ol>
   <li>在顶部栏选好 Factory。</li>
-  <li>新建：点 <b>New account…</b>，填写 <i>Username</i>、<i>Display name</i>、<i>Password</i>、<i>Confirm password</i>，点 <b>Save</b>。要能导出 History 就勾选 <i>Allow History export</i>。</li>
+  <li>新建：点 <b>New account…</b>，填写 <i>Username</i>、<i>Display name</i>、<i>Password</i>、<i>Confirm password</i>，点 <b>Save</b>。</li>
   <li>修改：在列表选中账号，在右边修改后点 <b>Save changes</b>。取消勾选 <i>Active</i> 即停用；<b>Reset password…</b> 为忘记密码的操作员设新密码。</li>
   <li><i>Record the logged-in operator with each scan</i>：勾选后每条扫描记录都带上当时登录的人。默认不勾选。</li>
 </ol>
-<p>管理员只能新建和修改 Operator。新增或修改 Factory admin 请联系供应商。<b>SETTINGS › AUDIT LOG</b> 记录登录、账号变更、开始和停止生产、设置修改和授权变更，记录不能删除或修改。</p>
+<p>有 Accounts 功能的管理员可以新建和修改 Operator。新增或修改 Factory admin 请联系供应商。<b>SETTINGS › AUDIT LOG</b> 记录登录、账号变更、开始和停止生产、设置修改和授权变更，记录不能删除或修改。</p>
 
 <h2>4. 产品设置（PROFILES）</h2>
-<p>每个产品必须先建好并设定判定门槛，才能用来生产。只有 Factory admin 能修改，生产进行中此页为只读。</p>
+<p>每个产品必须先建好并设定判定门槛，才能用来生产。有 Products and profiles 功能的用户可以修改，生产进行中此页为只读。</p>
 <h3>新建产品</h3>
 <ol>
   <li>在 <i>Create Product (in the selected Factory)</i> 填写 <i>Product code</i>（可以点这个框，用扫码枪扫产品条码自动填入）和 <i>Product name</i>。</li>
@@ -183,12 +186,12 @@
   <li>导出：选择 <i>Template</i>（导出模板），点 <b>Export…</b>，选择保存位置。<i>Standard</i> 是内置的完整 Excel 格式。</li>
 </ol>
 <ul>
-  <li>Factory admin，以及勾选了 <i>Allow History export</i> 的 Operator 才能导出。</li>
+  <li>需要 Export History 功能才能导出，由工厂的角色开关控制。</li>
   <li>CSV 文件用 Excel 打开时，长数字可能显示成科学计数法或丢掉开头的 0；文件本身保存的是原始文字。需要保留格式时请选 Excel（.xlsx）模板。</li>
 </ul>
 
 <h2>9. 设置（SETTINGS）</h2>
-<p>以下页面只有 Factory admin 能打开。相机和 PLC 设置只能在<b>停止生产</b>时修改。</p>
+<p>以下页面按功能开关开放。相机和 PLC 设置只能在<b>停止生产</b>时修改。</p>
 <table>
   <tr><th style="width:20%">页面</th><th>内容</th><th style="width:24%">何时生效</th></tr>
   <tr><td><b>CAMERA</b></td><td>相机（SICK TCP）的 IP 地址和端口。<b>Test connection</b> 可测试连接；<b>Save and apply</b> 保存。下方可显示相机实时画面（LIVE VIEW）</td><td>立即生效；开始生产时才连接相机</td></tr>
@@ -206,7 +209,7 @@
 <h2>10. 授权</h2>
 <p>没有有效授权时不能按 START；生产中途到期不会停止，STOP 始终可用。</p>
 <ol>
-  <li>用 Factory admin 登录，打开 <b>SETTINGS › LICENSE</b>。</li>
+  <li>用 SUPER 或有 License 功能的 Factory admin 登录，打开 <b>SETTINGS › LICENSE</b>。</li>
   <li>点 <b>Copy Machine ID</b>，把 Machine ID（格式 <code>XXXX-XXXX-XXXX-XXXX</code>）发给供应商。</li>
   <li>收到授权码后，粘贴到 <i>Enter a license key</i>，点 <b>Apply key</b>。页面显示到期时间（<i>Expires</i>）和剩余时间（<i>Time remaining</i>）。</li>
 </ol>
@@ -239,7 +242,7 @@
 <ul>
   <li>已选了别的产品，或批次已锁定时，会先询问 <i>Switch product</i>，默认按钮是 <b>No</b>。选 Yes 才会解锁和切换。</li>
   <li><b>正在生产时不会切换</b>：提示先按 STOP。</li>
-  <li>操作员只能通过扫纸箱新建批次；BATCHES 页面仍只有管理员能用。每次自动新建批次都记入操作记录。</li>
+  <li>所有登录用户可以扫纸箱新建批次；有 Batches 功能时也可以在 BATCHES 页面手动新建。每次自动新建批次都记入操作记录。</li>
 </ul>
 
 <h3>11.3 Console 上的 SAP、DN、客户</h3>

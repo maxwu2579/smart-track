@@ -285,7 +285,7 @@ TABLES_0009 = {"stations", "station_credentials"}
 # Revisions 0010-0014 (export templates, accounts and audit, operator recording, license).
 TABLES_0014 = {"export_templates", "user_accounts", "user_sessions", "audit_events", "license_keys", "license_state"}
 # Revisions 0015-0017 (SAP -> DN mappings and import settings; 0016 adds columns only; the automatic export).
-TABLES_0015 = {"sap_mappings", "sap_import_settings", "sap_export_settings", "sap_export_requests",
+TABLES_0015 = {"factory_role_features", "sap_mappings", "sap_import_settings", "sap_export_settings", "sap_export_requests",
                "sap_export_files", "sap_exported_scans"}
 
 
@@ -314,7 +314,7 @@ def test_migrations_apply_and_revert(database: Database) -> None:
 
     try:
         command.upgrade(alembic_config(settings), "head")
-        assert applied_revisions() == ["0017"]
+        assert applied_revisions() == ["0019"]
         assert default_schema_tables() - before == {"alembic_version"} | ALL_TABLES | TABLES_0009 | TABLES_0014 | TABLES_0015
 
         # The models and the migration describe the same schema.

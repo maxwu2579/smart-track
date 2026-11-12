@@ -31,7 +31,7 @@ public class AdminApiTests
         Content = new StringContent(body, Encoding.UTF8, "application/json"),
     };
     private static string UserJson(Guid id) => JsonSerializer.Serialize(new { id, username = "alice", display_name = "Alice",
-        role = "OPERATOR", factory_id = (Guid?)null, can_export_history = false, active = true, version_number = 2 });
+        role = "OPERATOR", factory_id = (Guid?)null, active = true, version_number = 2 });
     private static AdminApiClient Api(HttpClient client, ILogger<AdminApiClient>? logger = null) =>
         new(client, new BackendLink(TimeProvider.System), logger ?? NullLogger<AdminApiClient>.Instance);
     private static AuditReporter Reporter(HttpClient client) =>
@@ -63,7 +63,7 @@ public class AdminApiTests
         using var client = Client((_, _) => Task.FromResult(Response(HttpStatusCode.Conflict,
             ++count == 1 ? "{\"error_code\":\"duplicate_username\"}" : "{\"error_code\":\"stale_version\"}")));
         var api = Api(client);
-        var first = await api.CreateUserAsync(Guid.NewGuid(), "alice", "Alice", UserRole.Operator, "password", false);
+        var first = await api.CreateUserAsync(Guid.NewGuid(), "alice", "Alice", UserRole.Operator, "password");
         var second = await api.UpdateUserAsync(Guid.NewGuid(), 1, active: false);
         Assert.Equal("This username is already in use.", first.Message);
         Assert.Equal("This account was changed elsewhere. Reload the list and try again.", second.Message);
@@ -153,7 +153,7 @@ public class AdminApiTests
         using var client = Client((_, _) => Task.FromResult(Response(HttpStatusCode.Conflict,
             "{\"error_code\":\"duplicate_username\",\"message\":\"" + secret + "\"}")));
         var api = Api(client, logger);
-        var create = await api.CreateUserAsync(Guid.NewGuid(), "alice", "Alice", UserRole.Operator, secret, false);
+        var create = await api.CreateUserAsync(Guid.NewGuid(), "alice", "Alice", UserRole.Operator, secret);
         var reset = await api.ResetPasswordAsync(Guid.NewGuid(), secret);
         Assert.DoesNotContain(secret, create.ToString());
         Assert.DoesNotContain(secret, reset.ToString());

@@ -14,6 +14,7 @@ public static class AuditPresentation
         "login_locked" => "Login refused (account locked)",
         "user_created" => "Account created",
         "user_updated" => "Account changed",
+        "role_features_changed" => "Role permissions changed",
         "password_changed" => "Password changed",
         "password_reset" => "Password reset",
         "setting_changed" => "Setting changed",
@@ -38,7 +39,7 @@ public static class AuditPresentation
         "login", "logout", "login_failed", "login_locked", "user_created", "user_updated", "password_changed",
         "password_reset", "setting_changed", "settings_changed", "production_started", "production_stopped", "product_switched",
         "batch_created_by_carton", "sap_mappings_imported", "sap_mappings_rejected", "sap_mapping_changed", "sap_mapping_deleted",
-        "sap_export_written", "sap_export_failed", "production_data_cleared",
+        "sap_export_written", "sap_export_failed", "production_data_cleared", "role_features_changed",
     ];
 
     public static string UserText(AuditEntry entry) => string.IsNullOrEmpty(entry.ActorUsername) ? "—" : entry.ActorUsername;
@@ -79,6 +80,12 @@ public static class AuditPresentation
             && value.TryGetInt64(out var number) ? number.ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
         switch (entry.Action)
         {
+            case "role_features_changed":
+                string FeatureNames(string key) => details.TryGetValue(key, out var items) && items.ValueKind == JsonValueKind.Array
+                    ? string.Join(", ", items.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String)
+                        .Select(item => item.GetString()).Where(key => Permissions.Features.Any(feature => feature.Key == key))) : "";
+                return $"{Text("role")} · Enabled {FeatureNames("enabled")} · Disabled {FeatureNames("disabled")}"
+                    + $" · OP also disabled {FeatureNames("operator_disabled")}";
             case "batch_created_by_carton":
                 return $"Batch {Text("batch_code")} · Product {Text("product_code")}";
             case "sap_mappings_imported":

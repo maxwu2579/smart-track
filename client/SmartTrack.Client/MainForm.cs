@@ -41,6 +41,7 @@ public partial class MainForm : Form
     private readonly SystemPlcView _systemView = new();
     private readonly DiagnosticsView _diagnosticsView = new();
     private readonly SettingsView _settingsView = new();
+    private Action _refreshDevicePermissions = () => { };
     private readonly TimeProvider _time;
     private readonly ClientOptions _options;
     private readonly RejectInterlock _interlock;
@@ -62,10 +63,11 @@ public partial class MainForm : Form
         var user = _userSession.User;
         var changedUser = user is not null && user.Id != _previousUserId;
         _previousUserId = user?.Id;
+        var section = _settingsView.Current;
         RenderUser();
-        if (!CanOpenPage(_page))
+        if (!CanOpenPage(_page) || _page == "settings" && !CanOpenPage(section))
         {
-            ShowPage("console");
+            DisplayPage("console");
         }
         if (_userSession.LastSignOut == SignedOutReason.Expired)
         {
@@ -95,7 +97,8 @@ public partial class MainForm : Form
         _userButton.Text = user is null ? "LOG IN" : $"{user.DisplayName} ▾";
         _tips.SetToolTip(_userButton, user is null ? "Log in" : RoleText(user.Role));
         _benchButton.Visible = _testEntry && CanOpenPage("bench");
-        _settingsView.SetTabVisible("production-data", CanOpenPage("production-data"));
+        foreach (var key in _settingsView.Keys) _settingsView.SetTabVisible(key, CanOpenPage(key));
+        _refreshDevicePermissions();
         _railLayout = "";
         LayoutNav();
         LayoutRail();
@@ -223,7 +226,8 @@ public partial class MainForm : Form
         LicenseView? licenseView = null,
         LicenseMonitor? licenseMonitor = null,
         SapMappingsView? sapMappingsView = null,
-        ProductionDataView? productionDataView = null)
+        ProductionDataView? productionDataView = null,
+        PermissionsView? permissionsView = null)
     {
         _healthClient = healthClient;
         _logStatus = logStatus;
@@ -263,6 +267,10 @@ public partial class MainForm : Form
         AddPage("batches", "BATCHES", batchesView);
         AddPage("history", "HISTORY", historyView);
         // Settings: one top-bar page; its sections are reached by their keys too (the rail opens them directly).
+        _settingsView.PageRequested += (_, key) => ShowPage(key);
+        cameraSettingsView.BindPermission(() => Permissions.Has(_userSession.User, "camera"));
+        _systemView.BindPermission(() => Permissions.Has(_userSession.User, "plc"));
+        _refreshDevicePermissions = () => { cameraSettingsView.RefreshPermission(); _systemView.RefreshFieldSettings(); _systemView.RefreshManualTest(); };
         _settingsView.Add("camera", "CAMERA", cameraSettingsView);
         _settingsView.Add("system", "PLC", _systemView);
         _settingsView.Add("fixed", "FIXED FIELDS", fixedFieldsView);
@@ -297,6 +305,7 @@ public partial class MainForm : Form
             // SUPER only: the tab is hidden for every other role (RenderUser).
             _settingsView.Add("production-data", "PRODUCTION DATA", productionDataView);
         }
+        if (permissionsView is not null) _settingsView.Add("permissions", "PERMISSIONS", permissionsView);
         AddPage("settings", "SETTINGS", _settingsView);
         if (_testEntry)
         {
@@ -361,9 +370,9 @@ public partial class MainForm : Form
         ShowRail();
     }
 
-    private void ConsoleView_CreateProductRequested(object? sender, string code)
+    private async void ConsoleView_CreateProductRequested(object? sender, string code)
     {
-        ShowPage("profiles");
+        await ShowPageAsync("profiles");
         if (_page == "profiles" && CanOpenPage("profiles"))
         {
             _profilesView.PrepareCreateProduct(code);
@@ -473,13 +482,37 @@ public partial class MainForm : Form
         _pages[key] = (page, button);
     }
 
-    private bool CanOpenPage(string key) => !_options.BusinessApiEnabled || Permissions.CanOpenPage(_userSession.User, key);
+    private bool CanOpenPage(string key) => _options.BusinessApiEnabled
+        ? Permissions.CanOpenPage(_userSession.User, key)
+        : Permissions.CanOpenPageWithoutBusinessApi(key);
 
-    private void ShowPage(string key)
+    private long _navigationGeneration;
+
+    private async void ShowPage(string key) => await ShowPageAsync(key);
+
+    private async Task ShowPageAsync(string key)
+    {
+        var generation = ++_navigationGeneration;
+        var previousPage = _page == "settings" ? _settingsView.Current : _page;
+        try
+        {
+            if (_options.BusinessApiEnabled && _userSession.IsLoggedIn)
+                await _accounts.RefreshAsync(_closing.Token);
+            if (_closed || generation != _navigationGeneration) return;
+            var currentRevoked = !CanOpenPage(previousPage);
+            RenderUser();
+            if (currentRevoked) { DisplayPage("console"); return; }
+            if (!CanOpenPage(key)) { DisplayPage("console"); return; }
+            DisplayPage(key);
+        }
+        catch (OperationCanceledException) when (_closing.IsCancellationRequested) { }
+    }
+
+    private void DisplayPage(string key)
     {
         if (!CanOpenPage(key) || (_settingsView.Has(key) && !CanOpenPage("settings")))
         {
-            ShowNotice("Log in as a factory admin to open this page.", Tone.Warn);
+            ShowNotice("This feature is not available for your role.", Tone.Warn);
             return;
         }
 
@@ -1113,7 +1146,7 @@ public partial class MainForm : Form
         // Disabled while the Batch selection is locked or production runs: a Batch belongs to one
         // Factory, so the Factory cannot change underneath a locked Batch.
         var canChange = _options.BusinessApiEnabled && _console.CanChangeFactory
-            && Permissions.CanEditConfiguration(_userSession.User);
+            && Permissions.CanChangeFactory(_userSession.User);
         var reason = _console.IsRunning ? "Fixed while production is running."
             : _console.IsBatchLocked ? "Fixed while the Batch is locked. Unlock Batch on the Console to change the Factory."
             : !_console.FactoriesLoaded ? "The Factory list has not been read yet."

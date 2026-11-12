@@ -6,6 +6,7 @@ namespace SmartTrack.ClientCore.Api;
 /// <summary>Adds the current session and only expires the token that received session_required.</summary>
 public sealed class UserSessionHandler(UserSession session) : DelegatingHandler
 {
+    public static readonly HttpRequestOptionsKey<bool> KeepSessionOnRefreshFailure = new("KeepSessionOnRefreshFailure");
     public const string HeaderName = "X-SmartTrack-Session";
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -17,7 +18,8 @@ public sealed class UserSessionHandler(UserSession session) : DelegatingHandler
             request.Headers.TryAddWithoutValidation(HeaderName, token);
         }
         var response = await base.SendAsync(request, cancellationToken);
-        if (token is null || response.StatusCode != HttpStatusCode.Unauthorized)
+        if (token is null || response.StatusCode != HttpStatusCode.Unauthorized
+            || request.Options.TryGetValue(KeepSessionOnRefreshFailure, out var keepSession) && keepSession)
         {
             return response;
         }

@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from app.api.accounts import require_user
+from app.api.accounts import require_feature
 from app.api.dependencies import get_database, require_loopback_connection
 from app.application import accounts, audit
 from app.infrastructure.database import Database
@@ -49,7 +49,7 @@ def report_event(body: ReportBody, request: Request, database: Database = Depend
 def list_events(factory_id: uuid.UUID, occurred_from: datetime | None = None, occurred_to: datetime | None = None,
                 action: str | None = Query(default=None, max_length=48), limit: int = Query(default=200, ge=1, le=500),
                 before: str | None = Query(default=None, max_length=256),
-                user: UserAccount = Depends(require_user("SUPER", "FACTORY_ADMIN")),
+                user: UserAccount = Depends(require_feature("audit")),
                 database: Database = Depends(get_database)) -> dict[str, Any]:
     """List one factory's events for an administrator."""
     return audit.list_events(database, factory_id, user, occurred_from=occurred_from, occurred_to=occurred_to,

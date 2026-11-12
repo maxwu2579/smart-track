@@ -8,7 +8,10 @@ namespace SmartTrack.ClientCore.Api;
 /// <summary>A safe-to-display result of an administrator request.</summary>
 public sealed record AdminResult<T>(bool Ok, T? Value, string? ErrorCode, string Message);
 public sealed record ManagedUser(Guid Id, string Username, string DisplayName, UserRole Role, Guid? FactoryId,
-    bool CanExportHistory, bool Active, int VersionNumber);
+    bool Active, int VersionNumber);
+public sealed record RoleFeatureOption(string Key, bool OperatorAllowed);
+public sealed record RoleFeatures(int Version, IReadOnlyList<string> Admin, IReadOnlyList<string> Operator,
+    IReadOnlyList<RoleFeatureOption> Features);
 public sealed record AuditEntry(Guid Id, DateTimeOffset OccurredAt, string Action, string? ActorUsername,
     string? TargetType, Guid? TargetId, string? TargetUsername, IReadOnlyDictionary<string, JsonElement> Details);
 public sealed record AuditPage(IReadOnlyList<AuditEntry> Items, string? Next);
@@ -20,20 +23,19 @@ public sealed class AdminApiClient(HttpClient http, BackendLink link, ILogger<Ad
     private const string Unavailable = "Cannot reach the backend. Check that Smart Track is running.";
     private const string General = "The account request could not be completed.";
     private sealed record UserWire(Guid Id, string Username, string DisplayName, string Role, Guid? FactoryId,
-        bool CanExportHistory, bool Active, int VersionNumber);
+        bool Active, int VersionNumber);
     private sealed record SwitchWire(bool Enabled);
     private sealed class PasswordBody(string password)
     {
         public string Password { get; } = password;
         public override string ToString() => nameof(PasswordBody);
     }
-    private sealed class CreateBody(string username, string displayName, string role, string password, bool canExportHistory)
+    private sealed class CreateBody(string username, string displayName, string role, string password)
     {
         public string Username { get; } = username;
         public string DisplayName { get; } = displayName;
         public string Role { get; } = role;
         public string Password { get; } = password;
-        public bool CanExportHistory { get; } = canExportHistory;
         public override string ToString() => nameof(CreateBody);
     }
 
@@ -42,16 +44,15 @@ public sealed class AdminApiClient(HttpClient http, BackendLink link, ILogger<Ad
             (IReadOnlyList<ManagedUser>)root.Deserialize<UserWire[]>(Json)!.Select(ToUser).ToArray(), ct);
 
     public async Task<AdminResult<ManagedUser>> CreateUserAsync(Guid factoryId, string username, string displayName,
-        UserRole role, string password, bool canExportHistory, CancellationToken ct = default) =>
-        await SendAsync(HttpMethod.Post, $"api/v1/factories/{factoryId}/users", new CreateBody(username, displayName, RoleText(role), password, canExportHistory), root => ToUser(root.Deserialize<UserWire>(Json)!), ct);
+        UserRole role, string password, CancellationToken ct = default) =>
+        await SendAsync(HttpMethod.Post, $"api/v1/factories/{factoryId}/users", new CreateBody(username, displayName, RoleText(role), password), root => ToUser(root.Deserialize<UserWire>(Json)!), ct);
 
     public async Task<AdminResult<ManagedUser>> UpdateUserAsync(Guid userId, int expectedVersion, string? displayName = null,
-        bool? active = null, bool? canExportHistory = null, CancellationToken ct = default)
+        bool? active = null, CancellationToken ct = default)
     {
         var body = new Dictionary<string, object> { ["expected_version"] = expectedVersion };
         if (displayName is not null) body["display_name"] = displayName;
         if (active.HasValue) body["active"] = active.Value;
-        if (canExportHistory.HasValue) body["can_export_history"] = canExportHistory.Value;
         return await SendAsync(HttpMethod.Patch, $"api/v1/users/{userId}", body,
             root => ToUser(root.Deserialize<UserWire>(Json)!), ct);
     }
@@ -80,11 +81,21 @@ public sealed class AdminApiClient(HttpClient http, BackendLink link, ILogger<Ad
             root => root.Deserialize<AuditPage>(Json) ?? throw new JsonException(), ct);
     }
 
+    public Task<AdminResult<RoleFeatures>> GetRoleFeaturesAsync(Guid factoryId, CancellationToken ct = default) =>
+        SendAsync(HttpMethod.Get, $"api/v1/factories/{factoryId}/role-features", null,
+            root => root.Deserialize<RoleFeatures>(Json) ?? throw new JsonException(), ct);
+
+    public Task<AdminResult<RoleFeatures>> SetRoleFeaturesAsync(Guid factoryId, UserRole role, int expectedVersion,
+        IReadOnlyList<string> features, CancellationToken ct = default) =>
+        SendAsync(HttpMethod.Put, $"api/v1/factories/{factoryId}/role-features/{RoleText(role)}",
+            new { expected_version = expectedVersion, features },
+            root => root.Deserialize<RoleFeatures>(Json) ?? throw new JsonException(), ct);
+
     private static ManagedUser ToUser(UserWire wire)
     {
         var role = AccountsApiClient.ParseRole(wire.Role) ?? throw new JsonException();
         if (wire.Id == Guid.Empty || wire.Username is null || wire.DisplayName is null) throw new JsonException();
-        return new(wire.Id, wire.Username, wire.DisplayName, role, wire.FactoryId, wire.CanExportHistory, wire.Active, wire.VersionNumber);
+        return new(wire.Id, wire.Username, wire.DisplayName, role, wire.FactoryId, wire.Active, wire.VersionNumber);
     }
     private static string RoleText(UserRole role) => role switch
     {
@@ -96,6 +107,8 @@ public sealed class AdminApiClient(HttpClient http, BackendLink link, ILogger<Ad
         "duplicate_username" => "This username is already in use.",
         "invalid_account" => "Check the username (a letter first, then letters, digits, _ . -) and the password (8–128 characters).",
         "role_required" => "Your account cannot do this.",
+        "invalid_features" => "These features cannot be granted. Check the ADMIN column and reload.",
+        "stale_features" => "Permissions changed elsewhere. Reload before saving.",
         "stale_version" => "This account was changed elsewhere. Reload the list and try again.",
         "not_found" => "Not found. Reload the list.",
         "session_required" => "Your session has ended. Log in again.",
@@ -108,7 +121,7 @@ public sealed class AdminApiClient(HttpClient http, BackendLink link, ILogger<Ad
             using var document = JsonDocument.Parse(body);
             var value = document.RootElement.GetProperty("error_code").GetString();
             return value is "duplicate_username" or "invalid_account" or "role_required" or "stale_version"
-                or "not_found" or "session_required" ? value : null;
+                or "not_found" or "session_required" or "invalid_features" or "stale_features" ? value : null;
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { return null; }
     }

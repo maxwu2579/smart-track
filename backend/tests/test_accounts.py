@@ -7,8 +7,8 @@ import pytest
 from app.domain import accounts
 
 
-def user(role, factory="one", id="one", export=False):
-    return SimpleNamespace(role=role, factory_id=factory, id=id, can_export_history=export)
+def user(role, factory="one", id="one"):
+    return SimpleNamespace(role=role, factory_id=factory, id=id)
 
 
 def test_password_hash_and_verify():
@@ -44,7 +44,6 @@ def test_management_and_export_permissions():
     assert not accounts.can_manage(admin, user("FACTORY_ADMIN"))
     assert not accounts.can_manage(user("SUPER"), user("SUPER"))
     assert not accounts.can_manage(user("SUPER"), user("OPERATOR"), disabling=True)
-    assert accounts.can_export(admin) and not accounts.can_export(user("OPERATOR"))
 
 
 def test_lock_calculation():

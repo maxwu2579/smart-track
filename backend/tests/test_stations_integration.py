@@ -16,7 +16,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from app.application import accounts, batches, reject_dispatch, scan_events, stations
+from app.application import accounts, batches, permissions, reject_dispatch, scan_events, stations
+from app.domain.permissions import FEATURES
 from app.application import product_configuration as configuration
 from app.config import Settings
 from app.domain.scan_event import RejectState, ScanEvent
@@ -76,6 +77,7 @@ def _business_auth(database: Database, plant: Plant, client: TestClient) -> dict
     username = f"admin_{plant.factory_id.hex}"
     password = "synthetic-admin-password"
     accounts.create_user(database, None, plant.factory_id, username, "Administrator", "FACTORY_ADMIN", password)
+    permissions.replace(database, None, plant.factory_id, "FACTORY_ADMIN", list(FEATURES), 1)
     headers = _auth(plant.one)
     result = client.post("/api/v1/auth/login", headers=headers, json={"username": username, "password": password})
     assert result.status_code == 200

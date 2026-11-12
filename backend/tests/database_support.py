@@ -145,6 +145,7 @@ def configured_application_urls() -> list[str | None]:
 # Every application table, children before parents: the order in which the
 # integration tests may drop or empty them (in the guarded test database only).
 APPLICATION_TABLES = (
+    "factory_role_features",
     "sap_exported_scans",
     "sap_export_files",
     "sap_export_requests",

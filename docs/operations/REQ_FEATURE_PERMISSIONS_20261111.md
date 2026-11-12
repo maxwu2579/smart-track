@@ -1,6 +1,6 @@
 # 需求记录：按功能开放权限（SUPER → ADMIN → OP）— 2026-11-11
 
-状态：**讨论中**，还没开始开发，也还没写任务书。不并入 Leschaco 这次打包。
+状态：已按 `CODEX_TASK_FEATURE_PERMISSIONS_20261111.md` 开发，验证结果见本次任务回复。
 
 ## 1. 现在的做法
 
@@ -61,6 +61,40 @@
 
 - **只看不改**（例如 Profiles 只能看不能改）先不做（Owner 2026-11-11）。第一版：一个功能开了就能看也能改，关了就看不到。
 
-## 6. 下一步
+## 6. 已实现的接口和功能对应关系
 
-方案已经完整。等 Leschaco 上线以后再写 Codex 任务书。
+已按 `CODEX_TASK_FEATURE_PERMISSIONS_20261111.md` 开发。迁移 0019 增加 `factory_role_features` 和工厂权限版本号，迁移旧的导出勾选后删除 `can_export_history`。新建工厂没有权限行。
+
+下表路径统一省略 `/api/v1`。生产模式按当前数据库开关检查，开发和测试模式保持原挂载方式。
+
+| 路由 | 功能或固定规则 |
+|---|---|
+| `POST /factories/{factory_id}/products`、`POST /products/{product_id}/barcode-profile-versions` | `profiles` |
+| `POST /factories/{factory_id}/batches` | `batches` |
+| `PUT/DELETE /factories/{factory_id}/sap-mappings/{sap_code}` | `sap_mappings` |
+| `POST /factories/{factory_id}/export-templates`、`PUT/DELETE /export-templates/{template_id}` | `export_templates` |
+| `POST /factories/{factory_id}/custom-fields`、`POST /custom-fields/{field_id}/versions` | `fixed_fields`，包括 PRODUCT 资料字段 |
+| `GET /history/scans/export.xlsx`、`GET /history/scans/export.csv` | `history_export` |
+| `GET/POST /factories/{factory_id}/users`、`PATCH /users/{user_id}`、`POST /users/{user_id}/password-reset`、`PUT /factories/{factory_id}/operator-recording` | `accounts`；创建和修改 ADMIN 仍仅 SUPER |
+| `GET /factories/{factory_id}/audit-events` | `audit` |
+| `POST /license/keys` | `license` |
+| `PUT /batches/{batch_id}/products/{product_id}`、`POST /products/{product_id}/carton-batch`、`POST /factories/{factory_id}/sap-export/requests` | 所有登录用户 |
+| `GET /factories/{factory_id}/production-data/summary`、`POST /factories/{factory_id}/production-data/clear` | SUPER |
+| `POST /factories` | 管理命令专用，保持 station 拒绝规则 |
+| `GET /factories/{factory_id}/role-features` | SUPER 或本工厂 ADMIN |
+| `PUT /factories/{factory_id}/role-features/FACTORY_ADMIN` | SUPER |
+| `PUT /factories/{factory_id}/role-features/OPERATOR` | SUPER 或本工厂 ADMIN，要求 OP 功能在 ADMIN 已开放范围内 |
+| `POST /auth/login` | 登录入口 |
+| `POST /auth/logout`、`POST /auth/password` | 当前登录用户管理自己的会话和密码 |
+| `POST /audit-events` | 原有追加上报入口，凭 station，不要求登录 |
+| `/station/*`、station 的 History setting 和剔除接口 | 原有 station 凭据，独立于用户权限 |
+| 其余业务 GET | 所有登录用户可读，保留 station 工厂范围 |
+| 未归类的业务写路由 | 默认拒绝，包括 SUPER |
+
+`camera`、`plc` 在客户端控制本机设置入口和保存，后端没有对应的设置写接口。`diagnostics` 控制 Diagnostics 页面，测试台还要求用户不是 OP。工厂切换保留原 SUPER/ADMIN 规则。
+
+没有 station 凭据时（客户端没有业务连接，谁都无法登录），只开放 Console 和 Settings › DIAGNOSTICS，方便现场查看状态、导出诊断包给我们；Camera、PLC 等其他设置页都关闭（Owner 2026-11-12）。
+
+角色功能按整列替换，携带工厂当前权限版本。两列共享版本，以覆盖 ADMIN 修改连带影响 OP 的情况；冲突返回 409。工厂行锁保证并发保存只有一个成功。SUPER 撤销 ADMIN 功能时，在同一事务中实际删除对应 OP 行，并在同一条 `role_features_changed` 中记录角色、开启、关闭及连带关闭的 OP 功能。
+
+权限管理接口允许 SUPER 管理任意工厂，ADMIN 只能管理自己的工厂。生产模式仍需要有效 station 凭据。客户端每次切页刷新 `/auth/me`，刷新失败保留现有会话和上一次功能列表。

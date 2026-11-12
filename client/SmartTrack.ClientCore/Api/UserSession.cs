@@ -4,7 +4,7 @@ namespace SmartTrack.ClientCore.Api;
 public enum UserRole { Super, FactoryAdmin, Operator }
 
 /// <summary>Non-secret information about the signed-in user.</summary>
-public sealed record CurrentUser(Guid Id, string Username, string DisplayName, UserRole Role, Guid? FactoryId, bool CanExportHistory);
+public sealed record CurrentUser(Guid Id, string Username, string DisplayName, UserRole Role, Guid? FactoryId, IReadOnlyList<string> Features);
 
 /// <summary>Why the current session ended.</summary>
 public enum SignedOutReason { None, LoggedOut, Expired }

@@ -27,6 +27,7 @@ from app.api import (
     license,
     product_configuration,
     production_data,
+    role_features,
     sap_mappings,
     station_api,
     station_auth,
@@ -159,12 +160,15 @@ def create_app(settings: Settings | None = None, *, instance: Any = None) -> Fas
         # Login and account routes apply their own user requirements.
         app.include_router(
             accounts.router, prefix=API_V1_PREFIX,
-            dependencies=[Depends(station_auth.require_station_scope)],
+            dependencies=[Depends(station_auth.require_station_scope), Depends(accounts.require_account_route)],
         )
+        app.include_router(role_features.router, prefix=API_V1_PREFIX,
+                           dependencies=[Depends(station_auth.require_station)])
     else:
         # Development and test: the same routes without authentication, for loopback
         # connections only (app.api.dependencies).
         app.include_router(accounts.router, prefix=API_V1_PREFIX)
+        app.include_router(role_features.router, prefix=API_V1_PREFIX)
         app.include_router(license.router, prefix=API_V1_PREFIX)
         app.include_router(audit.report_router, prefix=API_V1_PREFIX)
         app.include_router(audit.view_router, prefix=API_V1_PREFIX)

@@ -144,7 +144,7 @@ public sealed class SapMappingsView : OperatorView
             ChangeContext(false);
             return;
         }
-        var enabled = _factory is not null && Permissions.CanEditConfiguration(_actor) && !_busy;
+        var enabled = _factory is not null && Permissions.Has(_actor, "sap_mappings") && !_busy;
         foreach (var control in new Control[] { _query, _search, _list, _sap, _dn, _customer, _save, _delete, _refreshStatus })
         {
             control.Enabled = enabled;
@@ -170,7 +170,7 @@ public sealed class SapMappingsView : OperatorView
         _list.Items.Clear();
         _message.Text = factory is null ? "Select a Factory in the top bar first." : "";
         RenderNow();
-        if (Visible && factory is not null && Permissions.CanEditConfiguration(actor))
+        if (Visible && factory is not null && Permissions.Has(actor, "sap_mappings"))
         {
             _ = GuardedAsync(token => LoadAsync(_query.Text, 0, token));
             _ = GuardedAsync(StatusAsync);
@@ -182,7 +182,7 @@ public sealed class SapMappingsView : OperatorView
 
     private async Task LoadAsync(string? query, int offset, CancellationToken token)
     {
-        if (_busy || _factory is not { } factory || _actor is not { } actor || !Permissions.CanEditConfiguration(actor))
+        if (_busy || _factory is not { } factory || _actor is not { } actor || !Permissions.Has(actor, "sap_mappings"))
         {
             return;
         }
@@ -246,7 +246,7 @@ public sealed class SapMappingsView : OperatorView
 
     private async Task SaveAsync(CancellationToken token)
     {
-        if (_factory is not { } factory || _actor is not { } actor || !Permissions.CanEditConfiguration(actor))
+        if (_factory is not { } factory || _actor is not { } actor || !Permissions.Has(actor, "sap_mappings"))
         {
             return;
         }
@@ -275,7 +275,7 @@ public sealed class SapMappingsView : OperatorView
 
     private async Task DeleteAsync(CancellationToken token)
     {
-        if (_factory is not { } factory || _actor is not { } actor || !Permissions.CanEditConfiguration(actor))
+        if (_factory is not { } factory || _actor is not { } actor || !Permissions.Has(actor, "sap_mappings"))
         {
             return;
         }
@@ -305,7 +305,7 @@ public sealed class SapMappingsView : OperatorView
 
     private async Task StatusAsync(CancellationToken token)
     {
-        if (_factory is not { } factory || _actor is not { } actor || !Permissions.CanEditConfiguration(actor))
+        if (_factory is not { } factory || _actor is not { } actor || !Permissions.Has(actor, "sap_mappings"))
         {
             return;
         }

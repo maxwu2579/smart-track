@@ -112,6 +112,7 @@ public sealed class AccountsApiClient(HttpClient http, UserSession session, Back
     private async Task<Reply> SendAsync(HttpMethod method, string route, object? body, string? token, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(method, route);
+        if (route == "api/v1/auth/me") request.Options.Set(UserSessionHandler.KeepSessionOnRefreshFailure, true);
         if (body is not null)
         {
             request.Content = JsonContent.Create(body, options: Json);
@@ -218,7 +219,8 @@ public sealed class AccountsApiClient(HttpClient http, UserSession session, Back
             return false;
         }
         user = new CurrentUser(id, username, display, role.Value,
-            factory.ValueKind == JsonValueKind.Null ? null : factory.GetGuid(), json.GetProperty("can_export_history").GetBoolean());
+            factory.ValueKind == JsonValueKind.Null ? null : factory.GetGuid(), json.TryGetProperty("features", out var features)
+                ? features.EnumerateArray().Select(item => item.GetString() ?? throw new JsonException()).ToArray() : []);
         return true;
     }
 

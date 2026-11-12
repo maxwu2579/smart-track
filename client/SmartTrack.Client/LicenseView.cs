@@ -113,8 +113,8 @@ public sealed class LicenseView : OperatorView
         _environment.Text = status is { Enforced: false } ? "Not enforced in this test environment." : "";
         _copy.Enabled = !_busy && status?.MachineId is not null;
         _refresh.Enabled = !_busy && _session.IsLoggedIn;
-        _apply.Enabled = !_busy && Permissions.CanEditConfiguration(_session.User);
-        _key.Enabled = !_busy && Permissions.CanEditConfiguration(_session.User);
+        _apply.Enabled = !_busy && Permissions.Has(_session.User, "license");
+        _key.Enabled = !_busy && Permissions.Has(_session.User, "license");
     }
 
     private void CopyMachine()
@@ -161,7 +161,7 @@ public sealed class LicenseView : OperatorView
 
     private async Task ApplyAsync(CancellationToken token)
     {
-        if (_busy || !Permissions.CanEditConfiguration(_session.User))
+        if (_busy || !Permissions.Has(_session.User, "license"))
         {
             return;
         }

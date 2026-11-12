@@ -119,7 +119,7 @@ public sealed class AuditLogView : OperatorView
             ChangeContext(false);
             return;
         }
-        var enabled = _factory is not null && Permissions.CanEditConfiguration(_actor) && !_busy;
+        var enabled = _factory is not null && Permissions.Has(_actor, "audit") && !_busy;
         _action.Enabled = enabled;
         _fromEnabled.Enabled = enabled;
         _toEnabled.Enabled = enabled;
@@ -149,7 +149,7 @@ public sealed class AuditLogView : OperatorView
         _list.Items.Clear();
         _message.Text = factory is null ? "Select a Factory in the top bar first." : "";
         RenderNow();
-        if (Visible && factory is not null && Permissions.CanEditConfiguration(actor))
+        if (Visible && factory is not null && Permissions.Has(actor, "audit"))
         {
             _ = GuardedAsync(SearchAsync);
         }
@@ -170,7 +170,7 @@ public sealed class AuditLogView : OperatorView
 
     private async Task LoadAsync(Query query, string? before, CancellationToken token)
     {
-        if (_busy || _factory is not { } factory || _actor is not { } actor || !Permissions.CanEditConfiguration(actor))
+        if (_busy || _factory is not { } factory || _actor is not { } actor || !Permissions.Has(actor, "audit"))
         {
             return;
         }

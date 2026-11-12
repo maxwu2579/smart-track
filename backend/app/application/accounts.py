@@ -25,7 +25,9 @@ class AccountError(Exception):
             "session_required": "A valid session is required.", "role_required": "This role is not permitted.",
             "export_not_permitted": "History export is not enabled for this account.",
             "not_found": "Not found.", "wrong_password": "The current password is incorrect.", "stale_version": "The account was changed elsewhere.",
-            "invalid_account": "Invalid account details.", "duplicate_username": "Username is already in use.",
+            "invalid_account": "Invalid account details.",
+            "invalid_features": "The selected features cannot be granted to this role.",
+            "stale_features": "Permissions changed elsewhere. Reload before saving.", "duplicate_username": "Username is already in use.",
         }.get(code, "Account operation refused."))
 
 
@@ -212,7 +214,7 @@ def _target(session, actor, user_id, *, disabling=False):
     return row
 
 
-def create_user(database, actor, factory_id, username, display_name, role, password, can_export_history=False, station=None):
+def create_user(database, actor, factory_id, username, display_name, role, password, station=None):
     _valid_input(username, display_name, password)
     if role not in ("FACTORY_ADMIN", "OPERATOR") or (actor is not None and not (actor.role == "SUPER" or (actor.role == "FACTORY_ADMIN" and role == "OPERATOR" and actor.factory_id == factory_id))):
         raise AccountError("role_required", 403)
@@ -221,8 +223,7 @@ def create_user(database, actor, factory_id, username, display_name, role, passw
             if session.get(Factory, factory_id) is None:
                 raise AccountError("not_found", 404)
             row = UserAccount(id=uuid.uuid4(), factory_id=factory_id, username=username, username_key=username.lower(),
-                display_name=display_name, role=role, password_hash=rules.hash_password(password),
-                can_export_history=can_export_history if role == "OPERATOR" else False)
+                display_name=display_name, role=role, password_hash=rules.hash_password(password))
             session.add(row)
             session.flush()
             record_audit(session, "user_created", actor=actor, username="management-command" if actor is None else None,
@@ -233,15 +234,13 @@ def create_user(database, actor, factory_id, username, display_name, role, passw
 
 
 def update_user(database, actor, user_id, expected_version, changes, station=None):
-    allowed = {"display_name", "active", "can_export_history"}
+    allowed = {"display_name", "active"}
     if not changes or not set(changes) <= allowed or ("display_name" in changes and (not isinstance(changes["display_name"], str) or not 1 <= len(changes["display_name"]) <= 64 or not changes["display_name"].strip() or any(ord(c) < 32 or ord(c) == 127 for c in changes["display_name"]))):
         raise AccountError("invalid_account", 422)
     with database.transaction() as session:
         row = _target(session, actor, user_id, disabling=changes.get("active") is False)
         if row.version_number != expected_version:
             raise AccountError("stale_version", 409)
-        if row.role != "OPERATOR" and "can_export_history" in changes:
-            raise AccountError("invalid_account", 422)
         for key, value in changes.items():
             setattr(row, key, value)
         row.version_number += 1

@@ -8,7 +8,8 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
-from app.application import accounts, product_configuration
+from app.application import accounts, product_configuration, permissions
+from app.domain.permissions import FEATURES
 from app.infrastructure.models import AuditEvent, UserAccount, UserSession
 from tests.conftest import loopback_client
 from tests.database_support import TEST_DATABASE_URL
@@ -23,6 +24,7 @@ def setup(clean_database):
     other = product_configuration.create_factory(clean_database, code="B", name="B")
     accounts.management_super_set(clean_database, "superuser", PASSWORD)
     _, supervisor = accounts.login(clean_database, "superuser", PASSWORD)
+    permissions.replace(clean_database, supervisor, factory.id, "FACTORY_ADMIN", list(FEATURES), 1)
     operator = accounts.create_user(clean_database, supervisor, factory.id, "operator", "Operator", "OPERATOR", PASSWORD)
     return clean_database, factory, other, supervisor, operator
 
@@ -187,7 +189,7 @@ def test_operator_export_requires_explicit_permission(setup, make_app):
         params = {"template_id": str(template.id)}
         denied = client.get("/api/v1/history/scans/export.csv", headers=headers, params=params)
         assert denied.status_code == 403 and denied.json()["error_code"] == "export_not_permitted"
-        accounts.update_user(database, supervisor, operator.id, operator.version_number, {"can_export_history": True})
+        permissions.replace(database, supervisor, factory.id, "OPERATOR", ["history_export"], 2)
         assert client.get("/api/v1/history/scans/export.csv", headers=headers, params=params).status_code == 200
 
 

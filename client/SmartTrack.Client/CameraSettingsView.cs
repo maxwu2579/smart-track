@@ -16,6 +16,10 @@ namespace SmartTrack.Client;
 public sealed class CameraSettingsView : OperatorView
 {
 
+    private Func<bool> _hasPermission = () => false;
+    internal void RefreshPermission() => RenderNow();
+    internal void BindPermission(Func<bool> hasPermission) { _hasPermission = hasPermission; RenderNow(); }
+
     private readonly CameraFeed _feed;
     private readonly CameraConnectionTester? _connectionTester;
     private readonly NovaLiveViewPanel _liveView;
@@ -177,7 +181,7 @@ public sealed class CameraSettingsView : OperatorView
                              ?? (active.Port > 0 ? active.Port.ToString(System.Globalization.CultureInfo.InvariantCulture) : "");
             }
 
-            var editable = _feed.CanApply && configuration.CanSave;
+            var editable = _hasPermission() && _feed.CanApply && configuration.CanSave;
             foreach (var control in new Control[] { _host, _port, _save, _discard })
             {
                 control.Enabled = editable;
@@ -199,6 +203,7 @@ public sealed class CameraSettingsView : OperatorView
 
     private void SaveAndApply()
     {
+        if (!_hasPermission()) return;
         // The production window saves SICK TCP only; the FakeCamera stays available to tests and the test entry.
         var result = _feed.SaveAndApply(CameraOptions.SickTcpMode, _host.Text.Trim(), _port.Text.Trim());
         _result.ForeColor = result.Ok ? Theme.GoodText : Theme.BadText;
@@ -215,7 +220,7 @@ public sealed class CameraSettingsView : OperatorView
 
     private async Task TestConnectionAsync()
     {
-        if (_connectionTester is null || _testing)
+        if (!_hasPermission() || _connectionTester is null || _testing)
         {
             return;
         }

@@ -40,7 +40,7 @@ def test_alembic_ini_holds_no_connection_url() -> None:
 def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     scripts = ScriptDirectory.from_config(alembic_config())
 
-    assert scripts.get_heads() == ["0018"]
+    assert scripts.get_heads() == ["0019"]
     assert scripts.get_bases() == ["0001"]
     assert scripts.get_revision("0001").down_revision is None
     assert scripts.get_revision("0002").down_revision == "0001"
@@ -60,6 +60,7 @@ def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     assert scripts.get_revision("0016").down_revision == "0015"
     assert scripts.get_revision("0017").down_revision == "0016"
     assert scripts.get_revision("0018").down_revision == "0017"
+    assert scripts.get_revision("0019").down_revision == "0018"
 
 
 def test_only_the_reviewed_tables_are_defined() -> None:
@@ -96,6 +97,7 @@ def test_only_the_reviewed_tables_are_defined() -> None:
         "sap_mappings",
         "sap_import_settings",
         # Revision 0017: the automatic export into the outgoing folder.
+        "factory_role_features",
         "sap_export_settings",
         "sap_export_requests",
         "sap_export_files",
@@ -153,7 +155,7 @@ def test_offline_upgrade_generates_sql_without_any_database() -> None:
     ):
         assert f"CREATE TABLE {table} (" in sql
     # Alembic bookkeeping and the reviewed application tables; nothing else.
-    assert sql.count("CREATE TABLE") == 29  # 0015 adds the two SAP mapping tables, 0017 the four export tables.
+    assert sql.count("CREATE TABLE") == 30  # 0015 adds the two SAP mapping tables, 0017 the four export tables.
     assert "DROP TABLE" not in sql
     assert sql.count("DROP CONSTRAINT") == 3  # 0010 replaces fixed-name checks.
 
@@ -168,7 +170,7 @@ def test_profile_limits_are_required_and_have_no_default_in_the_schema() -> None
     assert "expected_camera_count INTEGER NOT NULL" in sql
     # Defaults cover creation/change timestamps and the template's xlsx/version defaults. No
     # result, reason, state or History value is ever defaulted by the schema.
-    assert sql.count(" DEFAULT ") == 40  # 0018 adds History-format and UTC+8 defaults for new export settings.
+    assert sql.count(" DEFAULT ") == 41  # 0018 adds History-format and UTC+8 defaults for new export settings.
     assert sql.count("created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 18  # 0017 adds sap_export_files.created_at.
     assert sql.count("\n    changed_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 1
     assert sql.count("first_seen_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL") == 1
@@ -604,10 +606,47 @@ def test_history_export_migration_keeps_deleted_template_configurations_in_templ
                 session.execute(text("INSERT INTO sap_export_settings (factory_id, outgoing_folder, staging_folder, template_id, mode) "
                                      "VALUES (:id, 'synthetic-outgoing', 'synthetic-staging', :template, 'UNLOCK')"),
                                 {"id": identifier, "template": template})
-        command.upgrade(config, "head")
+        command.upgrade(config, "0018")
         with clean_database.session() as session:
             rows = session.execute(text("SELECT factory_id, columns_from, template_id, utc_offset_minutes FROM sap_export_settings")).all()
             assert {row.factory_id: (row.columns_from, row.template_id, row.utc_offset_minutes) for row in rows} == {
                 first: ("template", template_id, 480), second: ("template", None, 480)}
+    finally:
+        command.upgrade(config, "head")
+
+
+@pytest.mark.skipif(not TEST_DATABASE_URL, reason="STV2_TEST_DATABASE_URL is not set")
+def test_feature_permission_upgrade_and_downgrade_preserve_export_grants(clean_database):
+    import uuid
+    from sqlalchemy import text
+    from app.domain.permissions import FEATURES
+
+    config = alembic_config(Settings(_env_file=None, environment="test", database_url=TEST_DATABASE_URL))
+    command.downgrade(config, "0018")
+    first, second = uuid.uuid4(), uuid.uuid4()
+    try:
+        with clean_database.transaction() as session:
+            for identifier, code in ((first, "GRANTED"), (second, "CLOSED")):
+                session.execute(text("INSERT INTO factories (id, code, name) VALUES (:id, :code, :code)"),
+                                {"id": identifier, "code": code})
+            for name, factory, granted in (("old1", first, True), ("old2", first, False), ("old3", second, False)):
+                session.execute(text("INSERT INTO user_accounts (id, factory_id, username, username_key, display_name, role, password_hash, can_export_history) "
+                                     "VALUES (:id, :factory, :name, :name, :name, 'OPERATOR', 'synthetic-hash', :granted)"),
+                                {"id": uuid.uuid4(), "factory": factory, "name": name, "granted": granted})
+        command.upgrade(config, "head")
+        with clean_database.transaction() as session:
+            rows = session.execute(text("SELECT factory_id, role, feature FROM factory_role_features")).all()
+            for factory in (first, second):
+                assert {feature for owner, role, feature in rows if owner == factory and role == "FACTORY_ADMIN"} == set(FEATURES)
+            assert {(owner, feature) for owner, role, feature in rows if role == "OPERATOR"} == {(first, "history_export")}
+            columns = session.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name = 'user_accounts'")).scalars().all()
+            assert "can_export_history" not in columns
+            new_factory = uuid.uuid4()
+            session.execute(text("INSERT INTO factories (id, code, name) VALUES (:id, 'NEW', 'New')"), {"id": new_factory})
+            assert session.execute(text("SELECT count(*) FROM factory_role_features WHERE factory_id = :id"), {"id": new_factory}).scalar_one() == 0
+        command.downgrade(config, "0018")
+        with clean_database.session() as session:
+            assert dict(session.execute(text("SELECT username, can_export_history FROM user_accounts")).all()) == {
+                "old1": True, "old2": True, "old3": False}
     finally:
         command.upgrade(config, "head")

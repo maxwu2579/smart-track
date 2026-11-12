@@ -51,10 +51,6 @@ def can_manage(actor, target, *, disabling: bool = False) -> bool:
                                       and actor.factory_id == target.factory_id)
 
 
-def can_export(user) -> bool:
-    return user.role in ("SUPER", "FACTORY_ADMIN") or (user.role == "OPERATOR" and user.can_export_history)
-
-
 def lock_after_failure(attempts: int, now: datetime) -> tuple[int, datetime | None]:
     attempts += 1
     return attempts, now + LOCK_DURATION if attempts >= LOCK_ATTEMPTS else None

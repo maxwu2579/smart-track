@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SmartTrack.Client.Ui;
@@ -959,7 +959,7 @@ public sealed class ProductionConsoleView : OperatorView
         {
             case ScannerProductSelectionKind.UnknownProduct:
                 _logger?.LogInformation("Scanner Product selection outcome: unknown product.");
-                var canEdit = _userSession is null || Permissions.CanEditConfiguration(_userSession.User);
+                var canEdit = _userSession is null || Permissions.Has(_userSession.User, "profiles");
                 if (!canEdit)
                 {
                     Say(ConsoleResult.Refused($"Unknown product code: {scannedCode}. Ask a factory admin to add it in Product Profiles."));
@@ -973,7 +973,7 @@ public sealed class ProductionConsoleView : OperatorView
                         "Unknown product", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                         MessageBoxDefaultButton.Button2);
                     if (answer == DialogResult.Yes && _console.CanChangeProduct && !_console.IsBatchLocked
-                        && (_userSession is null || Permissions.CanEditConfiguration(_userSession.User)))
+                        && (_userSession is null || Permissions.Has(_userSession.User, "profiles")))
                     {
                         CreateProductRequested?.Invoke(this, scannedCode);
                     }

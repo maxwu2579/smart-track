@@ -23,6 +23,9 @@ namespace SmartTrack.Client;
 /// </summary>
 internal sealed class SystemPlcView : UserControl
 {
+    private Func<bool> _hasPermission = () => false;
+    internal void BindPermission(Func<bool> hasPermission) { _hasPermission = hasPermission; RefreshFieldSettings(); }
+
     private readonly NoteLabel _plcBanner = new() { Margin = new Padding(0, 0, 0, 10) };
     private readonly Label _driver = new();
     private readonly Label _station = new();
@@ -155,13 +158,13 @@ internal sealed class SystemPlcView : UserControl
     /// <summary>Shows whether Test is available now and why not (also called periodically: a PLC call has no event).</summary>
     public void RefreshManualTest()
     {
-        if (_manualTest is null)
+        if (!_hasPermission() || _manualTest is null)
         {
             return;
         }
 
         var reason = _testBusy || _manualTest.IsRunning ? "a PLC test is in progress." : _manualTest.BlockReason();
-        _testOn.Enabled = _testOff.Enabled = _testPulseButton.Enabled = reason is null;
+        _testOn.Enabled = _testOff.Enabled = _testPulseButton.Enabled = _hasPermission() && reason is null;
         _testDevice.Enabled = _testPulse.Enabled = !_testBusy && !_manualTest.IsRunning;
         var text = reason is null ? "Ready. You confirm before anything is written." : $"Unavailable: {PlcTestText.Blocked(reason)}";
         _testDetailReason.Text = reason is null
@@ -176,7 +179,7 @@ internal sealed class SystemPlcView : UserControl
 
     private async Task RunManualTestAsync(PlcTestKind kind)
     {
-        if (_manualTest is null || _effective is null || _testBusy)
+        if (!_hasPermission() || _manualTest is null || _effective is null || _testBusy)
         {
             return;
         }
@@ -399,7 +402,7 @@ internal sealed class SystemPlcView : UserControl
 
             // A PLC test in progress keeps its input and the saved settings unchanged until it ends.
             var testing = _testBusy || _manualTest?.IsRunning == true;
-            var editable = _field.CanSave && !_console.IsRunning && !_console.IsStarting && !testing;
+            var editable = _hasPermission() && _field.CanSave && !_console.IsRunning && !_console.IsStarting && !testing;
             foreach (var control in new Control[] { _fieldStation, _fieldDevice, _fieldSave, _fieldDiscard, _signalOn, _signalPulse })
             {
                 control.Enabled = editable;
@@ -422,7 +425,7 @@ internal sealed class SystemPlcView : UserControl
 
     private void SaveFieldSettings()
     {
-        if (_field is null || _console is null || _console.IsRunning || _console.IsStarting || _testBusy || _manualTest?.IsRunning == true)
+        if (!_hasPermission() || _field is null || _console is null || _console.IsRunning || _console.IsStarting || _testBusy || _manualTest?.IsRunning == true)
         {
             return;
         }

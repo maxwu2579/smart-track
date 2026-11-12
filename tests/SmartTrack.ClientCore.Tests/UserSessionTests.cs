@@ -8,7 +8,7 @@ namespace SmartTrack.ClientCore.Tests;
 
 public class UserSessionTests
 {
-    private static readonly CurrentUser User = new(Guid.NewGuid(), "alice", "Alice", UserRole.Operator, Guid.NewGuid(), false);
+    private static readonly CurrentUser User = new(Guid.NewGuid(), "alice", "Alice", UserRole.Operator, Guid.NewGuid(), []);
     private const string Token = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     private const string NewToken = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
 
@@ -95,7 +95,7 @@ public class UserSessionTests
             Response(HttpStatusCode.OK, System.Text.Json.JsonSerializer.Serialize(new
             {
                 session_token = Token,
-                user = new { id, username = "alice", display_name = "Alice", role = "OPERATOR", factory_id = factory, can_export_history = true },
+                user = new { id, username = "alice", display_name = "Alice", role = "OPERATOR", factory_id = factory, features = new[] { "history_export" } },
             })),
             Response((HttpStatusCode)423, "{\"error_code\":\"account_locked\"}"),
         ]);
@@ -104,7 +104,8 @@ public class UserSessionTests
         var api = new AccountsApiClient(http, session, new BackendLink(TimeProvider.System), NullLogger<AccountsApiClient>.Instance);
         var login = await api.LoginAsync("alice", "password", CancellationToken.None);
         Assert.True(login.Ok);
-        Assert.Equal(new CurrentUser(id, "alice", "Alice", UserRole.Operator, factory, true), session.User);
+        Assert.Equal(id, session.User!.Id);
+        Assert.Equal(new[] { "history_export" }, session.User.Features);
         var locked = await api.LoginAsync("alice", "wrong", CancellationToken.None);
         Assert.False(locked.Ok);
         Assert.Equal(240, locked.RetryAfterSeconds);
@@ -121,7 +122,7 @@ public class UserSessionTests
             System.Text.Json.JsonSerializer.Serialize(new
             {
                 session_token = NewToken,
-                user = new { id = Guid.NewGuid(), username = "bob", display_name = "Bob", role = "UNKNOWN", factory_id = (Guid?)null, can_export_history = false },
+                user = new { id = Guid.NewGuid(), username = "bob", display_name = "Bob", role = "UNKNOWN", factory_id = (Guid?)null, features = Array.Empty<string>() },
             }))));
         var api = new AccountsApiClient(http, session, new BackendLink(TimeProvider.System), NullLogger<AccountsApiClient>.Instance);
         Assert.False((await api.LoginAsync("bob", "password", CancellationToken.None)).Ok);
@@ -142,7 +143,7 @@ public class UserSessionTests
                 return Response(HttpStatusCode.OK, System.Text.Json.JsonSerializer.Serialize(new
                 {
                     session_token = NewToken,
-                    user = new { id = Guid.NewGuid(), username = "bob", display_name = "Bob", role = "OPERATOR", factory_id = (Guid?)null, can_export_history = false },
+                    user = new { id = Guid.NewGuid(), username = "bob", display_name = "Bob", role = "OPERATOR", factory_id = (Guid?)null, features = Array.Empty<string>() },
                 }));
             }
             if (request.Headers.GetValues(UserSessionHandler.HeaderName).Single() == Token)
@@ -170,7 +171,7 @@ public class UserSessionTests
     [InlineData(UserRole.Operator, true, false, false)]
     public void Permissions_follow_role_table(UserRole? role, bool signedIn, bool admin, bool export)
     {
-        var user = role is null ? null : User with { Role = role.Value, CanExportHistory = false };
+        var user = role is null ? null : User with { Role = role.Value, Features = admin ? Permissions.Features.Select(f => f.Key).ToArray() : [] };
         Assert.True(Permissions.CanOpenPage(user, "console"));
         Assert.Equal(signedIn, Permissions.CanOpenPage(user, "history"));
         foreach (var key in new[] { "profiles", "batches", "settings", "camera", "system", "fixed", "diagnostics", "export-templates", "bench" })
@@ -179,11 +180,11 @@ public class UserSessionTests
         }
         Assert.False(Permissions.CanOpenPage(user, "unknown"));
         Assert.Equal(signedIn, Permissions.CanOperateConsole(user));
-        Assert.Equal(admin, Permissions.CanEditConfiguration(user));
+        Assert.Equal(admin, Permissions.CanManagePermissions(user));
         Assert.Equal(export, Permissions.CanExportHistory(user));
         if (role == UserRole.Operator)
         {
-            Assert.True(Permissions.CanExportHistory(user! with { CanExportHistory = true }));
+            Assert.True(Permissions.CanExportHistory(user! with { Features = ["history_export"] }));
         }
     }
 
