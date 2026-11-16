@@ -1,4 +1,6 @@
-# Smart Track V2 同机安装包 使用说明
+# Smart Track V2 同机安装包 使用说明（无登录版）
+
+> 本包为**无登录版**：没有登录、账号、权限和授权码，打开软件即可使用全部功能。请只在可信的生产电脑上使用。
 
 ## 版本状态（请先阅读）
 
@@ -33,7 +35,7 @@
 
 已存在的同名数据库只会在确认是本系统创建的情况下复用，任何数据都不会被删除。
 
-初始化后，由供应商用内置 SUPER 账号登录，在 Settings › ACCOUNTS 创建第一个 Factory admin，并在 Settings › LICENSE 输入授权码（见下文“登录、账号与授权”）。
+初始化后即可直接使用，不需要账号或授权码（见下文“无登录版说明”）。
 
 ## 第二步：日常启动与关闭
 
@@ -61,15 +63,13 @@
 - Camera
 - PLC
 - Fixed Fields
-- Accounts
 - Audit Log
-- License
 - Diagnostics
 - Export Templates
 - SAP Mappings
-- Permissions（SUPER 另有 Production Data）
+- Production Data
 
-每个页面是否可用由 Settings › Permissions 的功能开关决定：供应商（SUPER）为 ADMIN 打开，ADMIN 再为 OP 打开。只显示有权限的页面。
+所有页面对所有人开放。
 
 在 **SETTINGS › PLC** 页保存本实例的 PLC 参数（正式界面不提供 FakePLC 选项）：
 
@@ -142,52 +142,19 @@
 .\Manage-SmartTrack.cmd -Kind production history-setting --enabled off
 ```
 
-```powershell
-.\Manage-SmartTrack.cmd -Kind production account-list
-.\Manage-SmartTrack.cmd -Kind production account-unlock --username <用户名>
-.\Manage-SmartTrack.cmd -Kind production account-add --factory-code F01 --role FACTORY_ADMIN   # 或 --role OPERATOR；提示输入用户名、显示名和密码
-.\Manage-SmartTrack.cmd -Kind production license-status
-.\Manage-SmartTrack.cmd -Kind production license-clock-reset
-```
-
 - 重新签发（rekey）后旧凭据立即失效；撤销（revoke）后该工位所有请求被拒绝。
-- `account-unlock` 立即解除输错密码造成的锁定；`account-add` 的密码不回显，也不写进命令行或日志。
-- `license-status` 显示 Machine ID、授权状态和到期时间。
-- `license-clock-reset` 用于电脑时钟被调乱、又改正之后，让软件接受当前时间；到期时间不变。
 - 工位只能看到和修改本工厂的数据；Profile、Batch、Fixed Fields 编辑保留在客户端；创建工厂、工位管理、History 开关只能用管理命令。
 
-## 登录、账号与授权
+## 无登录版说明
 
-**账号**
-- Factory admin（ADMIN）：使用 SUPER 为本工厂打开的功能（如管理 Operator 账号、输入授权码）。
-- Operator（OP）：在 Console 生产（选产品和批次、START、STOP）、查看 History；导出等其他功能由 ADMIN 在 *Settings › Permissions* 按工厂打开（不能超过 ADMIN 自己的范围）。
-- 不登录只能查看 Console；STOP 始终可用。没有工位凭据时任何人都不能登录，只开放 Console 和 Settings › Diagnostics。
-- 点右上角的用户按钮登录。登录后同一个按钮可以：
-  - Switch user…：换人登录，生产不停；
-  - Change password…：改自己的密码；
-  - Log out：退出。
-- 密码 8–128 位。连续输错 5 次锁定 5 分钟。24 小时无操作自动退出。
-- Settings › ACCOUNTS 管理账号：
-  - New account…：新建；
-  - Active：取消勾选即停用；
-  - Reset password…：重置密码；
-  - *Record the logged-in operator with each scan*：勾选后，扫描记录、History 和导出文件都会带上当时登录的操作员。默认关闭。
+- 没有登录、账号、角色权限和授权码。打开软件即可使用 Console、History 导出、Profiles、Batches 和 Settings 的所有页面，包括清除生产数据（Production Data）。
+- 工位凭据（首次设置时创建，DPAPI 保护）仍然保留：没有工位凭据时只开放 Console 和 Settings › Diagnostics。
+- 由工厂自行管理谁可以操作这台电脑（Windows 账户密码、锁屏等）。
 - Settings › AUDIT LOG 记录以下事件，只能追加：
-  - 登录、退出；
-  - 账号变更；
-  - 开始和停止生产；
+  - 开始和停止生产、切换产品；
   - 设置修改（只记录字段名，不记录值）；
-  - 授权变更。
-
-**授权**
-- 正式实例需要供应商的授权码才能 START。没有授权或授权过期时只拦 START；生产中途到期不停，STOP 始终可用。
-- 授权码绑定本机 Machine ID。开通步骤：
-  1. Settings › LICENSE → Copy Machine ID，发给供应商。
-  2. 收到授权码后，粘贴到 *Enter a license key* → Apply key。
-- 剩余不到 3 天时，顶部出现黄色提醒。续费时输入新码，时长接着原到期日往后加。
-- 每个码只能用一次，须在生成后 14 天内输入。
-- 电脑时间往回调超过 24 小时会拦住 START，改回正确时间即恢复。
-- 换电脑或重装 Windows 需要新码。
+  - SAP 映射变更、清除生产数据。
+  无登录版不记录操作人。
 
 ## Fake 验收实例（可选）
 

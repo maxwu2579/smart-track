@@ -10,7 +10,6 @@ password, station credential or data: every installation is set up on the custom
 computer with Setup-SmartTrack.ps1.
 """
 
-import ast
 import hashlib
 import json
 import os
@@ -25,7 +24,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 LAUNCHER = REPO / "deploy" / "same-machine"
-VERSION = "0.11.0-sm"
+VERSION = "0.11.0-nl"  # nl: the no-login edition (branch edition/no-login)
 
 # Alembic reads compiled migrations only (no migration source in the package).
 ALEMBIC_INI = """[alembic]
@@ -82,42 +81,7 @@ def scan(out: Path) -> None:
         raise SystemExit("Package scan failed: " + ", ".join(sorted(bad)))
 
 
-def configuration_problem(public_source: str, super_source: str) -> str | None:
-    """Check required embedded values without executing either configuration file."""
-    def configured(source: str, name: str) -> bool:
-        try:
-            tree = ast.parse(source)
-            values = []
-            for node in tree.body:
-                if isinstance(node, ast.Assign):
-                    targets, value = node.targets, node.value
-                elif isinstance(node, ast.AnnAssign):
-                    targets, value = [node.target], node.value
-                else:
-                    continue
-                if any(isinstance(target, ast.Name) and target.id == name for target in targets):
-                    values.append(ast.literal_eval(value))
-            return len(values) == 1 and isinstance(values[0], str) and bool(values[0])
-        except (SyntaxError, ValueError, TypeError):
-            return False
-
-    missing = []
-    if not configured(public_source, "LICENSE_PUBLIC_KEY"):
-        missing.append("run tools/license_tool.py init")
-    if not configured(super_source, "BUILTIN_SUPER_PASSWORD_HASH"):
-        missing.append("run tools/make_super_hash.py")
-    return "Package configuration missing: " + "; ".join(missing) if missing else None
-
-
 def main() -> None:
-    public_path = REPO / "backend" / "app" / "domain" / "license_public_key.py"
-    super_path = REPO / "backend" / "app" / "domain" / "builtin_super.py"
-    try:
-        problem = configuration_problem(public_path.read_text(encoding="utf-8"), super_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError):
-        raise SystemExit("Package configuration cannot be read; check tools/license_tool.py init and tools/make_super_hash.py.") from None
-    if problem:
-        raise SystemExit(problem)
     if len(sys.argv) != 3:
         raise SystemExit("Usage: build.py <new-output-directory> <new-work-directory>")
     out, work = (Path(arg).resolve() for arg in sys.argv[1:])
@@ -178,6 +142,7 @@ def main() -> None:
 
     manifest = {
         "product": "Smart Track V2 - same-machine installation",
+        "edition": "no-login: no user accounts, sessions, permissions or license; every feature is open",
         "version": VERSION,
         "built_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "source_commit": commit,

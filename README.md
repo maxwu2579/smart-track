@@ -1,5 +1,7 @@
 # Smart Track V2
 
+> **本分支 `edition/no-login` 是无登录版**：去掉了登录、账号、角色权限和授权码（License），打开软件即可使用全部功能；站点凭据（工位认证）仍保留。版本号以 `-nl` 结尾。带登录和授权的正式版在 `main`。
+
 现场故障排查：[现场出问题时如何发送诊断包](docs/operations/现场出问题时如何发送诊断包.md)。
 
 **2026-10-29 update:** MX Component 5.002C is installed on the development PC. On 2026-10-28 the separate x86 MX bench connected to an actual FX5U, read D registers and wrote M1=1; the owner/engineer observed the Y0 indicator illuminate. This does **not** validate the formal client's Test, production RED→PLC chain, production M420, or real camera. See [maintenance and field-test notes](docs/operations/MAINTENANCE_AND_FIELD_TEST.md). Older phase descriptions below are historical evidence, not a current hardware acceptance statement.

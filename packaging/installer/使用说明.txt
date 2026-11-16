@@ -1,8 +1,8 @@
-Smart Track V2 使用说明（安装版）
+Smart Track V2 使用说明（安装版 · 无登录版）
 
 一、日常使用
 1. 登录 Windows 后程序会自动打开（开机自启），也可以双击桌面“Smart Track V2”。程序会自动启动后台服务和客户端。
-2. 打开后不会自动开始生产，需登录后在 Console 按 START。
+2. 打开后不会自动开始生产，在 Console 选好产品和批次后按 START。
 3. 已经打开时再双击图标，只会提示“Smart Track V2 已经在运行”。
 4. 关闭客户端窗口即结束使用，后台服务随之正常退出。
 5. 数据库服务（SmartTrackV2-PostgreSQL）随 Windows 自动运行，无需手动操作。
@@ -13,43 +13,19 @@ Smart Track V2 使用说明（安装版）
 - 首次设置必须手动双击图标完成；还没设置过的账户登录时，开机自启会直接跳过，不弹设置窗口。
 - 系统自动创建数据库表、工厂、工位和工位凭据。凭据只属于当前 Windows 账户。
 - 如提示“已由其他 Windows 账户完成初始化”，请改用最初设置的账户，或联系管理员。
-- 首次设置后，由供应商为工厂创建第一个管理员账号（Factory admin），并输入授权码。
+- 首次设置后即可直接使用，不需要账号或授权码。
 
-三、登录与账号
-- 点右上角的用户按钮登录（Log in）。不登录只能查看 Console。
-- 账号分两种：
-  · Factory admin（ADMIN，工厂管理员）：可以使用供应商为本工厂打开的功能（如管理操作员账号、输入授权码）。
-  · Operator（OP，操作员）：在 Console 生产（选产品和批次、START、STOP）、查看 History；其他功能由 ADMIN 在 Settings › PERMISSIONS 按工厂统一打开。
-- 每个功能（如 History 导出、Profiles、Batches、SAP MAPPINGS）是否可用，在 Settings › PERMISSIONS 设置：
-  供应商决定 ADMIN 可以用哪些，ADMIN 再决定 OP 可以用哪些（不能超过 ADMIN 自己的范围）。修改对全工厂所有账号生效。
-- 还没有工位凭据（未完成首次设置）时，任何人都不能登录，只能看 Console 和 Settings › DIAGNOSTICS。
-- 登录后点用户按钮：
-  · Switch user… 换人登录，生产不会停；
-  · Change password… 修改自己的密码；
-  · Log out 退出，生产不会停。
-- 密码 8–128 位。连续输错 5 次锁定 5 分钟。24 小时无操作自动退出。
-- 管理员在 Settings › ACCOUNTS 管理账号：
-  · New account… 新建；
-  · 取消勾选 Active 停用；
-  · Reset password… 重置密码。
-- 同一页可勾选“Record the logged-in operator with each scan”：每条扫描记录带上当时登录的人，History 和导出文件中会多一列 Operator。默认不记录。
+三、无登录版说明
+- 本版本没有登录、账号、权限和授权码：打开软件即可使用全部功能（Console、History 导出、Profiles、Batches、Settings 各页、清除生产数据等）。
+- 请只在可信的生产电脑上使用，并由工厂自行管理谁可以操作这台电脑（例如 Windows 账户密码、锁屏）。
+- 还没有工位凭据（未完成首次设置）时，只能看 Console 和 Settings › DIAGNOSTICS。
 - Settings › AUDIT LOG 记录以下事件，记录不能删除或修改：
-  · 登录、退出；
-  · 账号变更；
-  · 开始和停止生产；
+  · 开始和停止生产、切换产品；
   · 设置修改（只记录字段名）；
-  · 授权变更。
+  · SAP 映射变更、清除生产数据。
+  无登录版不记录操作人。
 
-四、授权
-- 软件需要授权码才能按 START。没有授权或授权过期时 START 被拦住；生产中途到期不会停止，STOP 始终可用。
-- 授权码绑定本电脑。在 Settings › LICENSE 点 Copy Machine ID，把 Machine ID 发给供应商。
-- 收到授权码后，粘贴到“Enter a license key”，点 Apply key。页面显示到期时间和剩余时间（Time remaining）。
-- 剩余不到 3 天时，顶部出现黄色提醒。续费时输入新的授权码，时长接着原到期日往后加。
-- 每个授权码只能用一次，须在供应商告知的日期前输入。
-- 不要把电脑时间往回调：往回调超过 24 小时会拦住 START，改回正确时间即恢复。
-- 换电脑或重装 Windows 后需要新的授权码。
-
-五、版本状态
+四、版本状态
 - 软件链路已用 Fake 设备验收；真实相机/PLC 待现场验收。
 - 相机默认 FakeCamera，PLC 默认 FakePLC；配置仍为 Fake 时页面会明确显示“模拟模式”。
 - 相机：在 SETTINGS › Camera 保存一次相机 IP 和端口，之后每次按 START 时连接相机。
@@ -57,16 +33,13 @@ Smart Track V2 使用说明（安装版）
 - 相机图片：在开始菜单“Smart Track V2 › 相机图片接收设置”单独设置一次（需管理员权限），设置后重新打开 Smart Track 即自动启用图片配对。
 - SAP 拣货单导入和自动导出（使用 SFTP 的工厂）：按《SFTP 安装说明》设置。文件夹检查脚本在安装目录 sap-sftp\Setup-SapFolders.cmd。
 
-六、文件位置
+五、文件位置
 - 程序：C:\Program Files\SmartTrackV2
 - 数据库与安装记录：C:\ProgramData\SmartTrackV2（卸载时保留）
 - 当前用户的实例、日志与凭据：%LOCALAPPDATA%\SmartTrackV2\instance（卸载时保留）
 
-七、常见问题
+六、常见问题
 - 提示数据库服务未运行：请重启电脑；仍不行请联系管理员检查服务 SmartTrackV2-PostgreSQL。
-- 账号被锁定：等 5 分钟，或由管理员在安装目录运行 Manage-SmartTrack.cmd -Kind production account-unlock --username <用户名>。
-- 管理员忘记密码：联系供应商。
-- 提示“The computer's clock was set back”：把电脑时间改回正确时间。仍不行请联系供应商。
-- 升级：运行新版本安装程序即可，数据、账号和授权保留。
+- 升级：运行新版本（无登录版）安装程序即可，数据和配置保留。
 - 卸载：控制面板 → 程序 → Smart Track V2。数据库文件默认保留，如需彻底删除请由管理员手动处理。
 - MX Component 未随本程序安装，是现场 PLC 通信的前提。

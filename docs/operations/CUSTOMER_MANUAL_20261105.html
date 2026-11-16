@@ -27,32 +27,30 @@
 </style>
 </head>
 <body>
-<h1>Smart Track V2 客户使用说明</h1>
-<div class="meta">2026-11-06（2026-11-10 增加第 11 节：SAP 拣货单与纸箱条码；2026-11-12 增加功能开关和界面截图）</div>
+<h1>Smart Track V2 客户使用说明（无登录版）</h1>
+<div class="meta">2026-11-06（2026-11-10 增加第 10 节：SAP 拣货单与纸箱条码；2026-11-12 增加功能开关和界面截图；2026-11-16 无登录版：去掉登录、账号、权限和授权）</div>
 
 <p>Smart Track V2 在生产线上接收相机读到的每件产品的条码，按产品设定的门槛判定合格与否，不合格的通过 PLC 剔除，并保存全部扫描记录。软件界面为英文，本说明中的按钮和页面名称照界面原样写。</p>
 
 <ol class="toc">
   <li>安装与首次启动</li>
   <li>界面介绍</li>
-  <li>登录、账号与权限</li>
+  <li>使用权限（无登录版）</li>
   <li>产品设置（PROFILES）</li>
   <li>批次（BATCHES）</li>
   <li>生产（CONSOLE）</li>
   <li>看懂扫描结果与剔除</li>
   <li>扫描记录与导出（HISTORY）</li>
   <li>设置（SETTINGS）</li>
-  <li>授权</li>
   <li>SAP 拣货单与纸箱条码</li>
   <li>常见问题</li>
 </ol>
 
 <h2>1. 安装与首次启动</h2>
-<p>每台电脑只做一次，完成后由供应商开通账号和授权。</p>
+<p>每台电脑只做一次，完成后即可直接使用，不需要账号或授权码。</p>
 <ol>
   <li>由电脑管理员运行安装程序。程序自带专用数据库，不影响电脑上已有的软件。</li>
   <li>用<b>日常操作的 Windows 账户</b>双击桌面“Smart Track V2”，填写工厂编码、工厂名称、工位编码、工位名称，点“完成设置”。</li>
-  <li>供应商登录后，为工厂创建第一个 Factory admin 账号，并输入授权码（见第 10 节）。</li>
 </ol>
 <ul>
   <li>以后每次登录 Windows，程序会自动打开，但不会自动开始生产。</li>
@@ -64,50 +62,26 @@
 <h2>2. 界面介绍</h2>
 <table>
   <tr><th style="width:24%">位置</th><th>内容</th></tr>
-  <tr><td>顶部栏</td><td>选择 <b>Factory</b>（工厂）；右上角是用户按钮（登录、换人、改密码、退出）</td></tr>
+  <tr><td>顶部栏</td><td>选择 <b>Factory</b>（工厂）</td></tr>
   <tr><td><b>CONSOLE</b></td><td>生产主画面：选产品和批次、锁定、START / STOP、实时结果</td></tr>
   <tr><td><b>PROFILES</b></td><td>建产品、设判定门槛、填产品资料</td></tr>
   <tr><td><b>BATCHES</b></td><td>建批次、查看批次包含的产品</td></tr>
   <tr><td><b>HISTORY</b></td><td>查询和导出扫描记录</td></tr>
-  <tr><td><b>SETTINGS</b></td><td>CAMERA、PLC、FIXED FIELDS、ACCOUNTS、AUDIT LOG、LICENSE、DIAGNOSTICS、EXPORT TEMPLATES、SAP MAPPINGS、PERMISSIONS（SUPER 另有 PRODUCTION DATA）。只显示你有权限的页面</td></tr>
+  <tr><td><b>SETTINGS</b></td><td>CAMERA、PLC、FIXED FIELDS、AUDIT LOG、DIAGNOSTICS、EXPORT TEMPLATES、SAP MAPPINGS、PRODUCTION DATA</td></tr>
 </table>
 <figure><img src="images/manual_20261112/console-running.png" alt="生产中的 CONSOLE。本说明的截图来自测试环境，所以顶部有黄色的 SIMULATION · CAM + PLC、右下角有 TEST BENCH，正式安装的界面没有这两项。"><figcaption>生产中的 CONSOLE。本说明的截图来自测试环境，所以顶部有黄色的 SIMULATION · CAM + PLC、右下角有 TEST BENCH，正式安装的界面没有这两项。</figcaption></figure>
 <p>相机或 PLC 处于模拟模式时，界面会明确显示 <i>SIMULATED</i> 或 <i>FakeCamera / FakePLC</i>，此时不会连接真实设备。</p>
 
-<h2>3. 登录、账号与权限</h2>
-<p>供应商使用 SUPER，客户主管使用 Factory admin（ADMIN），产线人员使用 Operator（OP）。可用功能按工厂和角色设置，同一工厂的同角色账号共用一组开关。</p>
-<table>
-  <tr><th>能做什么</th><th>SUPER</th><th>ADMIN</th><th>OP</th></tr>
-  <tr><td>Console 生产、History 查看</td><td>可以</td><td>登录后可以</td><td>登录后可以</td></tr>
-  <tr><td>History 导出、Profiles、Batches、SAP 对照、导出模板、固定字段、Diagnostics</td><td>可以</td><td>由 SUPER 开放</td><td>由 ADMIN 或 SUPER 在 ADMIN 已有的范围内开放</td></tr>
-  <tr><td>Camera、PLC、账号管理、操作记录、授权</td><td>可以</td><td>由 SUPER 开放</td><td>永远不可用</td></tr>
-  <tr><td>PERMISSIONS 页面</td><td>可以修改 ADMIN 和 OP</td><td>可以修改 OP</td><td>不可用</td></tr>
-  <tr><td>新建 ADMIN、清空生产数据</td><td>可以</td><td>不可用</td><td>不可用</td></tr>
-</table>
-<h3>功能开关（SETTINGS › PERMISSIONS）</h3>
-<p>选好 Factory，在表格中勾选功能，然后点 <b>Save ADMIN</b> 或 <b>Save OP</b> 保存一列。OP 只能得到 ADMIN 已开放的功能。SUPER 关闭 ADMIN 的某项功能时，OP 的同项功能也会被清除；以后重新打开 ADMIN 时，需要另行给 OP 开放。每次保存都记入操作记录，包括连带关闭的 OP 功能。版本冲突时点 <b>Reload</b> 重新读取再修改。</p>
-<p>新建工厂的开关全部关闭，由 SUPER 配置。已有工厂升级后 ADMIN 的功能全部开放；原先只要有一个 OP 被允许导出 History，该工厂的全部 OP 都会获得 History 导出功能。修改马上生效：已经登录的人切换一次页面，菜单就会更新，不用重新登录。没有权限的功能，菜单和页签直接不显示。</p>
-<figure><img src="images/manual_20261112/permissions-admin.png" alt="ADMIN 看到的 SETTINGS › PERMISSIONS：ADMIN 列只能看，OP 列可以勾选；最后一列说明这一项能不能开给 OP。"><figcaption>ADMIN 看到的 SETTINGS › PERMISSIONS：ADMIN 列只能看，OP 列可以勾选；最后一列说明这一项能不能开给 OP。</figcaption></figure>
-<figure><img src="images/manual_20261112/op-settings.png" alt="OP 只有 Export History 和 Diagnostics 时：顶部只有 CONSOLE、HISTORY、SETTINGS，SETTINGS 里只有 DIAGNOSTICS。"><figcaption>OP 只有 Export History 和 Diagnostics 时：顶部只有 CONSOLE、HISTORY、SETTINGS，SETTINGS 里只有 DIAGNOSTICS。</figcaption></figure>
-<h3>登录规则</h3>
+<h2>3. 使用权限（无登录版）</h2>
+<p>本版本<b>没有登录、账号、权限和授权码</b>：打开软件即可使用全部功能，包括 Console 生产、History 查看和导出、PROFILES、BATCHES 以及 SETTINGS 的所有页面（含清空生产数据）。</p>
 <ul>
-  <li>点右上角的用户按钮，输入 <i>Username</i> 和 <i>Password</i>，点 <b>Log in</b>。</li>
-  <li>换班时点用户按钮 → <b>Switch user…</b>，生产不会停。<b>Change password…</b> 改自己的密码，<b>Log out</b> 退出（生产也不会停）。</li>
-  <li>密码 8–128 位。连续输错 5 次锁定 5 分钟。24 小时没有任何操作会自动退出。</li>
+  <li>请只在可信的生产电脑上使用，并由工厂自行管理谁可以操作这台电脑（例如 Windows 账户密码、锁屏）。</li>
+  <li>还没完成首次设置（没有工位凭据）时，只能查看 CONSOLE 和 SETTINGS › DIAGNOSTICS。</li>
+  <li><b>SETTINGS › AUDIT LOG</b> 记录开始和停止生产、切换产品、设置修改（只记录字段名）、SAP 对照变更和清空生产数据，记录不能删除或修改。无登录版不记录操作人。</li>
 </ul>
-<figure><img src="images/manual_20261112/login.png" alt="登录窗口" style="width:200px"><figcaption>登录窗口</figcaption></figure>
-<h3>管理员管理账号（SETTINGS › ACCOUNTS）</h3>
-<ol>
-  <li>在顶部栏选好 Factory。</li>
-  <li>新建：点 <b>New account…</b>，填写 <i>Username</i>、<i>Display name</i>、<i>Password</i>、<i>Confirm password</i>，点 <b>Save</b>。</li>
-  <li>修改：在列表选中账号，在右边修改后点 <b>Save changes</b>。取消勾选 <i>Active</i> 即停用；<b>Reset password…</b> 为忘记密码的操作员设新密码。</li>
-  <li><i>Record the logged-in operator with each scan</i>：勾选后每条扫描记录都带上当时登录的人。默认不勾选。</li>
-</ol>
-<figure><img src="images/manual_20261112/accounts.png" alt="SETTINGS › ACCOUNTS"><figcaption>SETTINGS › ACCOUNTS</figcaption></figure>
-<p>有 Accounts 功能的管理员可以新建和修改 Operator。新增或修改 Factory admin 请联系供应商。<b>SETTINGS › AUDIT LOG</b> 记录登录、账号变更、开始和停止生产、设置修改和授权变更，记录不能删除或修改。</p>
 
 <h2>4. 产品设置（PROFILES）</h2>
-<p>每个产品必须先建好并设定判定门槛，才能用来生产。有 Products and profiles 功能的用户可以修改，生产进行中此页为只读。</p>
+<p>每个产品必须先建好并设定判定门槛，才能用来生产。生产进行中此页为只读。</p>
 <h3>新建产品</h3>
 <ol>
   <li>在 <i>Create Product (in the selected Factory)</i> 填写 <i>Product code</i>（可以点这个框，用扫码枪扫产品条码自动填入）和 <i>Product name</i>。</li>
@@ -146,14 +120,13 @@
 <h2>6. 生产（CONSOLE）</h2>
 <h3>开始生产</h3>
 <ol>
-  <li>登录。未登录只能查看，不能操作（STOP 除外）。</li>
   <li>在顶部栏选择 Factory。</li>
   <li>选择 <b>Product</b>：从下拉列表选，或用扫码枪扫产品的 <i>Product barcode</i>，界面显示 <i>Product … selected by scanner</i>。</li>
   <li>选择 <b>Batch</b>，或在 BATCHES 页点 <b>Use on Console</b>。</li>
   <li>点 <b>LOCK</b> 锁定批次，按钮显示 <i>LOCKED · 批次号</i>。</li>
   <li>按 <b>START</b>。软件先向后台核对产品、批次和门槛，通过后开始接收相机结果。</li>
 </ol>
-<div class="note">START 不会自动锁定批次。没锁定时会提示 <i>Lock Batch first</i>。按 START 被拒绝时，界面会写出原因，例如没选产品、没设门槛、没有授权。</div>
+<div class="note">START 不会自动锁定批次。没锁定时会提示 <i>Lock Batch first</i>。按 START 被拒绝时，界面会写出原因，例如没选产品、没设门槛。</div>
 <h3>生产中</h3>
 <ul>
   <li><b>LIMITS</b> 显示当前产品的最低分数和期望字数。</li>
@@ -162,7 +135,7 @@
 </ul>
 <h3>停止与换批次</h3>
 <ul>
-  <li>按 <b>STOP</b> 停止。STOP 任何时候都能按，不受登录和授权影响。停止后批次<b>仍然锁定</b>。</li>
+  <li>按 <b>STOP</b> 停止。STOP 任何时候都能按。停止后批次<b>仍然锁定</b>。</li>
   <li>要换批次：停止后点锁定按钮选 <b>Unlock Batch</b> 并确认，再选新的批次。已有的扫描记录留在原批次下。</li>
 </ul>
 
@@ -190,113 +163,93 @@
 <div class="note">出现 <i>REJECT OUTPUT BLOCKED — UNCERTAIN WRITE</i> 时：先检查对应的产品和机器，确认安全后，在 Console 点 <b>Resume Reject output…</b> 并确认。恢复后只对新的扫描发剔除信号，<b>以前的信号不会重发</b>。<i>REJECT WARNINGS</i> 列出需要注意的剔除记录。</div>
 
 <h2>8. 扫描记录与导出（HISTORY）</h2>
-<p>保存全部扫描记录，只能查看，不能修改。登录后即可查看。</p>
+<p>保存全部扫描记录，只能查看，不能修改。</p>
 <ol>
   <li>在 <i>Filters</i> 设定条件：Batch、Product、Result（PASS / RED / NO_READ）、Reason、<i>Barcode (exact)</i>（完整条码）、<i>Recorded from (UTC)</i>（起始时间），点 <b>Search</b>。</li>
   <li>记录按最新在前排列，点 <b>Load more</b> 加载更多。</li>
   <li>导出：选择 <i>Template</i>（导出模板），点 <b>Export…</b>，选择保存位置。<i>Standard</i> 是内置的完整 Excel 格式。</li>
 </ol>
 <ul>
-  <li>需要 Export History 功能才能导出，由工厂的角色开关控制。</li>
   <li>CSV 文件用 Excel 打开时，长数字可能显示成科学计数法或丢掉开头的 0；文件本身保存的是原始文字。需要保留格式时请选 Excel（.xlsx）模板。</li>
 </ul>
 
 <figure><img src="images/manual_20261112/history.png" alt="HISTORY：设好条件点 Search；PASS 绿色、RED 红色、NO_READ 黄色。"><figcaption>HISTORY：设好条件点 Search；PASS 绿色、RED 红色、NO_READ 黄色。</figcaption></figure>
 <h2>9. 设置（SETTINGS）</h2>
-<p>以下页面按功能开关开放。相机和 PLC 设置只能在<b>停止生产</b>时修改。</p>
+<p>相机和 PLC 设置只能在<b>停止生产</b>时修改。</p>
 <table>
   <tr><th style="width:20%">页面</th><th>内容</th><th style="width:24%">何时生效</th></tr>
   <tr><td><b>CAMERA</b></td><td>相机（SICK TCP）的 IP 地址和端口。<b>Test connection</b> 可测试连接；<b>Save and apply</b> 保存。下方可显示相机实时画面（LIVE VIEW）</td><td>立即生效；开始生产时才连接相机</td></tr>
   <tr><td><b>PLC</b></td><td>MX Component 逻辑站号、剔除信号地址（M 位）、信号方式（OnOnly 或 Pulse）。页面下方列出剔除写入的各项条件</td><td><b>重启软件后</b>生效</td></tr>
   <tr><td><b>FIXED FIELDS</b></td><td>固定字段：为工厂或产品设定固定值（例如生产线号），随每条扫描记录保存，可用于导出</td><td>保存后用于之后的扫描</td></tr>
   <tr><td><b>EXPORT TEMPLATES</b></td><td>导出模板：选择哪些列、列标题、时区和文件格式（CSV 或 Excel）。只影响导出文件，不改记录</td><td>立即</td></tr>
-  <tr><td><b>ACCOUNTS</b> / <b>AUDIT LOG</b></td><td>账号管理和操作记录，见第 3 节</td><td>—</td></tr>
-  <tr><td><b>LICENSE</b></td><td>授权，见第 10 节</td><td>—</td></tr>
-  <tr><td><b>SAP MAPPINGS</b></td><td>SAP 编码 → DN 号和客户的对照表，以及拣货单导入、自动导出的状态，见第 11 节</td><td>立即；只影响之后的扫描</td></tr>
-  <tr><td><b>PRODUCTION DATA</b></td><td>只有 SUPER 账号能看到：上线前清空调试时的扫描数据，见第 11.5 节</td><td>—</td></tr>
+  <tr><td><b>AUDIT LOG</b></td><td>操作记录，见第 3 节</td><td>—</td></tr>
+  <tr><td><b>SAP MAPPINGS</b></td><td>SAP 编码 → DN 号和客户的对照表，以及拣货单导入、自动导出的状态，见第 10 节</td><td>立即；只影响之后的扫描</td></tr>
+  <tr><td><b>PRODUCTION DATA</b></td><td>上线前清空调试时的扫描数据，见第 10.5 节</td><td>—</td></tr>
   <tr><td><b>DIAGNOSTICS</b></td><td>查看后台和工位状态；<b>Export diagnostics…</b> 导出诊断文件（ZIP），出问题时发给供应商</td><td>—</td></tr>
 </table>
 <div class="note"><b>PLC 页的 PLC Test</b> 会向真实 PLC 写入信号，仅供工程师调试使用。使用前须得到现场人员同意，并确认机器处于安全状态。剔除信号的工程设置由 PLC 工程师通过管理命令完成，界面上只读显示。</div>
 
 <figure><img src="images/manual_20261112/diagnostics.png" alt="SETTINGS › DIAGNOSTICS：左上角 Export diagnostics… 导出诊断文件。"><figcaption>SETTINGS › DIAGNOSTICS：左上角 Export diagnostics… 导出诊断文件。</figcaption></figure>
-<h2>10. 授权</h2>
-<p>没有有效授权时不能按 START；生产中途到期不会停止，STOP 始终可用。</p>
-<ol>
-  <li>用 SUPER 或有 License 功能的 Factory admin 登录，打开 <b>SETTINGS › LICENSE</b>。</li>
-  <li>点 <b>Copy Machine ID</b>，把 Machine ID（格式 <code>XXXX-XXXX-XXXX-XXXX</code>）发给供应商。</li>
-  <li>收到授权码后，粘贴到 <i>Enter a license key</i>，点 <b>Apply key</b>。页面显示到期时间（<i>Expires</i>）和剩余时间（<i>Time remaining</i>）。</li>
-</ol>
-<ul>
-  <li>剩余不到 3 天时，顶部出现黄色提醒。续费时新授权码的时长接着原到期日往后加。</li>
-  <li>每个授权码只能用一次，须在供应商告知的日期前（生成后 14 天内）输入。</li>
-  <li>授权码绑定这台电脑。换电脑、重装 Windows 后需要新的授权码。</li>
-  <li><b>不要把电脑时间往回调。</b>往回调超过 24 小时会显示 <i>The computer's clock was set back</i>，START 被拦住，改回正确时间即可恢复。</li>
-</ul>
-
-<figure><img src="images/manual_20261112/license.png" alt="SETTINGS › LICENSE：左边是 Machine ID 和授权状态，右边输入授权码。"><figcaption>SETTINGS › LICENSE：左边是 Machine ID 和授权状态，右边输入授权码。</figcaption></figure>
-<h2>11. SAP 拣货单与纸箱条码</h2>
+<h2>10. SAP 拣货单与纸箱条码</h2>
 <p>本节适用于产品编码就是 SAP 编码（6 位数字）的工厂，例如 Leschaco。其他工厂的用法不变。</p>
 
-<h3>11.1 拣货单（DN 对照表）</h3>
+<h3>10.1 拣货单（DN 对照表）</h3>
 <ul>
   <li>客户的系统把拣货单 CSV（<code>Picklist_&lt;拣货单号&gt;.csv</code>，三列：SAP、DN NUMBER、CUSTOMER）传到本机后，Smart Track 每 60 秒自动读取，读完的文件移到 <code>processed</code>，格式不对的移到 <code>failed</code>，旁边有一个写明原因的 <code>.error.txt</code>。</li>
   <li>同一个 SAP 编码再来一次时，用新的 DN 和客户覆盖。一个文件里同一个 SAP 编码对应两个不同的 DN，整个文件不收。</li>
-  <li>在 <b>SETTINGS › SAP MAPPINGS</b> 可以查看、搜索对照表，管理员可以手动新增、修改或删除一条，每次修改都记入操作记录。页面右侧显示最后一次导入的时间和问题。</li>
+  <li>在 <b>SETTINGS › SAP MAPPINGS</b> 可以查看、搜索对照表，可以手动新增、修改或删除一条，每次修改都记入操作记录。页面右侧显示最后一次导入的时间和问题。</li>
 </ul>
 
 <figure><img src="images/manual_20261112/sap-mappings.png" alt="SETTINGS › SAP MAPPINGS：左边是对照表；右边是拣货单导入（PICKLIST IMPORT）和自动导出（AUTOMATIC EXPORT）的状态，Last problem 是 none 表示正常。"><figcaption>SETTINGS › SAP MAPPINGS：左边是对照表；右边是拣货单导入（PICKLIST IMPORT）和自动导出（AUTOMATIC EXPORT）的状态，Last problem 是 none 表示正常。</figcaption></figure>
-<h3>11.2 扫哪个条码</h3>
+<h3>10.2 扫哪个条码</h3>
 <table>
   <tr><th style="width:30%">条码</th><th>结果</th></tr>
   <tr><td>纸箱标签<b>下方的长条码（20 位数字）</b></td><td>正确。前 6 位是 SAP 编码，自动选中 Product code 相同的产品；第 7–13 位是批次号，批次不存在时自动新建，然后选中并锁定；后 7 位原样记入每条扫描记录（<i>Carton extra</i>）</td></tr>
   <tr><td>右上角的 13 位 EAN 商品条码</td><td>提示 <i>Wrong barcode … is the 13-digit EAN product barcode</i>，不做任何改动。请扫下方的长条码</td></tr>
   <tr><td>只扫到一部分（位数不对）</td><td>提示 <i>Wrong barcode: N digits scanned</i>，请重新扫完整的条码</td></tr>
-  <tr><td>SAP 编码没有对应的产品</td><td>提示 <i>Unknown SAP code</i>，请管理员在 PROFILES 新建产品，Product code 填这个 SAP 编码</td></tr>
+  <tr><td>SAP 编码没有对应的产品</td><td>提示 <i>Unknown SAP code</i>，请在 PROFILES 新建产品，Product code 填这个 SAP 编码</td></tr>
   <tr><td>批次号已经属于另一个产品</td><td>拒绝，提示批次与产品不符。请检查纸箱</td></tr>
 </table>
 <ul>
   <li>已选了别的产品，或批次已锁定时，会先询问 <i>Switch product</i>，默认按钮是 <b>No</b>。选 Yes 才会解锁和切换。</li>
   <li><b>正在生产时不会切换</b>：提示先按 STOP。</li>
-  <li>所有登录用户可以扫纸箱新建批次；有 Batches 功能时也可以在 BATCHES 页面手动新建。每次自动新建批次都记入操作记录。</li>
+  <li>扫纸箱可以自动新建批次；也可以在 BATCHES 页面手动新建。每次自动新建批次都记入操作记录。</li>
 </ul>
 
-<h3>11.3 Console 上的 SAP、DN、客户</h3>
+<h3>10.3 Console 上的 SAP、DN、客户</h3>
 <p>选中产品后，PRODUCT 下方的产品编码和产品资料下面，用一行显示 <i>DN … · 客户名</i>；太长时末尾显示省略号，鼠标停在上面可以看到完整的 SAP、DN、客户和 Carton extra。对照表里查不到时显示黄色的 <i>NO DN — recorded without DN</i>：仍可生产，但这期间的扫描记录没有 DN 和客户，请尽快让客户补发拣货单或手动补上。读取对照表失败时显示黄色的 <i>DN not read</i>。DN 和客户在扫描那一刻抄进记录，以后修改对照表不会改变已有记录。</p>
 
 <figure><img src="images/manual_20261112/console-dn.png" alt="PRODUCT 下方的一行：DN 号 · 客户名，太长时显示省略号。"><figcaption>PRODUCT 下方的一行：DN 号 · 客户名，太长时显示省略号。</figcaption></figure>
-<h3>11.4 扫描记录与自动导出</h3>
+<h3>10.4 扫描记录与自动导出</h3>
 <ul>
   <li>自动导出 CSV 默认使用 History 导出的列，另外加 <b>SAP</b>、<b>DN</b>、<b>Customer</b>、<b>Carton extra</b> 四列。记录时间和文件名时间使用本地时间（默认 UTC+8），表头标明时差；History 手动导出（.xlsx）仍使用 UTC。需要自定义列时，工程师可指定 CSV 导出模板，时间按模板设置。</li>
   <li>自动导出由工程师设置：默认在每次 <b>Unlock Batch</b> 后，把这个批次还没导出过的记录写成一个 CSV 文件放到 <code>outgoing</code>，文件名 <code>SmartTrack_&lt;工厂&gt;_&lt;批次&gt;_&lt;日期-时间&gt;.csv</code>；也可以设为每隔 N 分钟导出一次。每条记录只导出一次。</li>
   <li>导出失败<b>不影响生产</b>：Console 顶部第二行会出现黄色的 <i>Automatic export failed: … Production is not affected.</i>，SAP MAPPINGS 页显示原因，问题解决后自动补导出。Smart Track 不会删除 <code>outgoing</code> 里的文件，由客户系统取走。</li>
 </ul>
 
-<h3>11.5 上线前清空调试数据（SUPER）</h3>
+<h3>10.5 上线前清空调试数据</h3>
 <ol>
-  <li>按 STOP，等剔除请求处理完。用 SUPER 账号打开 <b>SETTINGS › PRODUCTION DATA</b>。</li>
+  <li>按 STOP，等剔除请求处理完。打开 <b>SETTINGS › PRODUCTION DATA</b>。</li>
   <li>可勾选同时清空批次（<i>Also clear the Batches</i>）和 SAP 对照表。点 <b>Clear production data…</b>，输入工厂编码确认。</li>
-  <li>软件先备份数据库，备份失败就不清空。清空后，<b>以前扫过的条码不再算重复</b>（DUPLICATE），会被当作新条码。产品、设置、账号、授权和操作记录不会被清空。</li>
+  <li>软件先备份数据库，备份失败就不清空。清空后，<b>以前扫过的条码不再算重复</b>（DUPLICATE），会被当作新条码。产品、设置和操作记录不会被清空。</li>
 </ol>
 
-<figure><img src="images/manual_20261112/production-data.png" alt="SETTINGS › PRODUCTION DATA（只有 SUPER 能看到）：显示现在有多少条扫描、批次和 SAP 对照。"><figcaption>SETTINGS › PRODUCTION DATA（只有 SUPER 能看到）：显示现在有多少条扫描、批次和 SAP 对照。</figcaption></figure>
-<h2>12. 常见问题</h2>
+<figure><img src="images/manual_20261112/production-data.png" alt="SETTINGS › PRODUCTION DATA：显示现在有多少条扫描、批次和 SAP 对照。"><figcaption>SETTINGS › PRODUCTION DATA：显示现在有多少条扫描、批次和 SAP 对照。</figcaption></figure>
+<h2>11. 常见问题</h2>
 <table>
   <tr><th style="width:32%">问题</th><th>怎么做</th></tr>
-  <tr><td>按 START 被拒绝</td><td>看界面上的原因：未登录、未选产品或批次、未锁定、产品没设门槛（<i>NO BARCODE PROFILE</i>）、没有授权</td></tr>
-  <tr><td>扫纸箱提示 <i>Wrong barcode</i> 或 <i>Unknown SAP code</i></td><td>见第 11.2 节</td></tr>
-  <tr><td>扫码枪扫到 <i>Unknown product code</i></td><td>这个条码还没设为任何产品的 Product barcode 或 Product code。请管理员在 PROFILES 设置</td></tr>
+  <tr><td>按 START 被拒绝</td><td>看界面上的原因：未选产品或批次、未锁定、产品没设门槛（<i>NO BARCODE PROFILE</i>）</td></tr>
+  <tr><td>扫纸箱提示 <i>Wrong barcode</i> 或 <i>Unknown SAP code</i></td><td>见第 10.2 节</td></tr>
+  <tr><td>扫码枪扫到 <i>Unknown product code</i></td><td>这个条码还没设为任何产品的 Product barcode 或 Product code。请在 PROFILES 设置</td></tr>
   <tr><td>大量 DUPLICATE</td><td>同一个条码被重复读到。检查相机是否对同一件产品读了多次，或产品条码本身是否重复</td></tr>
   <tr><td>大量 LOW_SCORE / COUNT_TOO_SHORT</td><td>检查相机对焦、光线和条码印刷质量；确认 PROFILES 里的门槛是否合适</td></tr>
   <tr><td>RED 显示 <code>DISPATCH_FAILED</code></td><td>剔除信号没发出，请人工处理该产品，并检查 SETTINGS › PLC 页列出的写入条件</td></tr>
   <tr><td>出现 <i>REJECT OUTPUT BLOCKED</i></td><td>检查产品和机器后，在 Console 点 <b>Resume Reject output…</b></td></tr>
   <tr><td>相机连不上</td><td>在 SETTINGS › CAMERA 核对 IP 和端口，点 <b>Test connection</b>；检查网线和相机电源</td></tr>
-  <tr><td>账号被锁定</td><td>等 5 分钟再登录，或由管理员在安装目录运行 <code>Manage-SmartTrack.cmd -Kind production account-unlock --username &lt;用户名&gt;</code></td></tr>
-  <tr><td>操作员忘记密码</td><td>管理员在 SETTINGS › ACCOUNTS 选中该账号 → <b>Reset password…</b></td></tr>
-  <tr><td>管理员忘记密码</td><td>联系供应商</td></tr>
   <tr><td>提示数据库服务未运行</td><td>重启电脑；仍不行请电脑管理员检查服务 SmartTrackV2-PostgreSQL</td></tr>
   <tr><td>提示“已由其他 Windows 账户完成初始化”</td><td>改用最初设置的 Windows 账户登录</td></tr>
   <tr><td>需要供应商协助</td><td>在 SETTINGS › DIAGNOSTICS 点 <b>Export diagnostics…</b>，把生成的 ZIP 文件发给供应商</td></tr>
-  <tr><td>升级 / 卸载</td><td>升级：运行新版安装程序，数据、账号和授权保留。卸载：控制面板 → 程序 → Smart Track V2，数据库文件默认保留在 <code>C:\ProgramData\SmartTrackV2</code></td></tr>
+  <tr><td>升级 / 卸载</td><td>升级：运行新版（无登录版）安装程序，数据和配置保留。卸载：控制面板 → 程序 → Smart Track V2，数据库文件默认保留在 <code>C:\ProgramData\SmartTrackV2</code></td></tr>
 </table>
 
 <p class="contact">供应商联系方式：________________________________</p>
