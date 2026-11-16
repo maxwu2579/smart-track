@@ -11,7 +11,6 @@ public sealed class AuditLogView : OperatorView
     private static readonly IReadOnlyList<string> Actions = AuditPresentation.FilterActions;
     private readonly AdminApiClient _api;
     private readonly ProductionConsole _console;
-    private readonly UserSession _session;
     private readonly ComboBox _action = new DarkCombo { Width = 220 };
     private readonly CheckBox _fromEnabled = new() { Text = "From (UTC)", AutoSize = true, ForeColor = Theme.Ink };
     private readonly CheckBox _toEnabled = new() { Text = "To (UTC)", AutoSize = true, ForeColor = Theme.Ink };
@@ -23,7 +22,6 @@ public sealed class AuditLogView : OperatorView
     private readonly Label _message = new() { AutoSize = true, ForeColor = Theme.Ink, UseMnemonic = false };
     private readonly ListView _list;
     private Guid? _factory;
-    private CurrentUser? _actor;
     private long _generation;
     private bool _busy;
     private string? _next;
@@ -35,11 +33,10 @@ public sealed class AuditLogView : OperatorView
         public override string ToString() => Label;
     }
 
-    public AuditLogView(AdminApiClient api, ProductionConsole console, UserSession session)
+    public AuditLogView(AdminApiClient api, ProductionConsole console)
     {
         _api = api;
         _console = console;
-        _session = session;
         BackColor = Theme.Bg;
         ForeColor = Theme.Ink;
         _action.BackColor = Theme.Well;
@@ -75,7 +72,6 @@ public sealed class AuditLogView : OperatorView
         _refresh.Click += async (_, _) => await GuardedAsync(RefreshAsync);
         _more.Click += async (_, _) => await GuardedAsync(MoreAsync);
         _console.Changed += ContextChanged;
-        _session.Changed += SessionChanged;
         UseDesignScale();
         RenderNow();
     }
@@ -92,12 +88,10 @@ public sealed class AuditLogView : OperatorView
     protected override void OnClosing()
     {
         _console.Changed -= ContextChanged;
-        _session.Changed -= SessionChanged;
         _generation++;
     }
 
     private void ContextChanged(object? sender, EventArgs e) => OnUi(RenderNow);
-    private void SessionChanged(object? sender, EventArgs e) => OnUi(() => ChangeContext(true));
 
     protected override void OnVisibleChanged(EventArgs e)
     {
@@ -110,16 +104,16 @@ public sealed class AuditLogView : OperatorView
 
     protected override void RenderNow()
     {
-        if (_console is null || _session is null)
+        if (_console is null)
         {
             return;
         }
-        if (_factory != _console.Factory?.Id || _actor != _session.User)
+        if (_factory != _console.Factory?.Id)
         {
             ChangeContext(false);
             return;
         }
-        var enabled = _factory is not null && Permissions.Has(_actor, "audit") && !_busy;
+        var enabled = _factory is not null && !_busy;
         _action.Enabled = enabled;
         _fromEnabled.Enabled = enabled;
         _toEnabled.Enabled = enabled;
@@ -135,13 +129,11 @@ public sealed class AuditLogView : OperatorView
     private void ChangeContext(bool force)
     {
         var factory = _console.Factory?.Id;
-        var actor = _session.User;
-        if (!force && factory == _factory && actor == _actor)
+        if (!force && factory == _factory)
         {
             return;
         }
         _factory = factory;
-        _actor = actor;
         _generation++;
         _busy = false;
         _next = null;
@@ -149,14 +141,14 @@ public sealed class AuditLogView : OperatorView
         _list.Items.Clear();
         _message.Text = factory is null ? "Select a Factory in the top bar first." : "";
         RenderNow();
-        if (Visible && factory is not null && Permissions.Has(actor, "audit"))
+        if (Visible && factory is not null)
         {
             _ = GuardedAsync(SearchAsync);
         }
     }
 
-    private bool Current(long generation, Guid factory, CurrentUser actor) =>
-        !IsDisposed && generation == _generation && _console.Factory?.Id == factory && _session.User == actor;
+    private bool Current(long generation, Guid factory) =>
+        !IsDisposed && generation == _generation && _console.Factory?.Id == factory;
 
     private Query ReadQuery() => new(
         HistoryQuery.UtcBound(_fromEnabled.Checked, _from.Value),
@@ -170,7 +162,7 @@ public sealed class AuditLogView : OperatorView
 
     private async Task LoadAsync(Query query, string? before, CancellationToken token)
     {
-        if (_busy || _factory is not { } factory || _actor is not { } actor || !Permissions.Has(actor, "audit"))
+        if (_busy || _factory is not { } factory)
         {
             return;
         }
@@ -185,7 +177,7 @@ public sealed class AuditLogView : OperatorView
         try
         {
             var result = await _api.ListAuditAsync(factory, query.From, query.To, query.Action, 200, before, token);
-            if (!Current(generation, factory, actor))
+            if (!Current(generation, factory))
             {
                 return;
             }

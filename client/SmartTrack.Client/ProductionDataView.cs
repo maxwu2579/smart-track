@@ -6,15 +6,14 @@ using SmartTrack.ClientCore.Production;
 namespace SmartTrack.Client;
 
 /// <summary>
-/// SUPER only: clear the selected Factory's production data before going live (the scans made while setting the machine
+/// Clear the selected Factory's production data before going live (the scans made while setting the machine
 /// up would otherwise make real barcodes DUPLICATE). The backend backs the database up first and refuses without a
-/// backup. Products, settings, accounts, the license and the audit log are never cleared.
+/// backup. Products, settings and the audit log are never cleared.
 /// </summary>
 public sealed class ProductionDataView : OperatorView
 {
     private readonly SapApiClient _api;
     private readonly ProductionConsole _console;
-    private readonly UserSession _session;
     private readonly Label _summary = new() { AutoSize = true, ForeColor = Theme.Ink, UseMnemonic = false };
     private readonly CheckBox _batches = new() { Text = "Also clear the Batches", AutoSize = true, ForeColor = Theme.Ink };
     private readonly CheckBox _mappings = new() { Text = "Also clear the SAP mappings", AutoSize = true, ForeColor = Theme.Ink };
@@ -22,15 +21,13 @@ public sealed class ProductionDataView : OperatorView
     private readonly DarkButton _clear = new("Clear production data…", ButtonKind.Stop) { AutoSize = true };
     private readonly Label _message = new() { AutoSize = true, ForeColor = Theme.Ink, UseMnemonic = false, MaximumSize = new Size(900, 0) };
     private Guid? _factory;
-    private CurrentUser? _actor;
     private long _generation;
     private bool _busy;
 
-    public ProductionDataView(SapApiClient api, ProductionConsole console, UserSession session)
+    public ProductionDataView(SapApiClient api, ProductionConsole console)
     {
         _api = api;
         _console = console;
-        _session = session;
         BackColor = Theme.Bg;
         ForeColor = Theme.Ink;
         var left = new PageColumn();
@@ -50,11 +47,10 @@ public sealed class ProductionDataView : OperatorView
         var right = new PageColumn();
         right.Finish();
         Controls.Add(new PageSplit(left, right, rightLogical: 1));
-        Controls.Add(new PageHeader("Production data", PageKit.Note("SUPER only. Stop production first.")));
+        Controls.Add(new PageHeader("Production data", PageKit.Note("Stop production first. A database backup is taken before anything is deleted.")));
         _refresh.Click += async (_, _) => await GuardedAsync(async token => await SummaryAsync(token));
         _clear.Click += async (_, _) => await GuardedAsync(ClearAsync);
         _console.Changed += ContextChanged;
-        _session.Changed += SessionChanged;
         UseDesignScale();
         RenderNow();
     }
@@ -62,12 +58,10 @@ public sealed class ProductionDataView : OperatorView
     protected override void OnClosing()
     {
         _console.Changed -= ContextChanged;
-        _session.Changed -= SessionChanged;
         _generation++;
     }
 
     private void ContextChanged(object? sender, EventArgs e) => OnUi(RenderNow);
-    private void SessionChanged(object? sender, EventArgs e) => OnUi(() => ChangeContext(true));
 
     protected override void OnVisibleChanged(EventArgs e)
     {
@@ -82,16 +76,16 @@ public sealed class ProductionDataView : OperatorView
 
     protected override void RenderNow()
     {
-        if (_console is null || _session is null)
+        if (_console is null)
         {
             return;
         }
-        if (_factory != _console.Factory?.Id || _actor != _session.User)
+        if (_factory != _console.Factory?.Id)
         {
             ChangeContext(false);
             return;
         }
-        var allowed = _factory is not null && Permissions.CanClearProductionData(_actor) && !_busy;
+        var allowed = _factory is not null && !_busy;
         _refresh.Enabled = allowed;
         _batches.Enabled = allowed;
         _mappings.Enabled = allowed;
@@ -101,37 +95,34 @@ public sealed class ProductionDataView : OperatorView
     private void ChangeContext(bool force)
     {
         var factory = _console.Factory?.Id;
-        var actor = _session.User;
-        if (!force && factory == _factory && actor == _actor)
+        if (!force && factory == _factory)
         {
             return;
         }
         _factory = factory;
-        _actor = actor;
         _generation++;
         _busy = false;
         _summary.Text = "";
-        _message.Text = factory is null ? "Select a Factory in the top bar first."
-            : Permissions.CanClearProductionData(actor) ? "" : "Only the SUPER account can clear production data.";
+        _message.Text = factory is null ? "Select a Factory in the top bar first." : "";
         RenderNow();
-        if (Visible && factory is not null && Permissions.CanClearProductionData(actor))
+        if (Visible && factory is not null)
         {
             _ = GuardedAsync(async token => await SummaryAsync(token));
         }
     }
 
-    private bool Current(long generation, Guid factory, CurrentUser actor) =>
-        !IsDisposed && generation == _generation && _console.Factory?.Id == factory && _session.User == actor;
+    private bool Current(long generation, Guid factory) =>
+        !IsDisposed && generation == _generation && _console.Factory?.Id == factory;
 
     private async Task<ProductionDataSummary?> SummaryAsync(CancellationToken token)
     {
-        if (_factory is not { } factory || _actor is not { } actor || !Permissions.CanClearProductionData(actor))
+        if (_factory is not { } factory)
         {
             return null;
         }
         var generation = _generation;
         var result = await _api.ProductionDataSummaryAsync(factory, token);
-        if (!Current(generation, factory, actor))
+        if (!Current(generation, factory))
         {
             return null;
         }
@@ -149,7 +140,7 @@ public sealed class ProductionDataView : OperatorView
 
     private async Task ClearAsync(CancellationToken token)
     {
-        if (_factory is not { } factory || _actor is not { } actor || !Permissions.CanClearProductionData(actor)
+        if (_factory is not { } factory
             || _console.Factory is not { } current || current.Id != factory)
         {
             return;
@@ -160,7 +151,7 @@ public sealed class ProductionDataView : OperatorView
             return;
         }
         var summary = await SummaryAsync(token);
-        if (summary is null || !Current(_generation, factory, actor))
+        if (summary is null || !Current(_generation, factory))
         {
             return;
         }
@@ -172,7 +163,7 @@ public sealed class ProductionDataView : OperatorView
             + (extra.Count > 0 ? " and " + string.Join(" and ", extra) : "") + "." + Environment.NewLine + Environment.NewLine
             + "Barcodes scanned before will no longer be DUPLICATE. A database backup is taken first." + Environment.NewLine
             + Environment.NewLine + $"Type the Factory code ({current.Code}) to confirm:");
-        if (typed is null || !Current(_generation, factory, actor))
+        if (typed is null || !Current(_generation, factory))
         {
             _message.Text = "Nothing was cleared.";
             return;
@@ -189,7 +180,7 @@ public sealed class ProductionDataView : OperatorView
         try
         {
             var result = await _api.ClearProductionDataAsync(factory, typed, _batches.Checked, _mappings.Checked, token);
-            if (!Current(generation, factory, actor))
+            if (!Current(generation, factory))
             {
                 return;
             }

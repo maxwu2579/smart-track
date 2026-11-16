@@ -83,7 +83,7 @@ public static class AuditPresentation
             case "role_features_changed":
                 string FeatureNames(string key) => details.TryGetValue(key, out var items) && items.ValueKind == JsonValueKind.Array
                     ? string.Join(", ", items.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String)
-                        .Select(item => item.GetString()).Where(key => Permissions.Features.Any(feature => feature.Key == key))) : "";
+                        .Select(item => item.GetString())) : "";
                 return $"{Text("role")} · Enabled {FeatureNames("enabled")} · Disabled {FeatureNames("disabled")}"
                     + $" · OP also disabled {FeatureNames("operator_disabled")}";
             case "batch_created_by_carton":

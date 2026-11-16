@@ -35,8 +35,6 @@ public sealed class HistoryView : OperatorView
     private readonly ProductionConsole _console;
     private readonly HistoryBrowser _browser;
     private readonly HistoryExportClient _exporter;
-    private readonly UserSession? _userSession;
-    private readonly AccountsApiClient? _accounts;
     private readonly bool _enabled;
     private readonly FakeScanApiClient? _templateApi;
     private readonly ComboBox _templateBox = NewCombo();
@@ -84,13 +82,11 @@ public sealed class HistoryView : OperatorView
 
     public HistoryView(
         ProductionConsole console, HistoryBrowser browser, HistoryExportClient exporter, IOptions<ClientOptions> options,
-        FakeScanApiClient? templateApi = null, UserSession? userSession = null, AccountsApiClient? accounts = null)
+        FakeScanApiClient? templateApi = null)
     {
         _console = console;
         _browser = browser;
         _exporter = exporter;
-        _userSession = userSession;
-        _accounts = accounts;
         _enabled = options.Value.BusinessApiEnabled;
         _templateApi = templateApi;
         _templateBox.Items.Add(new TemplateChoice(null, "Standard", "xlsx"));
@@ -132,10 +128,6 @@ public sealed class HistoryView : OperatorView
         _shownColumns = _browser.Columns;
         _console.Changed += Changed;
         _browser.Changed += Changed;
-        if (_userSession is not null)
-        {
-            _userSession.Changed += UserSession_Changed;
-        }
         RenderNow();
     }
 
@@ -143,15 +135,9 @@ public sealed class HistoryView : OperatorView
     {
         _console.Changed -= Changed;
         _browser.Changed -= Changed;
-        if (_userSession is not null)
-        {
-            _userSession.Changed -= UserSession_Changed;
-        }
         // An export in progress stops; its temporary file is removed and the chosen file is untouched.
         _export?.Cancel();
     }
-
-    private void UserSession_Changed(object? sender, EventArgs e) => OnUi(RenderNow);
 
     private void Changed(object? sender, EventArgs e) => OnUi(() =>
     {
@@ -167,34 +153,10 @@ public sealed class HistoryView : OperatorView
         base.OnVisibleChanged(e);
         if (Visible && IsHandleCreated)
         {
-            if (_accounts is not null)
-            {
-                _ = GuardedAsync(RefreshPermissionAsync);
-            }
             if (_templateApi is not null)
             {
                 _ = GuardedAsync(token => LoadTemplatesAsync(token));
             }
-        }
-    }
-
-    private async Task RefreshPermissionAsync(CancellationToken token)
-    {
-        try
-        {
-            await _accounts!.RefreshAsync(token);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            // A failed refresh leaves the last known permission in place.
-        }
-        if (!IsDisposed)
-        {
-            RenderNow();
         }
     }
 
@@ -403,12 +365,9 @@ public sealed class HistoryView : OperatorView
             applied?.ProductId is { } productId ? _productBox.Items.OfType<Choice>().FirstOrDefault(c => c.Id == productId)?.Text : null)
             + " Template: " + ((_templateBox.SelectedItem as TemplateChoice)?.Description ?? "Select a template");
         _templateBox.Enabled = _export is null && !_templatesLoading;
-        var canExport = _userSession is null || Permissions.CanExportHistory(_userSession.User);
-        _exportPermissionLabel.Text = canExport ? "" : "History export is not enabled for this account.";
-        _exportPermissionLabel.ForeColor = Theme.WarnText;
+        _exportPermissionLabel.Text = "";
         _exportButton.Enabled = _enabled && _export is null && !_templatesLoading
-            && _templateBox.SelectedItem is TemplateChoice && applied is not null && applied.FilterProblem() is null
-            && canExport;
+            && _templateBox.SelectedItem is TemplateChoice && applied is not null && applied.FilterProblem() is null;
         _exportButton.Text = _export is null ? "Export..." : "Exporting...";
         _cancelExportButton.Enabled = _export is not null;
 

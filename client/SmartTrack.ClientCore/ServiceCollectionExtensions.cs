@@ -58,25 +58,12 @@ public static class ServiceCollectionExtensions
         // request. The health check is not a business request and carries no credential.
         services.AddSingleton<StationCredential>();
         services.AddTransient<StationCredentialHandler>();
-        services.AddSingleton<UserSession>();
-        services.AddTransient<UserSessionHandler>();
         services.AddHttpClient<BackendHealthClient>(Configure);
         services.AddHttpClient<FakeScanApiClient>(Configure)
             .AddHttpMessageHandler<StationCredentialHandler>()
-            .AddHttpMessageHandler<UserSessionHandler>()
             .RedactLoggedHeaders(_ => true);
-        services.AddHttpClient<AccountsApiClient>(Configure)
-            .AddHttpMessageHandler<StationCredentialHandler>()
-            .AddHttpMessageHandler<UserSessionHandler>()
-            .RedactLoggedHeaders(_ => true);
-        services.AddHttpClient<LicenseClient>(Configure)
-            .AddHttpMessageHandler<StationCredentialHandler>()
-            .AddHttpMessageHandler<UserSessionHandler>()
-            .RedactLoggedHeaders(_ => true);
-        services.AddSingleton<LicenseMonitor>();
         services.AddHttpClient<AdminApiClient>(Configure)
             .AddHttpMessageHandler<StationCredentialHandler>()
-            .AddHttpMessageHandler<UserSessionHandler>()
             .RedactLoggedHeaders(_ => true);
         // Clearing production data waits for a database backup: a long client timeout; every other SAP request has
         // its own short timeout (SapApiClient.RequestTimeout).
@@ -85,12 +72,10 @@ public static class ServiceCollectionExtensions
             Configure(provider, httpClient);
             httpClient.Timeout = TimeSpan.FromMinutes(10);
         }).AddHttpMessageHandler<StationCredentialHandler>()
-          .AddHttpMessageHandler<UserSessionHandler>()
           .RedactLoggedHeaders(_ => true);
         // A named client: AuditReporter itself is one singleton (its send loop), not a transient typed client.
         services.AddHttpClient(nameof(AuditReporter), Configure)
             .AddHttpMessageHandler<StationCredentialHandler>()
-            .AddHttpMessageHandler<UserSessionHandler>()
             .RedactLoggedHeaders(_ => true);
         services.AddSingleton(provider => new AuditReporter(
             provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(AuditReporter)),
@@ -103,7 +88,6 @@ public static class ServiceCollectionExtensions
             httpClient.Timeout = TimeSpan.FromSeconds(
                 provider.GetRequiredService<IOptions<ClientOptions>>().Value.HistoryExportTimeoutSeconds);
         }).AddHttpMessageHandler<StationCredentialHandler>()
-          .AddHttpMessageHandler<UserSessionHandler>()
           .RedactLoggedHeaders(_ => true);
 
         services.TryAddSingleton(TimeProvider.System);

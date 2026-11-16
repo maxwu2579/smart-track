@@ -17,7 +17,6 @@ public sealed class SapMappingsView : OperatorView
     private const int PageSize = 200;
     private readonly SapApiClient _api;
     private readonly ProductionConsole _console;
-    private readonly UserSession _session;
     private readonly TextBox _query = new() { Width = 260, BackColor = Theme.Well, ForeColor = Theme.Ink };
     private readonly DarkButton _search = new("Search", ButtonKind.Primary) { AutoSize = true };
     private readonly DarkButton _more = new("Load more", ButtonKind.Neutral) { AutoSize = true };
@@ -37,18 +36,16 @@ public sealed class SapMappingsView : OperatorView
     private readonly Label _exportError = new();
     private readonly DarkButton _refreshStatus = new("Refresh status", ButtonKind.Neutral) { AutoSize = true };
     private Guid? _factory;
-    private CurrentUser? _actor;
     private long _generation;
     private bool _busy;
     private int _loaded;
     private int _total;
     private string? _applied;
 
-    public SapMappingsView(SapApiClient api, ProductionConsole console, UserSession session)
+    public SapMappingsView(SapApiClient api, ProductionConsole console)
     {
         _api = api;
         _console = console;
-        _session = session;
         BackColor = Theme.Bg;
         ForeColor = Theme.Ink;
         _list = NewList(("SAP", 90), ("DN number", 170), ("Customer", 330), ("Source", 80), ("File", 210), ("Updated (UTC)", 165));
@@ -109,7 +106,6 @@ public sealed class SapMappingsView : OperatorView
         _delete.Click += async (_, _) => await GuardedAsync(DeleteAsync);
         _refreshStatus.Click += async (_, _) => await GuardedAsync(StatusAsync);
         _console.Changed += ContextChanged;
-        _session.Changed += SessionChanged;
         UseDesignScale();
         RenderNow();
     }
@@ -117,12 +113,10 @@ public sealed class SapMappingsView : OperatorView
     protected override void OnClosing()
     {
         _console.Changed -= ContextChanged;
-        _session.Changed -= SessionChanged;
         _generation++;
     }
 
     private void ContextChanged(object? sender, EventArgs e) => OnUi(RenderNow);
-    private void SessionChanged(object? sender, EventArgs e) => OnUi(() => ChangeContext(true));
 
     protected override void OnVisibleChanged(EventArgs e)
     {
@@ -135,16 +129,16 @@ public sealed class SapMappingsView : OperatorView
 
     protected override void RenderNow()
     {
-        if (_console is null || _session is null)
+        if (_console is null)
         {
             return;
         }
-        if (_factory != _console.Factory?.Id || _actor != _session.User)
+        if (_factory != _console.Factory?.Id)
         {
             ChangeContext(false);
             return;
         }
-        var enabled = _factory is not null && Permissions.Has(_actor, "sap_mappings") && !_busy;
+        var enabled = _factory is not null && !_busy;
         foreach (var control in new Control[] { _query, _search, _list, _sap, _dn, _customer, _save, _delete, _refreshStatus })
         {
             control.Enabled = enabled;
@@ -156,13 +150,11 @@ public sealed class SapMappingsView : OperatorView
     private void ChangeContext(bool force)
     {
         var factory = _console.Factory?.Id;
-        var actor = _session.User;
-        if (!force && factory == _factory && actor == _actor)
+        if (!force && factory == _factory)
         {
             return;
         }
         _factory = factory;
-        _actor = actor;
         _generation++;
         _busy = false;
         _loaded = 0;
@@ -170,19 +162,19 @@ public sealed class SapMappingsView : OperatorView
         _list.Items.Clear();
         _message.Text = factory is null ? "Select a Factory in the top bar first." : "";
         RenderNow();
-        if (Visible && factory is not null && Permissions.Has(actor, "sap_mappings"))
+        if (Visible && factory is not null)
         {
             _ = GuardedAsync(token => LoadAsync(_query.Text, 0, token));
             _ = GuardedAsync(StatusAsync);
         }
     }
 
-    private bool Current(long generation, Guid factory, CurrentUser actor) =>
-        !IsDisposed && generation == _generation && _console.Factory?.Id == factory && _session.User == actor;
+    private bool Current(long generation, Guid factory) =>
+        !IsDisposed && generation == _generation && _console.Factory?.Id == factory;
 
     private async Task LoadAsync(string? query, int offset, CancellationToken token)
     {
-        if (_busy || _factory is not { } factory || _actor is not { } actor || !Permissions.Has(actor, "sap_mappings"))
+        if (_busy || _factory is not { } factory)
         {
             return;
         }
@@ -192,7 +184,7 @@ public sealed class SapMappingsView : OperatorView
         try
         {
             var result = await _api.ListMappingsAsync(factory, query, PageSize, offset, token);
-            if (!Current(generation, factory, actor))
+            if (!Current(generation, factory))
             {
                 return;
             }
@@ -246,7 +238,7 @@ public sealed class SapMappingsView : OperatorView
 
     private async Task SaveAsync(CancellationToken token)
     {
-        if (_factory is not { } factory || _actor is not { } actor || !Permissions.Has(actor, "sap_mappings"))
+        if (_factory is not { } factory)
         {
             return;
         }
@@ -262,7 +254,7 @@ public sealed class SapMappingsView : OperatorView
             return;
         }
         var result = await _api.SaveMappingAsync(factory, sap, _dn.Text, _customer.Text, token);
-        if (!Current(_generation, factory, actor))
+        if (!Current(_generation, factory))
         {
             return;
         }
@@ -275,7 +267,7 @@ public sealed class SapMappingsView : OperatorView
 
     private async Task DeleteAsync(CancellationToken token)
     {
-        if (_factory is not { } factory || _actor is not { } actor || !Permissions.Has(actor, "sap_mappings"))
+        if (_factory is not { } factory)
         {
             return;
         }
@@ -287,12 +279,12 @@ public sealed class SapMappingsView : OperatorView
         }
         var answer = MessageBox.Show(this, $"Delete the mapping of SAP {sap}? New scans of this product then get no DN until a picklist brings it again.",
             "Delete mapping", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
-        if (answer != DialogResult.Yes || !Current(_generation, factory, actor))
+        if (answer != DialogResult.Yes || !Current(_generation, factory))
         {
             return;
         }
         var result = await _api.DeleteMappingAsync(factory, sap, token);
-        if (!Current(_generation, factory, actor))
+        if (!Current(_generation, factory))
         {
             return;
         }
@@ -305,13 +297,13 @@ public sealed class SapMappingsView : OperatorView
 
     private async Task StatusAsync(CancellationToken token)
     {
-        if (_factory is not { } factory || _actor is not { } actor || !Permissions.Has(actor, "sap_mappings"))
+        if (_factory is not { } factory)
         {
             return;
         }
         var import = await _api.ImportStatusAsync(factory, token);
         var export = await _api.ExportStatusAsync(factory, token);
-        if (!Current(_generation, factory, actor))
+        if (!Current(_generation, factory))
         {
             return;
         }

@@ -101,25 +101,18 @@ public sealed class ProductionConsole
     private readonly ScanProcessor processor;
     private readonly ProfileSaveGuard saveGuard;
     private readonly AuditReporter? audit;
-    private readonly LicenseMonitor? license;
 
     private readonly Microsoft.Extensions.Logging.ILogger<ProductionConsole> _logger;
 
     public ProductionConsole(
         FakeScanApiClient api, FakeCamera camera, ScanProcessor processor, ProfileSaveGuard saveGuard,
-        Microsoft.Extensions.Logging.ILogger<ProductionConsole>? logger = null, AuditReporter? audit = null,
-        LicenseMonitor? license = null)
+        Microsoft.Extensions.Logging.ILogger<ProductionConsole>? logger = null, AuditReporter? audit = null)
     {
         this.api = api;
         this.camera = camera;
         this.processor = processor;
         this.saveGuard = saveGuard;
         this.audit = audit;
-        this.license = license;
-        if (license is not null)
-        {
-            license.Changed += (_, _) => OnChanged();
-        }
         _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<ProductionConsole>.Instance;
         // What blocks Start can change without anything else changing here.
         saveGuard.Changed += (_, _) => OnChanged();
@@ -228,7 +221,7 @@ public sealed class ProductionConsole
                     : _profileState == ProfileState.NotConfigured ? "The Product has no Barcode Profile."
                     : _batch is null ? "Select a Batch."
                     : !_locked ? "Lock Batch first. Start never locks the Batch."
-                    : LicenseMonitor.StartBlock(license?.Status);
+                    : null;
             }
         }
     }
@@ -784,19 +777,6 @@ public sealed class ProductionConsole
         OnChanged();
         try
         {
-            if (license is not null)
-            {
-                var checkedLicense = await license.RefreshAsync(cancellationToken);
-                var currentLicense = license.Status;
-                if (!checkedLicense && currentLicense?.Enforced == true)
-                {
-                    return ConsoleResult.Refused("The license could not be checked. Try again.");
-                }
-                if (LicenseMonitor.StartBlock(currentLicense) is { } blocker)
-                {
-                    return ConsoleResult.Refused(blocker);
-                }
-            }
             var refusal = await VerifyAsync(factory, product, batch, cancellationToken);
             int startedSession;
             lock (_gate)

@@ -16,59 +16,16 @@ public class AdminApiTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => send(request, ct);
     }
-    private sealed class CaptureLogger<T> : ILogger<T>
-    {
-        public List<string> Lines { get; } = [];
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel level) => true;
-        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            Lines.Add(formatter(state, exception));
-    }
     private static HttpClient Client(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) =>
         new(new Stub(send)) { BaseAddress = new Uri("http://127.0.0.1/") };
     private static HttpResponseMessage Response(HttpStatusCode status, string body = "{}") => new(status)
     {
         Content = new StringContent(body, Encoding.UTF8, "application/json"),
     };
-    private static string UserJson(Guid id) => JsonSerializer.Serialize(new { id, username = "alice", display_name = "Alice",
-        role = "OPERATOR", factory_id = (Guid?)null, active = true, version_number = 2 });
     private static AdminApiClient Api(HttpClient client, ILogger<AdminApiClient>? logger = null) =>
         new(client, new BackendLink(TimeProvider.System), logger ?? NullLogger<AdminApiClient>.Instance);
     private static AuditReporter Reporter(HttpClient client) =>
         new(client, Options.Create(new ClientOptions { FakeScanEnabled = true }), NullLogger<AuditReporter>.Instance);
-
-    [Fact]
-    public async Task Update_sends_only_supplied_fields()
-    {
-        string? payload = null;
-        var id = Guid.NewGuid();
-        using var client = Client(async (request, ct) =>
-        {
-            payload = await request.Content!.ReadAsStringAsync(ct);
-            return Response(HttpStatusCode.OK, UserJson(id));
-        });
-        var result = await Api(client).UpdateUserAsync(id, 7, active: false);
-        Assert.True(result.Ok);
-        Assert.Equal(UserRole.Operator, result.Value!.Role);
-        using var doc = JsonDocument.Parse(payload!);
-        Assert.Equal(2, doc.RootElement.EnumerateObject().Count());
-        Assert.Equal(7, doc.RootElement.GetProperty("expected_version").GetInt32());
-        Assert.False(doc.RootElement.GetProperty("active").GetBoolean());
-    }
-
-    [Fact]
-    public async Task Known_errors_have_displayable_messages_and_writes_are_not_retried()
-    {
-        var count = 0;
-        using var client = Client((_, _) => Task.FromResult(Response(HttpStatusCode.Conflict,
-            ++count == 1 ? "{\"error_code\":\"duplicate_username\"}" : "{\"error_code\":\"stale_version\"}")));
-        var api = Api(client);
-        var first = await api.CreateUserAsync(Guid.NewGuid(), "alice", "Alice", UserRole.Operator, "password");
-        var second = await api.UpdateUserAsync(Guid.NewGuid(), 1, active: false);
-        Assert.Equal("This username is already in use.", first.Message);
-        Assert.Equal("This account was changed elsewhere. Reload the list and try again.", second.Message);
-        Assert.Equal(2, count);
-    }
 
     [Fact]
     public async Task Audit_page_and_query_are_decoded_and_encoded()
@@ -143,21 +100,5 @@ public class AdminApiTests
         await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
         reporter.Dispose();
         Assert.Equal(1, count);
-    }
-
-    [Fact]
-    public async Task Passwords_never_appear_in_client_logs_or_result()
-    {
-        const string secret = "synthetic-password-secret";
-        var logger = new CaptureLogger<AdminApiClient>();
-        using var client = Client((_, _) => Task.FromResult(Response(HttpStatusCode.Conflict,
-            "{\"error_code\":\"duplicate_username\",\"message\":\"" + secret + "\"}")));
-        var api = Api(client, logger);
-        var create = await api.CreateUserAsync(Guid.NewGuid(), "alice", "Alice", UserRole.Operator, secret);
-        var reset = await api.ResetPasswordAsync(Guid.NewGuid(), secret);
-        Assert.DoesNotContain(secret, create.ToString());
-        Assert.DoesNotContain(secret, reset.ToString());
-        Assert.All(logger.Lines, line => Assert.DoesNotContain(secret, line));
-        Assert.Equal(2, logger.Lines.Count);
     }
 }
