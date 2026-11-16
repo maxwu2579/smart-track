@@ -33,7 +33,7 @@ from typing import Any
 from sqlalchemy import and_, delete, exists, func, select, text
 
 from app.application import history, history_export
-from app.application.accounts import record_audit
+from app.application.audit import record_audit
 from app.application.product_configuration import FactoryNotFoundError
 from app.application.template_export import csv_text, values, zone_text
 from app.application.history_export import EXPORT_ROW_LIMIT, ExportTooLargeError

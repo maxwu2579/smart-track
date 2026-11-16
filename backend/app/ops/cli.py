@@ -14,11 +14,6 @@ instance folder only: never from the environment, `.env` or a command line secre
     station-revoke   revoke the station's credential; --disable also disables the station
     station-list     list stations (never a credential)
     history-setting  turn History recording on or off
-    account-add      create a Factory account (JSON on stdin)
-    account-list     list accounts without credential material
-    account-unlock   clear a user's login lock
-    license-status   show the Machine ID and the license state
-    license-clock-reset  accept the current system time after the clock was set far ahead
     plc-engineering  set or show the PLC engineering record (readiness confirmation, Reject time window)
     sap-import       set a Factory's picklist folders and turn the SAP -> DN import on (--off: turn it off)
     sap-import-status  show every Factory's SAP import settings, state and mapping count
@@ -510,74 +505,6 @@ def cmd_station_list(args: argparse.Namespace) -> None:
     _with_database(args, run)
 
 
-def _account_input():
-    try:
-        body = json.loads(sys.stdin.readline())
-        if not isinstance(body, dict):
-            raise ValueError()
-        return body
-    except (ValueError, TypeError):
-        raise InstanceRefused("account input must be one JSON object on stdin") from None
-
-
-def cmd_account_add(args):
-    from app.application import accounts
-    from app.infrastructure.models import Factory
-    from sqlalchemy import select
-    body = _account_input()
-    def run(instance, database):
-        with database.session() as session:
-            factory_id = session.scalar(select(Factory.id).where(Factory.code == args.factory_code))
-        if factory_id is None:
-            raise InstanceRefused("Factory not found")
-        accounts.create_user(database, None, factory_id, body.get("username"), body.get("display_name"),
-            args.role, body.get("password"))
-        print("OK account created")
-    _with_database(args, run)
-
-
-def cmd_account_list(args):
-    from app.infrastructure.models import UserAccount
-    from sqlalchemy import select
-    def run(instance, database):
-        with database.session() as session:
-            for row in session.scalars(select(UserAccount).order_by(UserAccount.username_key)):
-                print(f"{row.username}\t{row.role}\t{row.factory_id or '-'}\t{'ACTIVE' if row.active else 'DISABLED'}")
-        print("OK")
-    _with_database(args, run)
-
-
-def cmd_account_unlock(args):
-    from app.application import accounts
-    def run(instance, database):
-        accounts.management_unlock(database, args.username)
-        print("OK account unlocked")
-    _with_database(args, run)
-
-
-def cmd_license_status(args):
-    from datetime import UTC, datetime
-    from app.application import license
-    from app.infrastructure.machine_id import get_machine_id
-    def run(instance, database):
-        result = license.status(database, datetime.now(UTC), get_machine_id(), enforced=True)
-        expires = result["expires_at"].isoformat() if result["expires_at"] else "-"
-        print(f"machine_id	{result['machine_id'] or '-'}")
-        print(f"state	{result['state']}")
-        print(f"expires_at	{expires}")
-        print("OK")
-    _with_database(args, run)
-
-
-def cmd_license_clock_reset(args):
-    from datetime import UTC, datetime
-    from app.application import license
-    def run(instance, database):
-        license.management_clock_reset(database, datetime.now(UTC))
-        print("OK license clock accepted; the expiry is unchanged")
-    _with_database(args, run)
-
-
 def cmd_history_setting(args: argparse.Namespace) -> None:
     from app.application import history_setting  # noqa: PLC0415
 
@@ -864,17 +791,6 @@ def main(argv: list[str] | None = None) -> int:
 
     commands.add_parser("station-list").set_defaults(run=cmd_station_list)
 
-    account_add = commands.add_parser("account-add")
-    account_add.add_argument("--factory-code", required=True)
-    account_add.add_argument("--role", choices=["FACTORY_ADMIN", "OPERATOR"], required=True)
-    account_add.set_defaults(run=cmd_account_add)
-    commands.add_parser("account-list").set_defaults(run=cmd_account_list)
-    commands.add_parser("license-status").set_defaults(run=cmd_license_status)
-    commands.add_parser("license-clock-reset").set_defaults(run=cmd_license_clock_reset)
-    account_unlock = commands.add_parser("account-unlock")
-    account_unlock.add_argument("--username", required=True)
-    account_unlock.set_defaults(run=cmd_account_unlock)
-
     msetup = commands.add_parser("machine-setup")
     msetup.add_argument("--program-data", required=True)
     msetup.add_argument("--pg-root", required=True)
@@ -926,7 +842,6 @@ def main(argv: list[str] | None = None) -> int:
     history.set_defaults(run=cmd_history_setting)
 
     args = parser.parse_args(argv)
-    from app.application.accounts import AccountError  # noqa: PLC0415
     from app.application.product_configuration import ProductConfigurationError  # noqa: PLC0415
     from app.application.stations import StationError  # noqa: PLC0415
     from app.domain.product_configuration import InvalidConfigurationValueError  # noqa: PLC0415
@@ -940,7 +855,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.run(args)
         else:
             args.run(args)
-    except (InstanceRefused, dpapi.DpapiError, StationError, ProductConfigurationError, AccountError,
+    except (InstanceRefused, dpapi.DpapiError, StationError, ProductConfigurationError,
             InvalidConfigurationValueError) as exc:
         _refuse(str(exc))
     except OSError:

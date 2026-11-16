@@ -20,7 +20,7 @@ from typing import Any
 from sqlalchemy import delete, func, or_, select, text
 
 from app.application import sap_export
-from app.application.accounts import record_audit
+from app.application.audit import record_audit
 from app.application.product_configuration import FactoryNotFoundError
 from app.domain.scan_event import RejectState
 from app.infrastructure.database import Database
@@ -82,7 +82,7 @@ def _check(session, factory_id: uuid.UUID, include_batches: bool) -> None:  # ty
 
 
 def clear(database: Database, factory_id: uuid.UUID, confirm_factory_code: str, *, include_batches: bool,
-          include_sap_mappings: bool, backup: BackupFunction | None, actor: Any = None,
+          include_sap_mappings: bool, backup: BackupFunction | None,
           station: Any = None) -> dict[str, Any]:
     """Back up the database, then delete the Factory's production data in one transaction.
 
@@ -130,7 +130,7 @@ def clear(database: Database, factory_id: uuid.UUID, confirm_factory_code: str, 
         if include_sap_mappings:
             remove("sap_mappings", delete(SapMapping).where(SapMapping.factory_id == factory_id))
 
-        record_audit(session, "production_data_cleared", actor=actor, station=station, factory_id=factory_id,
+        record_audit(session, "production_data_cleared", station=station, factory_id=factory_id,
                      details={**deleted, "include_batches": include_batches,
                               "include_sap_mappings": include_sap_mappings, "backup": backup_name})
     return {"deleted": deleted, "backup": backup_name}

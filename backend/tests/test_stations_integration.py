@@ -16,8 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from app.application import accounts, batches, permissions, reject_dispatch, scan_events, stations
-from app.domain.permissions import FEATURES
+from app.application import batches, reject_dispatch, scan_events, stations
 from app.application import product_configuration as configuration
 from app.config import Settings
 from app.domain.scan_event import RejectState, ScanEvent
@@ -73,16 +72,8 @@ def _auth(credential: str) -> dict[str, str]:
 
 
 def _business_auth(database: Database, plant: Plant, client: TestClient) -> dict[str, str]:
-    """Give the station's Factory administrator a session for business routes."""
-    username = f"admin_{plant.factory_id.hex}"
-    password = "synthetic-admin-password"
-    accounts.create_user(database, None, plant.factory_id, username, "Administrator", "FACTORY_ADMIN", password)
-    permissions.replace(database, None, plant.factory_id, "FACTORY_ADMIN", list(FEATURES), 1)
-    headers = _auth(plant.one)
-    result = client.post("/api/v1/auth/login", headers=headers, json={"username": username, "password": password})
-    assert result.status_code == 200
-    headers["X-SmartTrack-Session"] = result.json()["session_token"]
-    return headers
+    """Business routes need the station credential only: this edition has no user sessions."""
+    return _auth(plant.one)
 
 
 def _scan(plant: Plant, barcode: str, *, score: str = "90", count: int = 12, event: uuid.UUID | None = None,

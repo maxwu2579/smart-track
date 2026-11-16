@@ -10,9 +10,24 @@ from typing import Any
 
 from sqlalchemy import and_, or_, select
 
-from app.application.accounts import AccountError
 from app.infrastructure.database import Database
 from app.infrastructure.models import AuditEvent, Factory, UserAccount
+
+
+class AuditError(Exception):
+    """A refused audit report or query; the API answers with `status` and `code`."""
+
+    def __init__(self, code: str, status: int = 400):
+        self.code, self.status = code, status
+        super().__init__({"not_found": "Not found.", "invalid_audit_event": "Invalid audit event."}
+                         .get(code, "Audit operation refused."))
+
+
+def record_audit(session, action, *, station=None, factory_id=None, details=None):
+    """Add one audit row in the caller's transaction. This edition has no user accounts: no actor is recorded."""
+    session.add(AuditEvent(id=uuid.uuid4(), action=action, factory_id=factory_id,
+        station_id=station.station_id if station else None, actor_user_id=None, actor_username=None,
+        details=details or {}))
 
 _KEY = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _TOKEN_LIKE = re.compile(r"(?<![A-Za-z0-9_-])(?:stv2s_)?[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")
@@ -56,27 +71,27 @@ def validate_report(action: str, details: dict[str, Any], secrets: tuple[str, ..
     """Refuse unknown actions and any detail outside the action's fixed schema."""
     schema = _SCHEMAS.get(action) if isinstance(action, str) else None
     if schema is None or not _REQUIRED.get(action, frozenset()) <= set(details):
-        raise AccountError("invalid_audit_event", 422)
+        raise AuditError("invalid_audit_event", 422)
     for key, value in details.items():
         check = schema.get(key) if isinstance(key, str) and _KEY.fullmatch(key) else None
         if check is None or not check(value):
-            raise AccountError("invalid_audit_event", 422)
+            raise AuditError("invalid_audit_event", 422)
         # Defence in depth: a credential that slipped into a code is still refused.
         if isinstance(value, str) and (_TOKEN_LIKE.search(value) or any(secret and secret in value for secret in secrets)):
-            raise AccountError("invalid_audit_event", 422)
+            raise AuditError("invalid_audit_event", 422)
 
 
 def report(database: Database, factory_id: uuid.UUID, action: str, details: dict[str, Any],
-           operator: tuple[uuid.UUID, str] | None, station: Any = None) -> None:
+           station: Any = None) -> None:
     """Insert one report after checking the factory and station scope."""
     if station is not None and factory_id != station.factory_id:
-        raise AccountError("not_found", 404)
+        raise AuditError("not_found", 404)
     with database.transaction() as session:
         if session.get(Factory, factory_id) is None:
-            raise AccountError("not_found", 404)
+            raise AuditError("not_found", 404)
         session.add(AuditEvent(id=uuid.uuid4(), factory_id=factory_id,
             station_id=station.station_id if station else None,
-            actor_user_id=operator[0] if operator else None, actor_username=operator[1] if operator else None,
+            actor_user_id=None, actor_username=None,
             action=action, details=details))
 
 
@@ -98,24 +113,22 @@ def _parse_cursor(value: str) -> tuple[datetime, uuid.UUID]:
             raise ValueError()
         return moment, identifier
     except (ValueError, TypeError, UnicodeError, OverflowError):
-        raise AccountError("invalid_audit_event", 422) from None
+        raise AuditError("invalid_audit_event", 422) from None
 
 
-def list_events(database: Database, factory_id: uuid.UUID, actor: UserAccount, *,
+def list_events(database: Database, factory_id: uuid.UUID, *,
                 occurred_from: datetime | None, occurred_to: datetime | None, action: str | None,
                 limit: int, before: str | None) -> dict[str, Any]:
     """Return a stable descending keyset page, restricted to one factory."""
-    if actor.role != "SUPER" and actor.factory_id != factory_id:
-        raise AccountError("not_found", 404)
     if any(value is not None and (value.tzinfo is None or value.utcoffset() is None)
            for value in (occurred_from, occurred_to)):
-        raise AccountError("invalid_audit_event", 422)
+        raise AuditError("invalid_audit_event", 422)
     if occurred_from is not None and occurred_to is not None and occurred_from >= occurred_to:
-        raise AccountError("invalid_audit_event", 422)
+        raise AuditError("invalid_audit_event", 422)
     cursor = _parse_cursor(before) if before is not None else None
     with database.session() as session:
         if session.get(Factory, factory_id) is None:
-            raise AccountError("not_found", 404)
+            raise AuditError("not_found", 404)
         query = (select(AuditEvent, UserAccount.username)
                  .outerjoin(UserAccount, and_(AuditEvent.target_type == "user", AuditEvent.target_id == UserAccount.id))
                  .where(AuditEvent.factory_id == factory_id))

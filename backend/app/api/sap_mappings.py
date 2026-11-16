@@ -47,7 +47,6 @@ def save_mapping(factory_id: uuid.UUID, sap_code: str, body: MappingBody, reques
                  database: Database = Depends(get_database)) -> dict[str, Any]:
     """Create or change one mapping by hand (source MANUAL)."""
     return sap_import.save_manual(database, factory_id, sap_code, body.dn_number, body.customer,
-                                  actor=getattr(request.state, "user", None),
                                   station=getattr(request.state, "station", None))
 
 
@@ -55,7 +54,7 @@ def save_mapping(factory_id: uuid.UUID, sap_code: str, body: MappingBody, reques
 def delete_mapping(factory_id: uuid.UUID, sap_code: str, request: Request,
                    database: Database = Depends(get_database)) -> Response:
     """Remove one mapping by hand."""
-    sap_import.delete_manual(database, factory_id, sap_code, actor=getattr(request.state, "user", None),
+    sap_import.delete_manual(database, factory_id, sap_code,
                              station=getattr(request.state, "station", None))
     return Response(status_code=204)
 

@@ -67,7 +67,6 @@ from app.infrastructure.models import (
     Batch,
     BatchFieldCatalog,
     EventReceipt,
-    Factory,
     Product,
     RejectRequest,
     SapMapping,
@@ -127,7 +126,6 @@ def process_scan_event(
     *,
     station_id: uuid.UUID | None = None,
     factory_id: uuid.UUID | None = None,
-    operator: tuple[uuid.UUID, str] | None = None,
     carton_extra: str | None = None,
 ) -> ProcessedScan:
     """Evaluates and records one scan event in one transaction.
@@ -142,7 +140,7 @@ def process_scan_event(
     try:
         with database.transaction() as session:
             processed = process_in_transaction(session, event, station_id=station_id, factory_id=factory_id,
-                                               operator=operator, carton_extra=carton_extra)
+                                               carton_extra=carton_extra)
     except DatabaseCommitOutcomeUnknownError:
         reconciled = _reconcile(database, event, station_id)
         if reconciled is None:
@@ -177,13 +175,12 @@ def process_in_transaction(
     *,
     station_id: uuid.UUID | None = None,
     factory_id: uuid.UUID | None = None,
-    operator: tuple[uuid.UUID, str] | None = None,
     carton_extra: str | None = None,
 ) -> ProcessedScan:
     """Writes receipt, claim, decision, Reject Request and History in the caller's transaction.
 
-    `operator` and `carton_extra` (the last 7 digits of the carton barcode the client selected the Batch
-    with) are scan-time context, like the station: stored with the History row, not part of the
+    `carton_extra` (the last 7 digits of the carton barcode the client selected the Batch
+    with) is scan-time context, like the station: stored with the History row, not part of the
     event's fingerprint.
     """
     observation = event.observation
@@ -241,8 +238,6 @@ def process_in_transaction(
         # stored while History is off; never part of the decision above.
         product = session.get(Product, recorded.product_id)
         assert product is not None  # the receipt's foreign key
-        factory = session.get(Factory, product.factory_id) if operator is not None else None
-        recorded_operator = operator if factory is not None and factory.record_operator else None
         sap_code, dn_number, customer = _sap_snapshot(session, product)
         fixed = [
             field.stored()
@@ -265,8 +260,6 @@ def process_in_transaction(
                     stored_issues(event.camera_field_issues) if event.camera_field_issues else None
                 ),
                 fixed_fields=fixed or None,
-                operator_user_id=recorded_operator[0] if recorded_operator else None,
-                operator_username=recorded_operator[1] if recorded_operator else None,
                 sap_code=sap_code,
                 dn_number=dn_number,
                 customer=customer,

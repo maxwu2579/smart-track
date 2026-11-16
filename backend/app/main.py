@@ -15,29 +15,23 @@ from fastapi import Depends, FastAPI
 from app import __version__
 from app.api.errors import ErrorResponse, register_error_handlers
 from app.api import (
-    accounts,
     audit,
     batches,
     custom_fields,
     export_templates,
-    factory_settings,
     history,
     internal_fake_scan,
     internal_fake_scan_events,
-    license,
     product_configuration,
     production_data,
-    role_features,
     sap_mappings,
     station_api,
     station_auth,
 )
 from app.api.middleware import RequestContextMiddleware
 from app.api.router import API_V1_PREFIX, api_v1_router
-from app.application import accounts as account_operations
 from app.application.sap_import import SapImportWorker
 from app.config import ConfigurationError, Settings, load_settings
-from app.domain import builtin_super
 from app.infrastructure.database import Database
 from app.infrastructure.logging_setup import configure_logging
 
@@ -92,15 +86,6 @@ def create_app(settings: Settings | None = None, *, instance: Any = None) -> Fas
                 }
             },
         )
-        if settings.is_production:
-            if builtin_super.BUILTIN_SUPER_PASSWORD_HASH is None:
-                logger.warning("Built-in SUPER is not configured", extra={"fields": {"operation": "builtin_super"}})
-            elif database is not None:
-                try:
-                    account_operations.ensure_builtin_super(
-                        database, builtin_super.BUILTIN_SUPER_USERNAME, builtin_super.BUILTIN_SUPER_PASSWORD_HASH)
-                except Exception:
-                    logger.warning("Built-in SUPER could not be checked", extra={"fields": {"operation": "builtin_super"}})
         # The picklist folder import runs only under `serve`; tests call its round directly.
         worker = SapImportWorker(database) if instance is not None and database is not None else None
         if worker is not None:
@@ -137,8 +122,7 @@ def create_app(settings: Settings | None = None, *, instance: Any = None) -> Fas
     internal_fake_scan.register_internal_fake_scan_error_handlers(app)
     internal_fake_scan_events.register_internal_fake_scan_event_error_handlers(app)
     station_auth.register_station_auth_error_handlers(app)
-    accounts.register_account_error_handlers(app)
-    license.register_license_error_handlers(app)
+    audit.register_audit_error_handlers(app)
     sap_mappings.register_sap_mapping_error_handlers(app)
     production_data.register_production_data_error_handlers(app)
     app.include_router(api_v1_router)
@@ -146,30 +130,20 @@ def create_app(settings: Settings | None = None, *, instance: Any = None) -> Fas
     # in every environment.
     app.include_router(station_api.router, prefix=API_V1_PREFIX)
     if settings.is_production:
-        # Business routes require both station scope and a logged-in user. Station
-        # routes remain independent of login so production can continue unattended.
-        scoped = [Depends(station_auth.require_station_scope), Depends(accounts.require_route_role)]
+        # No-login edition: business routes require the station credential and its
+        # Factory scope only. There are no user accounts, sessions or licenses.
+        scoped = [Depends(station_auth.require_station_scope)]
         for router in (
             product_configuration.router, batches.router, custom_fields.router,
-            history.router, export_templates.router, factory_settings.router, audit.view_router, license.router,
+            history.router, export_templates.router, audit.view_router,
             sap_mappings.router, production_data.router,
         ):
             app.include_router(router, prefix=API_V1_PREFIX, dependencies=scoped)
         app.include_router(audit.report_router, prefix=API_V1_PREFIX,
                            dependencies=[Depends(station_auth.require_station_scope)])
-        # Login and account routes apply their own user requirements.
-        app.include_router(
-            accounts.router, prefix=API_V1_PREFIX,
-            dependencies=[Depends(station_auth.require_station_scope), Depends(accounts.require_account_route)],
-        )
-        app.include_router(role_features.router, prefix=API_V1_PREFIX,
-                           dependencies=[Depends(station_auth.require_station)])
     else:
         # Development and test: the same routes without authentication, for loopback
         # connections only (app.api.dependencies).
-        app.include_router(accounts.router, prefix=API_V1_PREFIX)
-        app.include_router(role_features.router, prefix=API_V1_PREFIX)
-        app.include_router(license.router, prefix=API_V1_PREFIX)
         app.include_router(audit.report_router, prefix=API_V1_PREFIX)
         app.include_router(audit.view_router, prefix=API_V1_PREFIX)
         app.include_router(product_configuration.router, prefix=API_V1_PREFIX)
@@ -179,7 +153,6 @@ def create_app(settings: Settings | None = None, *, instance: Any = None) -> Fas
         # Phase 1.1G-M3-1 History query: read only, same restrictions.
         app.include_router(history.router, prefix=API_V1_PREFIX)
         app.include_router(export_templates.router, prefix=API_V1_PREFIX)
-        app.include_router(factory_settings.router, prefix=API_V1_PREFIX)
         app.include_router(sap_mappings.router, prefix=API_V1_PREFIX)
         app.include_router(production_data.router, prefix=API_V1_PREFIX)
         if settings.internal_fake_scan_enabled:

@@ -38,7 +38,7 @@ from pydantic import (
 
 from app.api.dependencies import get_database, require_loopback_connection
 from app.api.errors import ErrorDetail, ErrorResponse, error_response
-from app.application import accounts, history_setting, reject_dispatch, scan_events
+from app.application import history_setting, reject_dispatch, scan_events
 from app.domain.scan_event import RedReason, RejectState, ScanEvent, ScanResult
 from app.domain.scan_observation import BarcodeClaim
 from app.infrastructure.database import Database, DatabaseCommitOutcomeUnknownError
@@ -195,9 +195,8 @@ def process_scan_event(
     # Safe to repeat: 201 when the event is new, 200 with the original outcome
     # when it was recorded before.
     event = ScanEvent.create(**body.model_dump(exclude={"carton_extra"}))
-    operator = accounts.optional_scan_operator(database, request.headers.get("X-SmartTrack-Session"))
     try:
-        processed = scan_events.process_scan_event(database, event, operator=operator, carton_extra=body.carton_extra)
+        processed = scan_events.process_scan_event(database, event, carton_extra=body.carton_extra)
     except DatabaseCommitOutcomeUnknownError as exc:
         logger.error(
             "Database commit outcome is unknown",

@@ -20,7 +20,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
-from app.application.accounts import record_audit
+from app.application.audit import record_audit
 from app.application.product_configuration import (
     FactoryNotFoundError,
     ProductNotFoundError,
@@ -125,11 +125,11 @@ def add_product_to_batch(
     return association, created is not None
 
 
-def batch_for_carton(database: Database, *, product_id: uuid.UUID, batch_code: str, actor: Any = None,
+def batch_for_carton(database: Database, *, product_id: uuid.UUID, batch_code: str,
                      station: Any = None) -> tuple[Batch, bool]:
     """The Batch a scanned carton names for its Product: created (and audited) when the Factory has none.
 
-    A carton barcode is SAP code (6) + batch number (7) + 7 more digits. Any signed-in user may call this,
+    A carton barcode is SAP code (6) + batch number (7) + 7 more digits. Any station may call this,
     which is the only way an operator creates a Batch. The Batch is associated with the Product; a Batch
     of that code already associated with other Products only is refused (BatchProductMismatchError).
     Returns the Batch and whether this call created it.
@@ -154,7 +154,7 @@ def batch_for_carton(database: Database, *, product_id: uuid.UUID, batch_code: s
                                                         factory_id=product.factory_id)
                             .on_conflict_do_nothing(index_elements=["batch_id", "product_id"]))
         if created_id is not None:
-            record_audit(session, "batch_created_by_carton", actor=actor, station=station,
+            record_audit(session, "batch_created_by_carton", station=station,
                          factory_id=product.factory_id,
                          details={"batch_code": batch_code, "product_code": product.code})
         session.flush()

@@ -1,4 +1,4 @@
-"""SUPER clearing a Factory's production data, against the guarded test database."""
+"""Clearing a Factory's production data, against the guarded test database."""
 import uuid
 from decimal import Decimal
 
@@ -6,12 +6,12 @@ import pytest
 from sqlalchemy import func, select, text
 
 from app.api import production_data as production_data_api
-from app.application import accounts, batches, export_templates, history_setting, reject_dispatch, sap_export, scan_events
+from app.application import batches, export_templates, history_setting, reject_dispatch, sap_export, scan_events
 from app.application import product_configuration as configuration
 from app.domain.scan_event import RejectState, ScanEvent, ScanResult
 from app.infrastructure.models import AuditEvent, Batch, Product, SapExportedScan, SapExportFile, SapMapping
 from tests.database_support import TEST_DATABASE_URL
-from tests.test_accounts_integration import PASSWORD, _login_headers, _production_client
+from tests.station_support import production_client as _production_client
 from tests.test_scan_events_integration import CAPTURED
 
 pytestmark = pytest.mark.skipif(not TEST_DATABASE_URL, reason="STV2_TEST_DATABASE_URL is not set")
@@ -25,11 +25,8 @@ def setup(clean_database):
     database = clean_database
     factory = configuration.create_factory(database, code="A", name="A")
     other = configuration.create_factory(database, code="B", name="B")
-    accounts.management_super_set(database, "superuser", PASSWORD)
-    _, supervisor = accounts.login(database, "superuser", PASSWORD)
-    accounts.create_user(database, supervisor, factory.id, "admin", "Admin", "FACTORY_ADMIN", PASSWORD)
     history_setting.set_history_setting(database, enabled=True)
-    return database, factory, other, supervisor, None
+    return database, factory, other
 
 
 def _line(database, factory_id, code):
@@ -89,28 +86,22 @@ def _populate(database, factory, other):
     return scans, (a_product, a_batch)
 
 
-def test_admin_and_wrong_confirmation_are_refused_without_deleting(setup, make_app):
-    database, factory, other, *_ = setup
+def test_wrong_confirmation_and_missing_station_are_refused_without_deleting(setup, make_app):
+    database, factory, other = setup
     scans, _ = _populate(database, factory, other)
     _finish_rejects(database, scans)
     before = _counts(database)
     client, station = _client(setup, make_app, lambda: "unused")
     with client:
-        admin = _login_headers(client, station, "admin")
-        assert _clear(client, admin, factory).status_code == 403
-        supervisor = _login_headers(client, station, "superuser")
-        refused = _clear(client, supervisor, factory, confirm_factory_code="a")
+        refused = _clear(client, station, factory, confirm_factory_code="a")
         assert refused.status_code == 422 and refused.json()["error_code"] == "confirmation_mismatch"
-        assert client.post(f"/api/v1/factories/{factory.id}/production-data/clear", headers=station,
+        assert client.post(f"/api/v1/factories/{factory.id}/production-data/clear",
                            json={"confirm_factory_code": "A"}).status_code == 401
-    after = _counts(database)
-    # Nothing deleted; the logins themselves add audit events.
-    assert {k: v for k, v in after.items() if k != "audit_events"} == {k: v for k, v in before.items() if k != "audit_events"}
-    assert after["audit_events"] >= before["audit_events"]
+    assert _counts(database) == before
 
 
 def test_clearing_one_factory_leaves_the_other_and_the_audit_log(setup, make_app):
-    database, factory, other, *_ = setup
+    database, factory, other = setup
     scans, _ = _populate(database, factory, other)
     _finish_rejects(database, scans)
     before = _counts(database)
@@ -118,7 +109,7 @@ def test_clearing_one_factory_leaves_the_other_and_the_audit_log(setup, make_app
     taken = []
     client, station = _client(setup, make_app, lambda: taken.append(1) or "20261110T080000000000Z-before-clear")
     with client:
-        headers = _login_headers(client, station, "superuser")
+        headers = station
         summary = client.get(f"/api/v1/factories/{factory.id}/production-data/summary", headers=headers).json()
         assert summary["scans"] == 3 and summary["pending_rejects"] == 0
         result = _clear(client, headers, factory)
@@ -136,30 +127,30 @@ def test_clearing_one_factory_leaves_the_other_and_the_audit_log(setup, make_app
     # Every earlier audit event is kept, plus the one for this clear (and the login).
     with database.session() as session:
         cleared = session.scalars(select(AuditEvent).where(AuditEvent.action == "production_data_cleared")).one()
-        assert cleared.actor_username == "superuser" and cleared.factory_id == factory.id
+        assert cleared.actor_username is None and cleared.factory_id == factory.id
         assert cleared.details["event_receipts"] == 3 and cleared.details["include_batches"] is False
         assert cleared.details["backup"] == "20261110T080000000000Z-before-clear"
     assert after["audit_events"] >= before["audit_events"] + 1
 
 
 def test_a_cleared_barcode_is_not_duplicate_again(setup, make_app):
-    database, factory, other, *_ = setup
+    database, factory, other = setup
     scans, (product_id, batch_id) = _populate(database, factory, other)
     _finish_rejects(database, scans)
     client, station = _client(setup, make_app, lambda: "backup")
     with client:
-        assert _clear(client, _login_headers(client, station, "superuser"), factory).status_code == 200
+        assert _clear(client, station, factory).status_code == 200
     assert _scan(database, product_id, batch_id, "A-1").result == ScanResult.PASS
 
 
 def test_pending_reject_refuses(setup, make_app):
-    database, factory, other, *_ = setup
+    database, factory, other = setup
     _populate(database, factory, other)  # the duplicate and the low score leave PENDING Reject Requests
     before = _counts(database)
     taken = []
     client, station = _client(setup, make_app, lambda: taken.append(1) or "backup")
     with client:
-        refused = _clear(client, _login_headers(client, station, "superuser"), factory)
+        refused = _clear(client, station, factory)
     assert refused.status_code == 409 and refused.json()["error_code"] == "reject_in_progress"
     assert taken == []
     assert {k: v for k, v in _counts(database).items() if k != "audit_events"} == \
@@ -167,7 +158,7 @@ def test_pending_reject_refuses(setup, make_app):
 
 
 def test_backup_failure_and_no_backup_refuse(setup, make_app):
-    database, factory, other, *_ = setup
+    database, factory, other = setup
     scans, _ = _populate(database, factory, other)
     _finish_rejects(database, scans)
 
@@ -178,18 +169,18 @@ def test_backup_failure_and_no_backup_refuse(setup, make_app):
     for backup, code in ((failing, "backup_failed"), (None, "backup_unavailable")):
         client.app.dependency_overrides[production_data_api.get_backup_function] = lambda backup=backup: backup
         with client:
-            refused = _clear(client, _login_headers(client, station, "superuser"), factory)
+            refused = _clear(client, station, factory)
         assert refused.status_code == 503 and refused.json()["error_code"] == code
         assert _factory_scans(database, factory.id) == 3
 
 
 def test_include_batches_and_mappings(setup, make_app):
-    database, factory, other, *_ = setup
+    database, factory, other = setup
     scans, (product_id, _) = _populate(database, factory, other)
     _finish_rejects(database, scans)
     client, station = _client(setup, make_app, lambda: "backup")
     with client:
-        result = _clear(client, _login_headers(client, station, "superuser"), factory,
+        result = _clear(client, station, factory,
                         include_batches=True, include_sap_mappings=True)
     assert result.status_code == 200
     assert result.json()["deleted"]["batches"] == 1 and result.json()["deleted"]["sap_mappings"] == 1
@@ -200,7 +191,7 @@ def test_include_batches_and_mappings(setup, make_app):
 
 
 def test_clear_removes_export_references_and_keeps_other_factory_exports(setup, make_app, tmp_path):
-    database, factory, other, *_ = setup
+    database, factory, other = setup
     scans, _ = _populate(database, factory, other)
     _finish_rejects(database, scans)
     for plant in (factory, other):
@@ -219,7 +210,7 @@ def test_clear_removes_export_references_and_keeps_other_factory_exports(setup, 
 
     client, station = _client(setup, make_app, lambda: "backup")
     with client:
-        result = _clear(client, _login_headers(client, station, "superuser"), factory, include_batches=True)
+        result = _clear(client, station, factory, include_batches=True)
     assert result.status_code == 200
     assert result.json()["deleted"]["sap_exported_scans"] == 3
     assert result.json()["deleted"]["sap_export_requests"] == 1

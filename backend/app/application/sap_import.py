@@ -22,7 +22,7 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
-from app.application.accounts import record_audit
+from app.application.audit import record_audit
 from app.application.product_configuration import FactoryNotFoundError
 from app.domain.sap_mapping import (
     CUSTOMER_MAX_LENGTH,
@@ -191,7 +191,7 @@ def lookup(database: Database, factory_id: uuid.UUID, sap_code: str) -> dict[str
 
 
 def save_manual(database: Database, factory_id: uuid.UUID, sap_code: str, dn_number: str, customer: str, *,
-                actor: Any = None, station: Any = None) -> dict[str, Any]:
+                station: Any = None) -> dict[str, Any]:
     """Create or change one mapping by hand; audited with the old and new values' codes only."""
     if not is_sap_code(sap_code):
         raise SapImportError("invalid_sap_code", "The SAP code must be six digits.")
@@ -210,14 +210,14 @@ def save_manual(database: Database, factory_id: uuid.UUID, sap_code: str, dn_num
             session.add(row)
         row.dn_number, row.customer, row.source, row.source_file = dn, name, "MANUAL", None
         row.updated_at = datetime.now(UTC)
-        record_audit(session, "sap_mapping_changed", actor=actor, station=station, factory_id=factory_id,
+        record_audit(session, "sap_mapping_changed", station=station, factory_id=factory_id,
                      details={"sap_code": sap_code, "created": created, "previous_dn_number": previous_dn,
                               "dn_number": dn})
         session.flush()
         return _view(row)
 
 
-def delete_manual(database: Database, factory_id: uuid.UUID, sap_code: str, *, actor: Any = None,
+def delete_manual(database: Database, factory_id: uuid.UUID, sap_code: str, *,
                   station: Any = None) -> None:
     """Remove one mapping by hand; audited."""
     with database.transaction() as session:
@@ -226,7 +226,7 @@ def delete_manual(database: Database, factory_id: uuid.UUID, sap_code: str, *, a
         row = session.get(SapMapping, (factory_id, sap_code), with_for_update=True) if is_sap_code(sap_code) else None
         if row is None:
             raise SapImportError("mapping_not_found", "The SAP code has no mapping.", 404)
-        record_audit(session, "sap_mapping_deleted", actor=actor, station=station, factory_id=factory_id,
+        record_audit(session, "sap_mapping_deleted", station=station, factory_id=factory_id,
                      details={"sap_code": sap_code, "dn_number": row.dn_number})
         session.delete(row)
 

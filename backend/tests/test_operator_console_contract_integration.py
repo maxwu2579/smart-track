@@ -340,7 +340,7 @@ def test_configuration_endpoints_are_not_served_without_a_station_in_production(
     make_app: Callable[..., FastAPI],
 ) -> None:
     # Since the login step the configuration API is mounted in production, behind the station
-    # credential and a user session (test_accounts_integration). Without a database nothing
+    # credential (no user sessions in this edition). Without a database nothing
     # can be verified, so nothing is served.
     app = make_app(environment="production", installation_id="synthetic-install-01")
     with loopback_client(app) as client:

@@ -36,7 +36,7 @@ from app.api.internal_fake_scan_events import (
     ScanEventResponse,
 )
 from app.api.station_auth import require_station
-from app.application import accounts, history_setting, reject_dispatch, scan_events
+from app.application import history_setting, reject_dispatch, scan_events
 from app.application.stations import StationContext
 from app.domain.scan_event import RejectState, ScanEvent
 from app.infrastructure.database import Database, DatabaseCommitOutcomeUnknownError
@@ -82,10 +82,9 @@ def process_scan_event(
             error_code="synthetic_scan_refused",
         )
     event = ScanEvent.create(**body.model_dump(exclude={"scan_source", "carton_extra"}))
-    operator = accounts.optional_scan_operator(database, request.headers.get("X-SmartTrack-Session"), station)
     try:
         processed = scan_events.process_scan_event(
-            database, event, station_id=station.station_id, factory_id=station.factory_id, operator=operator,
+            database, event, station_id=station.station_id, factory_id=station.factory_id,
             carton_extra=body.carton_extra,
         )
     except DatabaseCommitOutcomeUnknownError as exc:

@@ -189,10 +189,10 @@ class CartonBatchResponse(BatchResponse):
 )
 def batch_for_carton(product_id: uuid.UUID, body: CartonBatch, request: Request,
                      database: Database = Depends(get_database)) -> Any:
-    """The Batch of a scanned carton for this Product, created when missing (any signed-in user)."""
+    """The Batch of a scanned carton for this Product, created when missing."""
     batch, created = use_cases.batch_for_carton(
         database, product_id=product_id, batch_code=body.batch_code,
-        actor=getattr(request.state, "user", None), station=getattr(request.state, "station", None))
+        station=getattr(request.state, "station", None))
     if created:
         logger.info("Batch created from a carton scan", extra={"fields": {"batch_id": str(batch.id)}})
     return CartonBatchResponse(id=batch.id, factory_id=batch.factory_id, code=batch.code,

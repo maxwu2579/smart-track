@@ -30,7 +30,7 @@ from app.api.errors import error_response
 from app.application import stations
 from app.application.stations import StationContext
 from app.infrastructure.database import Database
-from app.infrastructure.models import Batch, CustomField, ExportTemplate, Product, UserAccount
+from app.infrastructure.models import Batch, CustomField, ExportTemplate, Product
 
 logger = logging.getLogger("smarttrack.api.station_auth")
 
@@ -98,7 +98,6 @@ def require_station_scope(
         ("batch_id", Batch),
         ("field_id", CustomField),
         ("template_id", ExportTemplate),
-        ("user_id", UserAccount),
     )
     wanted = [(model, _uuid(named[key])) for key, model in checks if key in named]
     if not wanted:

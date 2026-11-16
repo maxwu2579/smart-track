@@ -548,7 +548,7 @@ def test_pass_and_no_read_carry_no_reject_request(
     api: TestClient, monkeypatch: pytest.MonkeyPatch, result: ScanResult
 ) -> None:
     monkeypatch.setattr(
-        scan_events, "process_scan_event", lambda database, event, operator=None, carton_extra=None: _processed(result)
+        scan_events, "process_scan_event", lambda database, event, carton_extra=None: _processed(result)
     )
 
     body = api.post(EVENTS, json=BODY).json()
