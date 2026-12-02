@@ -34,6 +34,7 @@ $ErrorActionPreference = 'Stop'
 $SiteName = 'SmartTrackCamera'
 $RulePrefix = 'SmartTrack Camera FTP'
 $TaskName = 'SmartTrack camera image cleanup'
+$FolderRecord = Join-Path $env:ProgramData 'SmartTrackV2\camera-image-folder.txt'
 $PassiveLow = 50100
 $PassiveHigh = 50110
 $ImageMinutes = 60
@@ -94,6 +95,7 @@ if ($Remove) {
     if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false; Say '  已删除计划任务' }
     if (Get-LocalUser -Name $FtpUser -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $FtpUser; Say "  已删除账号 $FtpUser" }
     if ($RemoveFolder -and (Test-Path -LiteralPath $Root)) { Remove-Item -LiteralPath $Root -Recurse -Force; Say "  已删除文件夹 $Root" }
+    if (Test-Path -LiteralPath $FolderRecord) { Remove-Item -LiteralPath $FolderRecord -Force; Say '  已删除图片文件夹记录' }
     Say '完成。Windows 的 IIS/FTP 功能没有卸载（如需卸载，在「启用或关闭 Windows 功能」里取消）。' 'Green'
     Read-Host '按回车退出'
     exit 0
@@ -136,6 +138,10 @@ if ($port21) { Fail '端口 21 已被其他程序占用（不是 Windows FTP 服
 Say '[2] 文件夹……'
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
 Say "    $Root"
+# Smart Track 的启动程序从这里读取图片文件夹（没有这个记录时用 C:\SmartTrackImages）。
+New-Item -ItemType Directory -Force -Path (Split-Path $FolderRecord) | Out-Null
+[System.IO.File]::WriteAllText($FolderRecord, $Root, [System.Text.UTF8Encoding]::new($false))
+Say "    已记录到 $FolderRecord，Smart Track 启动时会自动使用这个文件夹"
 
 # --- 3. 账号 ---------------------------------------------------------------------------------------
 Say '[3] 专用账号……'
@@ -247,9 +253,8 @@ Say "  File type       : JPG（不要用 .mv2）"
 Say "  Output folder   : 留空（图片直接放进 $Root）"
 Say "  Filename        : nova_im_{{ImageNumber}}"
 Say ''
-Say 'Smart Track 启动配置：' 'Yellow'
-Say "  Camera__ImagePreview__Folder = $Root"
-Say '  Camera__ImagePreview__Match  = ImageNumber'
+Say 'Smart Track：' 'Yellow'
+Say "  重新打开 Smart Track 后自动从 $Root 读取图片并按编号配对，无需其他设置。"
 Say '  Result String 末尾：…;Img=\ImageNumber()\n'
 Say ''
 Read-Host '按回车关闭'

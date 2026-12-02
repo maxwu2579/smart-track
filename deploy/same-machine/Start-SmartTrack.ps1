@@ -44,6 +44,25 @@ if ($AutoStart -and -not $Gui) { throw '-AutoStart can only be used together wit
 
 . (Join-Path $PSScriptRoot 'SmartTrack.Common.ps1')
 if ($Gui) { . (Join-Path $PSScriptRoot 'SmartTrack.Wizard.ps1') }
+
+# The camera image folder that camera-ftp\Setup-CameraFtp.ps1 set up: the one it recorded (for example on D:,
+# when C: is short of space), else the default C:\SmartTrackImages. Null when neither exists.
+function Get-CameraImageFolder {
+    $record = Join-Path $env:ProgramData 'SmartTrackV2\camera-image-folder.txt'
+    if (Test-Path -LiteralPath $record -PathType Leaf) {
+        try {
+            $recorded = ([System.IO.File]::ReadAllText($record)).Trim()
+            if ($recorded -and [System.IO.Path]::IsPathRooted($recorded) -and (Test-Path -LiteralPath $recorded -PathType Container)) {
+                return $recorded
+            }
+        } catch {
+            # An unreadable record falls back to the default folder.
+        }
+    }
+    if (Test-Path -LiteralPath 'C:\SmartTrackImages' -PathType Container) { return 'C:\SmartTrackImages' }
+    return $null
+}
+
 try {
     $root = Get-InstanceRoot $Kind $InstanceName
     $mutex = Enter-LifecycleMutex $Kind $InstanceName
@@ -157,8 +176,10 @@ try {
             }
         }
         Write-LauncherLog $root "client approvals camera=$cameraApproved plcWrite=$plcWriteApproved testBench=$([bool]$TestBench)"
-        if ($Kind -eq 'production' -and (Test-Path -LiteralPath 'C:\SmartTrackImages' -PathType Container)) {
-            $client.EnvironmentVariables['Camera__ImagePreview__Folder'] = 'C:\SmartTrackImages'
+        $imageFolder = Get-CameraImageFolder
+        if ($Kind -eq 'production' -and $imageFolder) {
+            Write-LauncherLog $root "camera image folder $imageFolder"
+            $client.EnvironmentVariables['Camera__ImagePreview__Folder'] = $imageFolder
             $client.EnvironmentVariables['Camera__ImagePreview__Match'] = 'ImageNumber'
             $client.EnvironmentVariables['Camera__ImagePreview__MatchTimeoutMilliseconds'] = '8000'
         }
