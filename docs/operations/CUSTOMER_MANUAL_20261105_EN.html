@@ -23,11 +23,20 @@
   figure { margin: 6pt 0 10pt; break-inside: avoid; }
   figure img { width: 100%; border: 1px solid #ccc; display: block; }
   figcaption { color: #666; font-size: 9pt; margin-top: 2pt; }
+  .cmd { font-family: Consolas, monospace; font-size: 8pt; background: #f4f4f4; border: 1px solid #ddd; padding: 4pt 8pt; margin: 4pt 0; white-space: pre-wrap; break-inside: avoid; }
+  .step { font-weight: bold; margin: 8pt 0 2pt; break-after: avoid; }
+  .flow { display: flex; align-items: stretch; gap: 4pt; margin: 6pt 0 8pt; break-inside: avoid; }
+  .flow div { flex: 1; border: 1px solid #bbb; background: #f6f6f6; padding: 4pt 6pt; text-align: center; font-size: 9.5pt; line-height: 1.4; }
+  .flow span { align-self: center; color: #888; }
+  .newpage { break-before: page; }
+  td ol, td ul { margin: 0; padding-left: 14pt; }
+  tr { break-inside: avoid; }
+  .keep { break-inside: avoid; }
 </style>
 </head>
 <body>
 <h1>Smart Track V2 User Manual (no-login edition)</h1>
-<div class="meta">2026-11-06 (2026-11-10: section 10 SAP picklists and carton barcodes added; 2026-11-12: feature switches and screenshots added; 2026-11-16: no-login edition, without login, accounts, permissions or license). English translation of the Chinese manual; if the two differ, the Chinese version applies.</div>
+<div class="meta">2026-11-06 (2026-11-10: section 10 SAP picklists and carton barcodes added; 2026-11-12: feature switches and screenshots added; 2026-11-16: no-login edition, without login, accounts, permissions or license; 2026-12-02: section 11 camera images and section 12 tablet touch keyboard added, FAQ moved to section 13). English translation of the Chinese manual; if the two differ, the Chinese version applies.</div>
 
 <p>Smart Track V2 receives the barcode the camera reads from every product on the production line, decides pass or fail against the limits set for the product, rejects failed products through the PLC, and keeps every scan record. The software interface is in English; buttons and page names in this manual are written exactly as they appear on screen.</p>
 
@@ -42,6 +51,8 @@
   <li>Scan records and export (HISTORY)</li>
   <li>Settings (SETTINGS)</li>
   <li>SAP picklists and carton barcodes</li>
+  <li>Camera images</li>
+  <li>Tablet: touch keyboard</li>
   <li>Frequently asked questions</li>
 </ol>
 
@@ -177,7 +188,7 @@
 <p>Camera and PLC settings can only be changed while <b>production is stopped</b>.</p>
 <table>
   <tr><th style="width:20%">Page</th><th>Contents</th><th style="width:24%">When it takes effect</th></tr>
-  <tr><td><b>CAMERA</b></td><td>Camera (SICK TCP) IP address and port. <b>Test connection</b> tests the connection; <b>Save and apply</b> saves. A live camera image (LIVE VIEW) can be shown below</td><td>Immediately; the camera is connected when production starts</td></tr>
+  <tr><td><b>CAMERA</b></td><td>Camera (SICK TCP) IP address and port. <b>Test connection</b> tests the connection; <b>Save and apply</b> saves. A live camera image (LIVE VIEW, see section 11.6) can be shown on the right</td><td>Immediately; the camera is connected when production starts</td></tr>
   <tr><td><b>PLC</b></td><td>MX Component logical station number, reject signal address (M bit), signal mode (OnOnly or Pulse). The lower part of the page lists the conditions for reject writes</td><td><b>After restarting the software</b></td></tr>
   <tr><td><b>FIXED FIELDS</b></td><td>Fixed fields: fixed values for the factory or a product (for example the line number), stored with every scan record and usable in exports</td><td>For scans after saving</td></tr>
   <tr><td><b>EXPORT TEMPLATES</b></td><td>Export templates: which columns, column headings, time zone and file format (CSV or Excel). Affects exported files only, not the records</td><td>Immediately</td></tr>
@@ -234,8 +245,141 @@
 </ol>
 <figure><img src="images/manual_20261112/production-data.png" alt="PRODUCTION DATA"><figcaption>SETTINGS › PRODUCTION DATA: shows how many scans, batches and SAP mappings exist now.</figcaption></figure>
 
-<h2>11. Frequently asked questions</h2>
+<h2 class="newpage">11. Camera images</h2>
+<p>Once set up, the CAMERA area of the Console shows the picture the camera took for every scan, so the operator can see which product it was and how the barcode is printed. The pictures are for viewing only: they <b>do not affect the pass/fail decision or rejects</b> and are not stored in the scan records.</p>
+
+<h3>11.1 How the pictures arrive</h3>
+<div class="flow">
+  <div>① The camera takes<br>a picture and reads</div><span>→</span>
+  <div>② The picture goes over the<br>network to an image folder</div><span>→</span>
+  <div>③ Smart Track matches it<br>to the scan by number</div><span>→</span>
+  <div>④ Shown on the Console,<br>then deleted</div>
+</div>
+<ul>
+  <li>The read result and the picture travel separately: the result arrives first, the picture shortly after, usually within 1 second.</li>
+  <li>Every picture carries a number (Img). Smart Track uses it to pair the picture with its scan result, so pictures are never mixed up.</li>
+  <li>Click the picture to enlarge it to full screen; click again or press Esc to close.</li>
+  <li>Pictures that were not shown are deleted automatically after 60 minutes, also while Smart Track is closed, so the disk does not fill up.</li>
+</ul>
+
+<h3>11.2 First setup (once per computer)</h3>
+<p>This needs administrator rights on the computer and changes to the camera settings. An engineer should do it <b>while production is stopped</b>. Changes to the camera settings need the factory's approval first.</p>
+
+<p class="step">Step 1: the computer</p>
+<ol>
+  <li>Start menu → <b>Smart Track V2</b> → <b>相机图片接收设置</b> (camera image receiver setup). When Windows asks whether to allow changes, click "Yes".</li>
+  <li>In the blue window type <code>YES</code> and press Enter. The window shows steps [1] to [7].</li>
+  <li>On the first run, step [1] installs the FTP feature built into Windows, which can take ten minutes or more; please wait. If it asks for a restart, use <b>Start → Power → Restart</b> (not shut down and power on), then run it once more; steps already done are skipped.</li>
+  <li>When it finishes, check two things:
+    <ul>
+      <li>Line [7] is the green "upload succeeded" (上传成功).</li>
+      <li>Under the yellow heading at the bottom are the values to enter in the camera. <b>The FTP password is shown only this once: photograph or write it down now.</b></li>
+    </ul>
+  </li>
+</ol>
+<div class="note"><b>Do not tap or click inside the window</b> while it runs. A click puts "Select" in front of the window title and pauses the program, so it looks frozen. If that happens, press Esc or long-press inside the window; once "Select" disappears the program continues.</div>
+<div class="note">By default the setup tool accepts only the camera at IP <code>192.168.3.100</code>. If the camera has another IP, run it as in section 11.5 and add <code>-CameraIp camera-IP</code>.</div>
+
+<p class="step">Step 2: the camera (in the camera's Nova web page)</p>
 <table>
+  <tr><th style="width:22%">Where</th><th style="width:26%">Item</th><th>Enter</th></tr>
+  <tr><td rowspan="8">Communication › Image Collection</td><td>Collection mode</td><td>FTP</td></tr>
+  <tr><td>FTP server IP</td><td>This computer's IP (the one shown in the setup tool window, <b>not the camera's own IP</b>)</td></tr>
+  <tr><td>FTP server port</td><td>21</td></tr>
+  <tr><td>Username</td><td><code>smarttrack_ftp</code></td></tr>
+  <tr><td>Password</td><td>The password noted in step 1; it is case-sensitive</td></tr>
+  <tr><td>File type</td><td>PNG (not .mv2). If the setup tool window says JPG, follow this manual</td></tr>
+  <tr><td>Output folder</td><td>Leave empty</td></tr>
+  <tr><td>Filename</td><td><code>nova_im_{{ImageNumber}}</code></td></tr>
+  <tr><td>Result String</td><td>At the end</td><td>Add <code>;Img=\ImageNumber()\n</code>; <code>Img</code> must come before <code>\n</code></td></tr>
+</table>
+<ul>
+  <li>If Image Collection is set to upload only some pictures (for example only successful reads), change it to all; otherwise NO_READ scans have no picture.</li>
+  <li>Save (💾) after the changes and switch the camera back to <b>Run</b> mode. In Configure mode the camera does not upload pictures.</li>
+</ul>
+
+<p class="step">Step 3: check</p>
+<ol>
+  <li>Close and reopen Smart Track. The picture display switches on by itself; nothing needs to be set in the software.</li>
+  <li>Press START and pass one product. When the Console shows the picture of that scan, with <i>Image #number · scan time · barcode</i> below it, the setup works.</li>
+  <li>It is recommended to restart both the computer and the camera once and pass another product, to confirm that both sides have saved their settings.</li>
+</ol>
+
+<h3>11.3 Messages below the picture</h3>
+<table>
+  <tr><th style="width:34%">Message</th><th>Meaning</th><th style="width:28%">What to do</th></tr>
+  <tr><td><i>Waiting for image #N...</i></td><td>The scan result has arrived; waiting for picture N</td><td>Normal; the picture usually follows at once</td></tr>
+  <tr><td><i>Image #N · scan time · barcode</i></td><td>The picture of this scan is shown</td><td>—</td></tr>
+  <tr><td><i>Image #N not received</i></td><td>Picture N did not arrive within 8 seconds</td><td>Once in a while is fine; if it happens often, see section 13</td></tr>
+  <tr><td><i>No image number in this result</i></td><td>The camera's result has no picture number</td><td>Check the <code>Img=…</code> at the end of the Result String (section 11.2)</td></tr>
+  <tr><td><i>Image is still being written; waiting.</i></td><td>The picture is still being transferred</td><td>Normal; it continues by itself</td></tr>
+  <tr><td><i>Image folder unavailable; retrying.</i></td><td>The image folder cannot be found</td><td>Check whether the folder was deleted or renamed; run the setup tool again if needed</td></tr>
+</table>
+
+<h3>11.4 Picture sharpness and speed</h3>
+<p>Image Collection in the camera's Nova has <i>Image downsampling</i>. It affects only the pictures sent to the computer, not the camera's barcode reading:</p>
+<table>
+  <tr><th style="width:12%">Setting</th><th style="width:22%">Picture size</th><th>Effect</th></tr>
+  <tr><td class="c">1</td><td>1280 × 960 (full size)</td><td>Sharpest; details are visible at full screen. Larger file, picture appears slightly later</td></tr>
+  <tr><td class="c">2</td><td>640 × 480</td><td>About 1/4 of the file size, picture appears sooner. Little difference on the Console; details are softer at full screen</td></tr>
+</table>
+<div class="note">During production, <b>close the Nova web page</b> (including the LIVE VIEW in Smart Track). While it is open, the camera keeps sending live video, which slows down the picture transfer.</div>
+
+<div class="keep">
+<h3>11.5 Moving the image folder to D:, and other changes</h3>
+<p>The image folder is <code>C:\SmartTrackImages</code> by default. In the following cases, run the setup tool again from an administrator PowerShell:</p>
+<table>
+  <tr><th style="width:40%">To do</th><th>Add at the end of the command</th></tr>
+  <tr><td>Move the image folder to D: (when C: is short of space)</td><td><code>-Root D:\SmartTrackImages</code></td></tr>
+  <tr><td>The camera IP is not 192.168.3.100, or the camera's IP changed</td><td><code>-CameraIp camera-IP</code></td></tr>
+  <tr><td>FTP password forgotten: create a new one</td><td><code>-ResetPassword</code> (enter the new password in the camera)</td></tr>
+</table>
+</div>
+<ol class="keep">
+  <li>Close Smart Track.</li>
+  <li>Search the Start menu for <b>PowerShell</b>, right-click it (long-press on a tablet) and choose "Run as administrator".</li>
+  <li>Type the line below exactly, add the item from the table at the end, and press Enter. For example, to move to D:
+    <div class="cmd">powershell -ep Bypass -File "C:\SmartTrackV2\camera-ftp\Setup-CameraFtp.ps1" -Root D:\SmartTrackImages</div>
+    If Smart Track is installed in the default location, replace <code>C:\SmartTrackV2</code> with <code>C:\Program Files\SmartTrackV2</code>.
+  </li>
+  <li>Type <code>YES</code>, press Enter and wait until it finishes.</li>
+  <li>Reopen Smart Track and pass one product to confirm that the picture appears.</li>
+</ol>
+<ul>
+  <li><b>When moving to D:</b> the FTP account and password stay the same. The last line saying the old password is kept (沿用原来的密码) is normal, and <b>nothing changes in the camera</b>. Once pictures appear, the old <code>C:\SmartTrackImages</code> can be deleted.</li>
+  <li>Once the images are on D:, <b>always include</b> <code>-Root D:\SmartTrackImages</code> when running the setup tool again; otherwise the folder moves back to C:.</li>
+  <li>Pictures are deleted once shown, so the folder is normally almost empty. When C: runs short of space, the cause is usually Windows updates or other files.</li>
+  <li>Moving to D: needs version 0.11.1 or later.</li>
+</ul>
+
+<h3>11.6 Live camera image (LIVE VIEW)</h3>
+<ol>
+  <li>Open <b>SETTINGS › CAMERA</b> and look at <i>LIVE VIEW (SICK NOVA)</i> on the right.</li>
+  <li>Click <b>Show live view</b>. The camera's Nova web page appears, at the camera IP entered on this page.</li>
+  <li>Click <b>Hide live view</b> when done; it also closes when you leave the page.</li>
+</ol>
+<ul>
+  <li>Use it to watch the image while adjusting the camera's position, focus or lighting. It is not linked to the pictures on the Console or to the scan results.</li>
+  <li>Changes made in this web page <b>apply to the camera directly</b>. Only engineers should use it, with the factory's approval.</li>
+  <li>Do not leave it open during production; see section 11.4.</li>
+  <li>If nothing appears, check the camera IP on this page and the network cable. The computer needs Microsoft Edge WebView2, which Windows 11 includes.</li>
+</ul>
+
+<h2>12. Tablet: touch keyboard</h2>
+<p>If tapping an input box in Smart Track on a tablet does not bring up the on-screen keyboard, the usual cause is the barcode scanner: Windows treats it as a physical keyboard and stops showing the touch keyboard. Nothing needs to be set in the software; change the Windows setting.</p>
+<table>
+  <tr><th style="width:14%">System</th><th style="width:44%">Where</th><th>Change to</th></tr>
+  <tr><td>Windows 11</td><td>Settings → Time &amp; language → Typing → Touch keyboard</td><td>"Show the touch keyboard": <b>Always</b></td></tr>
+  <tr><td>Windows 10</td><td>Settings → Devices → Typing</td><td>Turn on "Show the touch keyboard when not in tablet mode and there's no keyboard attached"; if it still does not appear, turn on tablet mode</td></tr>
+</table>
+<p>Fallback: put a keyboard button on the taskbar and tap it wherever the keyboard does not appear.</p>
+<ul>
+  <li>Windows 11: Settings → Personalization → Taskbar → System tray icons → <b>Touch keyboard</b>: "Always".</li>
+  <li>Windows 10: long-press an empty part of the taskbar and choose "Show touch keyboard button".</li>
+</ul>
+
+<h2>13. Frequently asked questions</h2>
+<table style="break-inside: auto">
   <tr><th style="width:32%">Problem</th><th>What to do</th></tr>
   <tr><td>START is refused</td><td>Read the reason on screen: no product or batch selected, batch not locked, product has no limits (<i>NO BARCODE PROFILE</i>)</td></tr>
   <tr><td>Scanning a carton shows <i>Wrong barcode</i> or <i>Unknown SAP code</i></td><td>See section 10.2</td></tr>
@@ -245,10 +389,27 @@
   <tr><td>RED shows <code>DISPATCH_FAILED</code></td><td>The reject signal was not sent. Handle the product by hand and check the write conditions listed on SETTINGS › PLC</td></tr>
   <tr><td><i>REJECT OUTPUT BLOCKED</i> appears</td><td>After checking the product and the machine, click <b>Resume Reject output…</b> on the Console</td></tr>
   <tr><td>Camera cannot connect</td><td>Check the IP and port in SETTINGS › CAMERA and click <b>Test connection</b>; check the network cable and camera power</td></tr>
+  <tr><td>The Console often shows <i>Image #N not received</i> (no picture)</td><td>
+    <ol>
+      <li>Close Smart Track (it deletes pictures once shown), trigger the camera a few times and look for <code>nova_im_…</code> files in the image folder.</li>
+      <li>No files: check Image Collection in Nova: the FTP server IP is this computer's IP, the account and password, the camera is in Run mode, and all pictures are uploaded. If the camera's IP changed, run the setup tool again with <code>-CameraIp</code> as in section 11.5.</li>
+      <li>Files are in a subfolder, or not named <code>nova_im_number</code>: Output folder must be empty and Filename must be <code>nova_im_{{ImageNumber}}</code>.</li>
+    </ol></td></tr>
+  <tr><td>Only NO_READ scans have no picture</td><td>Nova uploads only some pictures; change it to all (section 11.2)</td></tr>
+  <tr><td>The camera image receiver setup window stands still, with "Select" before the title</td><td>The window was clicked and the program paused. Press Esc or long-press inside the window and it continues. See section 11.2</td></tr>
+  <tr><td>The camera image receiver setup asks for a restart every time</td><td>
+    <ol>
+      <li>Restart with <b>Start → Power → Restart</b>; shutting down and powering on does not count.</li>
+      <li>Open <b>Settings → Windows Update</b>. If it says "Restart required", choose "Update and restart" first (no network needed) and let the update finish.</li>
+      <li>If it still fails: press Win + R, type <code>optionalfeatures</code> and press Enter. Expand <i>Internet Information Services</i>, tick <i>FTP Server</i> (with <i>FTP Service</i> and <i>FTP Extensibility</i>) and <i>Web Management Tools → IIS Management Console</i>, click OK, restart when asked, then run the setup tool again. If an error code appears, photograph it and send it to the supplier.</li>
+    </ol></td></tr>
+  <tr><td>FTP password forgotten</td><td>Run the setup tool with <code>-ResetPassword</code> as in section 11.5 and enter the new password in the camera</td></tr>
+  <tr><td>Drive C: is short of space</td><td>The image folder can be moved to D:; see section 11.5</td></tr>
+  <tr><td>No keyboard appears when tapping an input box on a tablet</td><td>See section 12</td></tr>
   <tr><td>Message that the database service is not running</td><td>Restart the computer; if that does not help, the computer administrator checks the service SmartTrackV2-PostgreSQL</td></tr>
   <tr><td>Message "already initialized by another Windows account"</td><td>Log in with the Windows account used for the first setup</td></tr>
   <tr><td>Need help from the supplier</td><td>In SETTINGS › DIAGNOSTICS click <b>Export diagnostics…</b> and send the ZIP file to the supplier</td></tr>
-  <tr><td>Upgrade / uninstall</td><td>Upgrade: run the new (no-login edition) installer; data and settings are kept. Uninstall: Control Panel → Programs → Smart Track V2; the database files stay in <code>C:\ProgramData\SmartTrackV2</code> by default</td></tr>
+  <tr><td>Upgrade / uninstall</td><td>Upgrade: close Smart Track, then run the new (no-login edition) installer; no need to uninstall first, data and settings are kept. Uninstall: Control Panel → Programs → Smart Track V2; the database files stay in <code>C:\ProgramData\SmartTrackV2</code> by default</td></tr>
 </table>
 
 <p class="contact">Supplier contact: ________________________________</p>
