@@ -266,6 +266,8 @@ internal sealed class FolderPreviewPanel : UserControl
                         _pending = copy;
                         _message = job.Message;
                     }
+
+                    ShowPendingNow();
                 }
                 catch
                 {
@@ -285,8 +287,29 @@ internal sealed class FolderPreviewPanel : UserControl
         }
     }
 
+    // A decoded image is shown at once instead of on the next refresh tick; the tick stays as the fallback.
+    private void ShowPendingNow()
+    {
+        try
+        {
+            if (IsHandleCreated && !IsDisposed && !Disposing)
+            {
+                BeginInvoke(new MethodInvoker(RefreshImage));
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            // The handle went away (or the panel was disposed) while closing; nothing is left to show.
+        }
+    }
+
     private void RefreshImage()
     {
+        if (IsDisposed)
+        {
+            return;
+        }
+
         lock (_sync)
         {
             if (_matcher is not null)

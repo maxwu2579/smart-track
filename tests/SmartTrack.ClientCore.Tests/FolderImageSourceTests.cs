@@ -81,6 +81,63 @@ public sealed class FolderImageSourceTests : IDisposable
         Assert.Equal(new byte[] { 1, 2 }, (await seen.Task.WaitAsync(TimeSpan.FromSeconds(8))).Bytes);
     }
 
+    private static byte[] Png() =>
+    [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 7, 7, 7,
+        0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+
+    [Fact]
+    public void Image_end_markers_are_recognised_and_truncated_files_are_not()
+    {
+        var png = Png();
+        Assert.True(ImageFileCheck.LooksComplete("a.PNG", png));
+        Assert.False(ImageFileCheck.LooksComplete("a.png", png[..^1]));
+        Assert.False(ImageFileCheck.LooksComplete("a.jpg", png));
+
+        byte[] jpeg = [0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9];
+        Assert.True(ImageFileCheck.LooksComplete("a.jpeg", jpeg));
+        Assert.False(ImageFileCheck.LooksComplete("a.jpg", jpeg[..^1]));
+
+        var bmp = new byte[20];
+        bmp[0] = (byte)'B'; bmp[1] = (byte)'M'; bmp[2] = 20;
+        Assert.True(ImageFileCheck.LooksComplete("a.bmp", bmp));
+        Assert.False(ImageFileCheck.LooksComplete("a.bmp", bmp[..^1]));
+        Assert.False(ImageFileCheck.LooksComplete("a.bmp", [1, 2, 3]));
+    }
+
+    [Fact]
+    public async Task Complete_image_is_delivered_without_the_stability_wait()
+    {
+        await using var source = new FolderImageSource(Folder, Path.Combine(_root, "app"), Path.Combine(_root, "state"), true);
+        var seen = new TaskCompletionSource<PreviewImage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        source.ImageReceived += image => seen.TrySetResult(image);
+        source.Start();
+        await Task.Delay(300); // let the first, empty pass finish
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        File.WriteAllBytes(Path.Combine(Folder, "nova_im_5.png"), Png());
+        var image = await seen.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        Assert.Equal("nova_im_5.png", image.FileName);
+        Assert.True(clock.Elapsed < FolderImageSource.StableDelay, $"took {clock.ElapsedMilliseconds} ms");
+    }
+
+    [Fact]
+    public async Task Image_is_read_soon_after_the_writer_closes_it_without_a_further_write()
+    {
+        var path = Path.Combine(Folder, "nova_im_6.png");
+        var writer = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read);
+        await writer.WriteAsync(Png()); await writer.FlushAsync();
+        await using var source = new FolderImageSource(Folder, Path.Combine(_root, "app"), Path.Combine(_root, "state"), true);
+        var seen = new TaskCompletionSource<PreviewImage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        source.ImageReceived += image => seen.TrySetResult(image);
+        source.Start(); await Task.Delay(400);
+        Assert.False(seen.Task.IsCompleted);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await writer.DisposeAsync();
+        await seen.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        Assert.True(clock.Elapsed < TimeSpan.FromMilliseconds(500), $"took {clock.ElapsedMilliseconds} ms");
+    }
+
     [Fact]
     public async Task Oversize_is_skipped_and_dispose_stops_delivery()
     {

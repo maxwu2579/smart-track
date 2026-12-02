@@ -179,48 +179,76 @@ public sealed class FolderImageSource : IAsyncDisposable
         }
     }
 
-    private async Task<(Stamp Stamp, byte[]? Bytes, string? Problem)> ReadStableAsync(Stamp stamp, CancellationToken token)
+    /// <summary>Pause before a file whose end cannot be recognised is trusted as complete.</summary>
+    public static readonly TimeSpan StableDelay = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>Next folder pass after a file was still being written (instead of the 1 s idle wait).</summary>
+    public static readonly TimeSpan BusyRetryDelay = TimeSpan.FromMilliseconds(40);
+
+    /// <summary>
+    /// Reads a file as soon as it is complete. The share mode refuses the read while any writer (the FTP server)
+    /// still has the file open. A file whose JPEG, PNG or BMP end marker is present is used at once; any other
+    /// file must stay unchanged for <see cref="StableDelay"/>, as before.
+    /// </summary>
+    private async Task<(Stamp Stamp, byte[]? Bytes, string? Problem, bool Busy)> ReadStableAsync(Stamp stamp, CancellationToken token)
     {
         if (stamp.Length > MaxBytes)
         {
-            return (stamp, null, "Image exceeds 20 MB; skipped.");
-        }
-
-        await Task.Delay(200, token).ConfigureAwait(false);
-        if (Inspect(stamp.Path) != stamp)
-        {
-            return (stamp, null, "Image is still being written; waiting.");
+            return (stamp, null, "Image exceeds 20 MB; skipped.", false);
         }
 
         try
         {
-            await using var stream = new FileStream(stamp.Path, FileMode.Open, FileAccess.Read,
-                FileShare.Read, 65536, FileOptions.Asynchronous);
-            if (stream.Length != stamp.Length || stream.Length > MaxBytes)
+            var bytes = await ReadOnceAsync(stamp, token).ConfigureAwait(false);
+            if (bytes is null)
             {
-                return (stamp, null, "Image is still being written; waiting.");
+                return (stamp, null, "Image is still being written; waiting.", true);
             }
 
-            var bytes = new byte[(int)stream.Length];
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(5));
-            await stream.ReadExactlyAsync(bytes, timeout.Token).ConfigureAwait(false);
+            if (ImageFileCheck.LooksComplete(stamp.Path, bytes))
+            {
+                return (stamp, bytes, null, false);
+            }
+
+            await Task.Delay(StableDelay, token).ConfigureAwait(false);
             return Inspect(stamp.Path) == stamp
-                ? (stamp, bytes, null)
-                : (stamp, null, "Image changed during reading; waiting.");
+                ? (stamp, bytes, null, false)
+                : (stamp, null, "Image is still being written; waiting.", true);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            return (stamp, null, "Image read timed out.");
+            return (stamp, null, "Image read timed out.", false);
         }
         catch (IOException)
         {
-            return (stamp, null, "Image is unavailable; waiting.");
+            return (stamp, null, "Image is unavailable; waiting.", true);
         }
         catch (UnauthorizedAccessException)
         {
-            return (stamp, null, "Image cannot be read.");
+            return (stamp, null, "Image cannot be read.", false);
         }
+    }
+
+    /// <summary>The file's bytes, or null when it changed since <paramref name="stamp"/> was taken.</summary>
+    private static async Task<byte[]?> ReadOnceAsync(Stamp stamp, CancellationToken token)
+    {
+        if (Inspect(stamp.Path) != stamp)
+        {
+            return null;
+        }
+
+        await using var stream = new FileStream(stamp.Path, FileMode.Open, FileAccess.Read,
+            FileShare.Read, 65536, FileOptions.Asynchronous);
+        if (stream.Length != stamp.Length || stream.Length > MaxBytes)
+        {
+            return null;
+        }
+
+        var bytes = new byte[(int)stream.Length];
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        await stream.ReadExactlyAsync(bytes, timeout.Token).ConfigureAwait(false);
+        return Inspect(stamp.Path) == stamp ? bytes : null;
     }
 
     private void RetryDeletes()
@@ -249,6 +277,7 @@ public sealed class FolderImageSource : IAsyncDisposable
             await _start.Task.WaitAsync(token).ConfigureAwait(false);
             while (!token.IsCancellationRequested)
             {
+                var busy = false;
                 try
                 {
                     if (FolderProblem(_folder, "", "") is { } problem)
@@ -299,6 +328,7 @@ public sealed class FolderImageSource : IAsyncDisposable
                         token.ThrowIfCancellationRequested();
                         if (read.Bytes is null)
                         {
+                            busy |= read.Busy;
                             _unreadable.TryAdd(candidate, DateTime.UtcNow);
                             Status(read.Problem ?? "Image unavailable.");
                             if (DateTime.UtcNow - _unreadable[candidate] >= TimeSpan.FromSeconds(60))
@@ -351,7 +381,8 @@ public sealed class FolderImageSource : IAsyncDisposable
                     Status("Image folder unavailable; retrying.");
                 }
 
-                await _wake.WaitAsync(1000, token).ConfigureAwait(false);
+                // The watcher may report the last write before the FTP server closes the file: look again soon.
+                await _wake.WaitAsync(busy ? BusyRetryDelay : TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
