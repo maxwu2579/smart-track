@@ -48,7 +48,14 @@ internal sealed class SettingsView : UserControl
             AutoSize = true, Margin = new Padding(0, 0, 4, 0), Padding = new Padding(16, 0, 16, 0), TouchHeight = 48, UseMnemonic = false,
             AccessibleName = $"Settings: {title}",
         };
-        tab.Click += (_, _) => PageRequested?.Invoke(this, key);
+        tab.Click += (_, _) =>
+        {
+            // The tab shows the choice at once: opening a section can take a moment, and a tab that went back to the
+            // old section meanwhile read as a click that did nothing.
+            Mark(key);
+            _tabs.Update();
+            PageRequested?.Invoke(this, key);
+        };
         _tabs.Controls.Add(tab);
         _sections[key] = (view, tab);
         _visibleTabs.Add(key);
@@ -75,6 +82,15 @@ internal sealed class SettingsView : UserControl
             Current = "";
             foreach (var value in _sections.Values) value.View.Visible = false;
             if (next is not null) Show(next);
+        }
+    }
+
+    /// <summary>Highlights the tab of <paramref name="key"/> only; the shown section does not change.</summary>
+    public void Mark(string key)
+    {
+        foreach (var (name, (_, tab)) in _sections)
+        {
+            tab.Selected = name == key;
         }
     }
 

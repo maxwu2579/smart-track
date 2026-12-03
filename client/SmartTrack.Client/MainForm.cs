@@ -379,14 +379,36 @@ public partial class MainForm : Form
     private async Task ShowPageAsync(string key)
     {
         var generation = ++_navigationGeneration;
+        // The chosen button lights up and the pointer waits at once: building and painting a page can take a moment.
+        var target = _settingsView.Has(key) ? "settings" : key;
+        if (_pages.TryGetValue(target, out var chosen) && chosen.Button is { } pressed)
+        {
+            pressed.Selected = true;
+            pressed.Update();
+        }
+
         try
         {
             await Task.Yield();
             if (_closed || generation != _navigationGeneration) return;
+            Cursor.Current = Cursors.WaitCursor;
             if (!CanOpenPage(key)) { DisplayPage("console"); return; }
             DisplayPage(key);
         }
         catch (OperationCanceledException) when (_closing.IsCancellationRequested) { }
+        finally
+        {
+            if (!_closed && generation == _navigationGeneration)
+            {
+                // Whatever was shown in the end, the buttons say so (also after a refused or superseded choice).
+                foreach (var (name, (_, button)) in _pages)
+                {
+                    if (button is not null) button.Selected = name == _page;
+                }
+
+                _settingsView.Mark(_settingsView.Current);
+            }
+        }
     }
 
     private void DisplayPage(string key)
@@ -638,6 +660,7 @@ public partial class MainForm : Form
 
     protected override async void OnShown(EventArgs e)
     {
+        StartPreparing();
         base.OnShown(e);
         statusTimer.Start();
         await CheckBackendAsync(manual: false);
@@ -655,10 +678,79 @@ public partial class MainForm : Form
         await RunAsync(token => _console.LoadFactoriesAsync(token));
     }
 
+    // --- pages made ready ahead of their first opening ----------------------------------------------------------
+
+    private System.Windows.Forms.Timer? _prepareTimer;
+
+    private void StartPreparing()
+    {
+        // Once the window is up, the pages built on first opening (DeferredPage) are made ready one at a time, so
+        // that opening one later does not hold the window for seconds. Never while production runs or starts: a
+        // page takes up to about a second of this thread.
+        _prepareTimer = new System.Windows.Forms.Timer { Interval = 2000 };
+        _prepareTimer.Tick += (_, _) => PrepareNextPage();
+        _prepareTimer.Start();
+    }
+
+    private void PrepareNextPage()
+    {
+        if (_prepareTimer is null)
+        {
+            return;
+        }
+
+        _prepareTimer.Interval = 400;
+        if (_closed || IsDisposed)
+        {
+            StopPreparing();
+            return;
+        }
+
+        if (!_console.CanEditProfiles)
+        {
+            return; // production runs or starts: try again later
+        }
+
+        var next = Preparable(this).FirstOrDefault(page => !page.Prepared);
+        if (next is null)
+        {
+            StopPreparing();
+            return;
+        }
+
+        next.Prepare();
+    }
+
+    private static IEnumerable<IPreparablePage> Preparable(Control control)
+    {
+        foreach (Control child in control.Controls)
+        {
+            if (child is IPreparablePage page)
+            {
+                yield return page; // a page's own controls hold none
+            }
+            else
+            {
+                foreach (var inner in Preparable(child))
+                {
+                    yield return inner;
+                }
+            }
+        }
+    }
+
+    private void StopPreparing()
+    {
+        _prepareTimer?.Stop();
+        _prepareTimer?.Dispose();
+        _prepareTimer = null;
+    }
+
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         // Cancels an in-flight health check so nothing calls back into a closed window.
         _closed = true;
+        StopPreparing();
         ResetScannerInput();
         _console.Changed -= Console_Changed;
         _link.Changed -= Link_Changed;

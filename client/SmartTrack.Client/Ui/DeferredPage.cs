@@ -11,17 +11,26 @@ public sealed class PageFactory<T>(IServiceProvider services) where T : Control
     public T Create() => services.GetRequiredService<T>();
 }
 
+/// <summary>A page place that can be made ready ahead of its first opening.</summary>
+internal interface IPreparablePage
+{
+    bool Prepared { get; }
+
+    void Prepare();
+}
+
 /// <summary>
 /// The place of a page that is built the first time it is shown. Building every page took most of the start
 /// (about 8 s of 11 on the development computer); the window now opens with the pages it shows first, and the others
 /// are built when they are opened. A page built later catches up with ClientCore when it is shown, as every page
 /// already does after missing changes while hidden (OperatorView.RenderNow).
 /// </summary>
-internal sealed class DeferredPage<T> : Panel where T : Control
+internal sealed class DeferredPage<T> : Panel, IPreparablePage where T : Control
 {
     private readonly Func<T> _create;
     private readonly Action<T>? _built;
     private T? _page;
+    private bool _prepared;
 
     public DeferredPage(Func<T> create, Action<T>? built = null)
     {
@@ -37,6 +46,35 @@ internal sealed class DeferredPage<T> : Panel where T : Control
 
     /// <summary>The page, built now if it was not yet.</summary>
     public T Page => _page ?? Build();
+
+    public bool Prepared => _prepared || IsDisposed;
+
+    /// <summary>
+    /// Builds the page while it is hidden and creates its windows (MainForm does this while the window is idle after it
+    /// opened), so opening it the first time only lays it out and paints it: about 0.5 s instead of up to 3 s on the
+    /// 4K development screen. A page that has its windows renders its changes while hidden, as every page did once it
+    /// had been opened.
+    /// </summary>
+    public void Prepare()
+    {
+        if (Prepared)
+        {
+            return;
+        }
+
+        _ = Page;
+        CreateHandles(this);
+        _prepared = true;
+    }
+
+    private static void CreateHandles(Control control)
+    {
+        _ = control.Handle;
+        foreach (Control child in control.Controls)
+        {
+            CreateHandles(child);
+        }
+    }
 
     protected override void OnVisibleChanged(EventArgs e)
     {
