@@ -59,6 +59,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<StationCredential>();
         services.AddTransient<StationCredentialHandler>();
         services.AddHttpClient<BackendHealthClient>(Configure);
+        services.AddHttpClient<BackendStartupWait>(Configure);
         services.AddHttpClient<FakeScanApiClient>(Configure)
             .AddHttpMessageHandler<StationCredentialHandler>()
             .RedactLoggedHeaders(_ => true);

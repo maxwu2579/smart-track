@@ -3,14 +3,16 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File Start-SmartTrack.ps1 -Kind production
 #
-# 1. applies the packaged migrations (idempotent; the database identity is verified first);
-# 2. starts the backend on 127.0.0.1 only, records it as this launcher's process, waits for health and
-#    database readiness;
-# 3. starts the client in the Production environment with the station API (the client reads its DPAPI
+# 1. starts the client first, in the Production environment with the station API (the client reads its DPAPI
 #    station credential itself) and its own state folder; production always supplies Camera and PLC
 #    startup approvals. Saved settings still decide whether a real device is selected, and every other
-#    PLC write gate remains in force;
-# 4. when the client exits, writes the stop file and waits for
+#    PLC write gate remains in force. Its start screen shows at once and stays until the backend is ready
+#    (SmartTrack__StartupWaitSeconds), so the operator sees the start right after the double-click;
+# 2. meanwhile starts the backend on 127.0.0.1 only (serve --migrate: in that same process it first applies the
+#    packaged migrations, idempotent, after verifying the database identity, so the backend starts once, not twice),
+#    records it as this launcher's process and waits for health and database readiness. If the backend
+#    fails, the client (still on its start screen) is closed and the error is shown;
+# 3. when the client exits, writes the stop file and waits for
 #    the backend to finish its requests and close its database pool. Only the recorded backend process is
 #    ever terminated, and only if it does not stop in time.
 #
@@ -74,6 +76,7 @@ try {
     throw
 }
 $backend = $null
+$process = $null  # the client, once started (closed again if the start fails)
 try {
     $instanceFile = Join-Path $root 'instance.json'
     # Installed computer: the product-managed database of SmartTrackV2-Setup.exe.
@@ -122,29 +125,9 @@ try {
     if ($Kind -eq 'acceptance') { Write-Warn2 'ACCEPTANCE installation: separate database, synthetic (Fake) scans accepted. Not production.' }
     if (Get-OwnedBackend $root) { throw 'The backend of this installation is already running (Stop-SmartTrack.ps1 stops it).' }
 
-    Write-Step 'Applying migrations ...'
-    if ((Invoke-Backend $layout $root @('migrate')) -ne 0) { throw 'Migration refused or failed; nothing was started.' }
-
-    Write-Step "Starting the backend on 127.0.0.1:$port ..."
-    $info = New-CleanStartInfo $layout.BackendExe (@($layout.BackendArgs) + @('--instance-root', $root, 'serve', '--parent-pid', "$PID")) $layout.BackendDir
-    $backend = [System.Diagnostics.Process]::Start($info)
-    Write-Owned $root $backend
-    Write-LauncherLog $root "backend started pid=$($backend.Id)"
-    $deadline = [DateTime]::UtcNow.AddSeconds(40)
-    while (-not (Test-Health $port '/api/v1/health/ready')) {
-        if ($backend.HasExited) {
-            $status = Read-BackendStatus $root
-            throw ("The backend stopped during start-up" + $(if ($status -and $status.reason) { ": $($status.reason)" } else { '.' }))
-        }
-        if ([DateTime]::UtcNow -gt $deadline) { throw 'The backend did not become ready in time.' }
-        Start-Sleep -Milliseconds 300
-    }
-    Write-Ok "Backend ready ($Kind, installation $($instance.installation_id))"
-
-    if ($NoClient) {
-        Write-Ok "Backend running without a client. Stop it with: Stop-SmartTrack.ps1 -Kind $Kind"
-        $backend.WaitForExit()
-    } else {
+    # The client first: its start screen shows at once and waits for the backend's readiness (StartupWaitSeconds)
+    # while the backend starts below.
+    if (-not $NoClient) {
         if (-not (Test-Path -LiteralPath $layout.ClientExe)) { throw 'The client was not found.' }
         $state = Join-Path $root 'client-state'
         $clientArgs = @(); if ($TestBench) { $clientArgs = @('--test-bench') }
@@ -155,6 +138,7 @@ try {
         $client.EnvironmentVariables['SmartTrack__ApiBaseUrl'] = "http://127.0.0.1:$port"
         $client.EnvironmentVariables['SmartTrack__StateDirectory'] = $state
         $client.EnvironmentVariables['SmartTrack__StationCredentialFile'] = Join-Path $state 'station.credential'
+        $client.EnvironmentVariables['SmartTrack__StartupWaitSeconds'] = '80'
         # Production always supplies startup approvals. Acceptance still requires its explicit switches.
         # The saved device modes and every other PLC write gate remain unchanged.
         $cameraApproved = $Kind -eq 'production' -or $ApproveRealCameraConnection
@@ -186,11 +170,43 @@ try {
         Write-Step 'Starting the client ...'
         $process = [System.Diagnostics.Process]::Start($client)
         Write-LauncherLog $root "client started pid=$($process.Id)"
+    }
+
+    # One backend process applies the packaged migrations (serve --migrate), then serves.
+    Write-Step "Starting the backend on 127.0.0.1:$port (applying migrations first) ..."
+    $info = New-CleanStartInfo $layout.BackendExe (@($layout.BackendArgs) + @('--instance-root', $root, 'serve', '--migrate', '--parent-pid', "$PID")) $layout.BackendDir
+    $backend = [System.Diagnostics.Process]::Start($info)
+    Write-Owned $root $backend
+    Write-LauncherLog $root "backend started pid=$($backend.Id)"
+    # 60 s to become ready, counted again while the migrations (and their pre-migration backup) are still running:
+    # they take as long as they take, as the separate migrate step did before.
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    while (-not (Test-Health $port '/api/v1/health/ready')) {
+        if ($backend.HasExited) {
+            $status = Read-BackendStatus $root
+            throw ("The backend stopped during start-up" + $(if ($status -and $status.reason) { ": $($status.reason)" } else { '.' }))
+        }
+        $status = Read-BackendStatus $root
+        if ($status -and $status.state -eq 'migrating') { $deadline = [DateTime]::UtcNow.AddSeconds(60) }
+        if ([DateTime]::UtcNow -gt $deadline) { throw 'The backend did not become ready in time.' }
+        Start-Sleep -Milliseconds 200
+    }
+    Write-LauncherLog $root 'backend ready'
+    Write-Ok "Backend ready ($Kind, installation $($instance.installation_id))"
+
+    if ($NoClient) {
+        Write-Ok "Backend running without a client. Stop it with: Stop-SmartTrack.ps1 -Kind $Kind"
+        $backend.WaitForExit()
+    } else {
         $process.WaitForExit()
         Write-LauncherLog $root "client exited code=$($process.ExitCode)"
         Write-Ok "Client closed (exit code $($process.ExitCode))."
     }
 } catch {
+    # A failed start: the client opened first is still on its start screen (nothing to save); close it before the message.
+    if ($process -and -not $process.HasExited) {
+        try { $process.Kill(); $process.WaitForExit(5000) | Out-Null; Write-LauncherLog $root 'client closed: the start failed' } catch { }
+    }
     if (-not $Gui) { throw }
     Write-LauncherLog $root "start failed: $($_.Exception.Message)"
     Show-SmartTrackError $(if ($_.Exception.Message.StartsWith($WizardText.SetupFailed) -or $_.Exception.Message -eq $WizardText.ServiceDown) { $_.Exception.Message } else { $WizardText.StartFailed + "`r`n" + $_.Exception.Message })

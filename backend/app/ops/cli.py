@@ -336,6 +336,13 @@ def cmd_serve(args: argparse.Namespace) -> None:
     sys.stderr = log
     _write_status(run_dir, "checking")
     try:
+        if args.migrate:
+            # The launcher's start: the packaged migrations first, in this same process (the backend starts once,
+            # not twice), under the same lock and with the same identity checks and pre-migration backup as the
+            # migrate command. The launcher waits without a time limit while the state is "migrating".
+            _write_status(run_dir, "migrating")
+            _migrate(instance, pg_bin=args.pg_bin)
+            _write_status(run_dir, "checking")
         settings, database = _open(instance, require_head=True)
         database.dispose()  # the application builds its own pool
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -349,6 +356,10 @@ def cmd_serve(args: argparse.Namespace) -> None:
     except InstanceRefused as exc:
         _write_status(run_dir, "refused", reason=str(exc))
         _refuse(str(exc))
+    except Exception:
+        # The caller (main) reports it in fixed text; the launcher reads this state instead of "migrating".
+        _write_status(run_dir, "refused", reason="the database could not be prepared (see the backend log)")
+        raise
 
     import uvicorn  # noqa: PLC0415
 
@@ -762,6 +773,8 @@ def main(argv: list[str] | None = None) -> int:
 
     serve = commands.add_parser("serve")
     serve.add_argument("--parent-pid", type=int)
+    serve.add_argument("--migrate", action="store_true", help="apply the packaged migrations first (as the migrate command)")
+    serve.add_argument("--pg-bin", help="with --migrate: absolute PostgreSQL bin directory (auto-detected when omitted)")
     serve.set_defaults(run=cmd_serve)
 
     factory = commands.add_parser("factory-add")

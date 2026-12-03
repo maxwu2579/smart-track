@@ -134,6 +134,19 @@ internal static class Program
                 }
             };
             TaskScheduler.UnobservedTaskException += (_, e) => logger.LogError(e.Exception, "Unobserved background error");
+
+            // Same-machine start: the launcher opened this client while the backend starts. The start screen (its own
+            // thread) stays until the backend is ready, so the window does not open showing the backend unreachable.
+            var startupWait = host.Services.GetRequiredService<IOptions<ClientOptions>>().Value.StartupWaitSeconds;
+            if (startupWait > 0)
+            {
+                var waitStarted = Environment.TickCount64;
+                var ready = Task.Run(() => host.Services.GetRequiredService<BackendStartupWait>()
+                    .WaitAsync(TimeSpan.FromSeconds(startupWait), TimeSpan.FromMilliseconds(150))).GetAwaiter().GetResult();
+                logger.LogInformation("Start wait: backend {State} after {Milliseconds} ms.",
+                    ready ? "ready" : "not ready", Environment.TickCount64 - waitStarted);
+            }
+
             try
             {
                 var mainForm = host.Services.GetRequiredService<MainForm>();

@@ -50,6 +50,11 @@ public sealed class ClientOptionsValidator : IValidateOptions<ClientOptions>
             failures.Add("HttpTimeoutSeconds must be between 1 and 300.");
         }
 
+        if (options.StartupWaitSeconds is < 0 or > 600)
+        {
+            failures.Add("StartupWaitSeconds must be between 0 and 600.");
+        }
+
         if (options.HttpRetryCount is < 0 or > 5)
         {
             failures.Add("HttpRetryCount must be between 0 and 5.");

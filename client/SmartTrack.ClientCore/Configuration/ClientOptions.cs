@@ -16,6 +16,13 @@ public sealed class ClientOptions
     public int HttpTimeoutSeconds { get; set; } = 10;
 
     /// <summary>
+    /// Same-machine start (set by Start-SmartTrack.ps1): the launcher opens the client while the backend is still
+    /// starting, and the client waits up to this many seconds, behind its start screen, for the backend to be ready
+    /// before the main window opens (Api.BackendStartupWait). 0, the default: no wait.
+    /// </summary>
+    public int StartupWaitSeconds { get; set; }
+
+    /// <summary>
     /// Development and test only: the business requests go to the backend's internal, unauthenticated Fake
     /// endpoints. Off unless asked for; refused in Production, and only with a backend on this machine.
     /// It says nothing about the devices: the Camera and PLC modes are separate settings.
