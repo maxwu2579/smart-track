@@ -17,20 +17,22 @@ by Excel; text that Excel could read as a formula (leading = + - @, TAB, CR or L
 quote prefix; characters XML cannot hold are written with the OOXML `_xHHHH_` escape (and a literal
 `_x` sequence is escaped itself; CR too, which XML would turn into LF); a value longer than an
 Excel cell holds is refused, never truncated; Camera Score and Score Threshold are text with their stored scale
-("85.50"); Camera Count and Expected Count are whole numbers; times are UTC text
-`yyyy-MM-dd HH:mm:ss.fff`. Written with openpyxl in write-only mode (P-24): rows stream from the
+("85.50"); Camera Count and Expected Count are whole numbers; times are text
+`yyyy-MM-dd HH:mm:ss.fff` in Singapore time (UTC+08:00, EXCEL_ZONE). Written with openpyxl in write-only mode (P-24): rows stream from the
 database and to a temporary file, so memory does not grow with the row count.
 """
 
 import re
 import tempfile
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from typing import IO
 
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.styles import Font
+from openpyxl.utils import get_column_letter
 from openpyxl.worksheet._write_only import WriteOnlyWorksheet
 from sqlalchemy import func, select, text
 
@@ -48,6 +50,22 @@ TIME_FORMAT = "%Y-%m-%d %H:%M:%S.%f"
 MISSING = "—"
 FETCH_SIZE = 1_000
 EXCEL_CELL_MAX = 32_767
+
+# The History Excel (owner decision, 2026-12-03): times in Singapore time, UTC+08:00 all year (no daylight saving),
+# and no Operator column in this no-login edition, which has no accounts to record. Only this workbook: the automatic
+# SAP CSV exports and the export templates keep their own time zone and columns.
+EXCEL_ZONE = timezone(timedelta(hours=8))
+EXCEL_ZONE_LABEL = "UTC+08:00"
+EXCEL_OPERATOR_COLUMN = False
+# Column widths (Excel character units) by header; a field column gets FIELD_WIDTH.
+_WIDTHS = {
+    "Factory": 12, "Product": 16, "Product Name": 26, "Batch": 16, "Barcode": 22, "Camera Score": 13,
+    "Camera Count": 13, "Score Threshold": 15, "Expected Count": 15, "Profile Version": 14, "Result": 10,
+    "Reasons": 22, "Reject Request Status": 20, "Operator": 14, "Event ID": 38,
+}
+TIME_WIDTH = 25
+FIELD_WIDTH = 18
+FIELDS_WIDTH = 70
 
 CORE_HEADERS = (
     "Recorded (UTC)", "Captured (UTC)", "Factory", "Product", "Product Name", "Batch", "Barcode", "Camera Score",
@@ -121,6 +139,25 @@ def utc_text(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime(TIME_FORMAT)[:-3]
 
 
+def excel_time_text(moment: datetime) -> str:
+    """The History Excel's time: `yyyy-MM-dd HH:mm:ss.fff` in EXCEL_ZONE."""
+    return moment.astimezone(EXCEL_ZONE).strftime(TIME_FORMAT)[:-3]
+
+
+def excel_headers(columns: tuple[HistoryColumn, ...], batch_view: bool, include_operator: bool = False) -> list[str]:
+    headers = header_row(columns, batch_view, include_operator)
+    headers[:2] = [f"Recorded ({EXCEL_ZONE_LABEL})", f"Captured ({EXCEL_ZONE_LABEL})"]
+    return headers
+
+
+def column_width(header: str) -> int:
+    if header.startswith(("Recorded (", "Captured (")):
+        return TIME_WIDTH
+    if header.endswith("fields (CAMERA / FIXED)") or header == "Fields (CAMERA / FIXED)":
+        return FIELDS_WIDTH
+    return _WIDTHS.get(header, FIELD_WIDTH)
+
+
 def aggregate_text(scan: HistoryScan) -> str:
     """`CAMERA: a=1; b=2 | FIXED: c=3`, then the incomplete-traceability marker, as in the History view."""
     parts = []
@@ -182,8 +219,8 @@ def _describe(filters: HistoryFilters) -> list[tuple[str, str]]:
     return [
         ("Batch filter", str(filters.batch_id) if filters.batch_id else "(any Batch)"),
         ("Product filter", str(filters.product_id) if filters.product_id else "(any Product)"),
-        ("Recorded from (UTC)", utc_text(filters.recorded_from) if filters.recorded_from else "(none)"),
-        ("Recorded to (UTC, exclusive)", utc_text(filters.recorded_to) if filters.recorded_to else "(none)"),
+        (f"Recorded from ({EXCEL_ZONE_LABEL})", excel_time_text(filters.recorded_from) if filters.recorded_from else "(none)"),
+        (f"Recorded to ({EXCEL_ZONE_LABEL}, exclusive)", excel_time_text(filters.recorded_to) if filters.recorded_to else "(none)"),
         ("Barcode (exact)", filters.barcode if filters.barcode is not None else "(none)"),
         ("Result", filters.result.value if filters.result else "(any)"),
         ("Reason", filters.reason.value if filters.reason else "(any)"),
@@ -205,7 +242,7 @@ def export_history(database: Database, filters: HistoryFilters, *, limit: int = 
     with database.session() as session:
         session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         session.execute(text("SET TRANSACTION READ ONLY"))
-        include_operator = _include_operator(session, filters)
+        include_operator = EXCEL_OPERATOR_COLUMN and _include_operator(session, filters)
         if filters.product_id is not None and session.get(Product, filters.product_id) is None:
             raise ProductNotFoundError()
         columns: tuple[HistoryColumn, ...] = ()
@@ -223,16 +260,32 @@ def export_history(database: Database, filters: HistoryFilters, *, limit: int = 
         if count > limit:
             raise ExportTooLargeError(count, limit)
 
-        sheet.append([text_cell(sheet, title) for title in header_row(columns, filters.batch_id is not None, include_operator)])
+        headers = excel_headers(columns, filters.batch_id is not None, include_operator)
+        # Readable when opened: widths set, the title row bold and kept in view, filter buttons on it (below).
+        for index, title in enumerate(headers, start=1):
+            sheet.column_dimensions[get_column_letter(index)].width = column_width(title)
+        sheet.freeze_panes = "A2"
+        bold = Font(bold=True)
+        titles = [text_cell(sheet, title) for title in headers]
+        for cell in titles:
+            cell.font = bold
+        sheet.append(titles)
         result = session.execute(query.execution_options(stream_results=True, yield_per=FETCH_SIZE))
         for row in result:
             rows += 1
             if rows > limit:  # cannot happen within one snapshot; never write a partial file regardless
                 raise ExportTooLargeError(rows, limit)
-            sheet.append(scan_row(sheet, history._scan(row, columns), include_operator))
+            scan = history._scan(row, columns)
+            cells = scan_row(sheet, scan, include_operator)
+            cells[:2] = [text_cell(sheet, excel_time_text(scan.recorded_at)), text_cell(sheet, excel_time_text(scan.captured_at))]
+            sheet.append(cells)
+        sheet.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{rows + 1}"
 
+    about.column_dimensions["A"].width = 30
+    about.column_dimensions["B"].width = 60
     about.append([text_cell(about, "Smart Track V2 History export"), text_cell(about, "")])
-    about.append([text_cell(about, "Generated (UTC)"), text_cell(about, utc_text(generated_at))])
+    about.append([text_cell(about, f"Generated ({EXCEL_ZONE_LABEL})"), text_cell(about, excel_time_text(generated_at))])
+    about.append([text_cell(about, "Times"), text_cell(about, f"Singapore time ({EXCEL_ZONE_LABEL})")])
     about.append([text_cell(about, "Rows"), number_cell(about, rows)])
     about.append([text_cell(about, "Row limit"), number_cell(about, limit)])
     about.append([
