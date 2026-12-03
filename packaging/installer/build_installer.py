@@ -108,6 +108,7 @@ def main() -> None:
     with_bom(HERE / "SmartTrackV2.iss", installer / "SmartTrackV2.iss")
     with_bom(HERE / "安装前说明.txt", installer / "安装前说明.txt")
     shutil.copyfile(isl, installer / "ChineseSimplified.isl")
+    shutil.copyfile(HERE.parents[1] / "client/SmartTrack.Client/Assets/app.ico", installer / "SmartTrackV2.ico")  # the AuraPlex triangle on Setup.exe
     subprocess.run([str(iscc), "/Qp", f"/DStaging={work}", f"/DAppVersion={version}", f"/O{out}",
                     str(installer / "SmartTrackV2.iss")], check=True)
     setup = out / "SmartTrackV2-Setup.exe"

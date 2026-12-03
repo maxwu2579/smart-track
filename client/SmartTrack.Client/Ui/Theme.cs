@@ -40,7 +40,7 @@ internal static class Theme
     /// (Windows scales points), so this is 1; it follows the default font only when that is enlarged.
     /// </summary>
     private static readonly float FontScale = Control.DefaultFont.SizeInPoints / 9f;
-    private static readonly string HeadFamily = Installed("Bahnschrift") ? "Bahnschrift" : "Segoe UI";
+    internal static readonly string HeadFamily = Installed("Bahnschrift") ? "Bahnschrift" : "Segoe UI";
     private static readonly string MonoFamily = Installed("Cascadia Mono") ? "Cascadia Mono" : "Consolas";
     private static readonly Dictionary<(string, float, FontStyle), Font> Fonts = [];
 
@@ -59,6 +59,11 @@ internal static class Theme
     public static float Scale(Control control) => control.DeviceDpi / 96f * FontScale;
 
     public static Font Body(float points, FontStyle style = FontStyle.Regular) => Get("Segoe UI", points, style);
+
+    /// <summary>The product name in the top bar: Segoe UI Semibold (Segoe UI Bold where it is missing).</summary>
+    public static Font BrandFont(float points) => SemiboldFamily is { } family ? Get(family, points, FontStyle.Regular) : Get("Segoe UI", points, FontStyle.Bold);
+
+    private static readonly string? SemiboldFamily = Installed("Segoe UI Semibold") ? "Segoe UI Semibold" : null;
 
     public static Font Mono(float points, FontStyle style = FontStyle.Regular) => Get(MonoFamily, points, style);
 

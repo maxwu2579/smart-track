@@ -36,6 +36,7 @@ WizardStyle=modern
 InfoBeforeFile={#Staging}\installer\安装前说明.txt
 UninstallDisplayName=Smart Track V2
 UninstallDisplayIcon={app}\client\SmartTrack.Client.exe
+SetupIconFile={#Staging}\installer\SmartTrackV2.ico
 CloseApplications=yes
 RestartApplications=no
 SetupLogging=yes
@@ -57,7 +58,9 @@ Name: "{autoprograms}\Smart Track V2\Smart Track V2"; Filename: "{sys}\WindowsPo
   Parameters: "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\Start-SmartTrack.ps1"" -Kind production -Gui"; \
   WorkingDir: "{app}"; IconFilename: "{app}\client\SmartTrack.Client.exe"
 Name: "{autoprograms}\Smart Track V2\相机图片接收设置"; Filename: "{app}\camera-ftp\Setup-CameraFtp.cmd"
-Name: "{autoprograms}\Smart Track V2\使用说明"; Filename: "{app}\使用说明.txt"
+Name: "{autoprograms}\Smart Track V2\使用说明"; Filename: "{app}\manual\Smart Track V2 使用说明.pdf"
+Name: "{autoprograms}\Smart Track V2\User Manual (English)"; Filename: "{app}\manual\Smart Track V2 User Manual.pdf"
+Name: "{autoprograms}\Smart Track V2\安装版说明"; Filename: "{app}\使用说明.txt"
 Name: "{autoprograms}\Smart Track V2\卸载 Smart Track V2"; Filename: "{uninstallexe}"
 
 [UninstallRun]

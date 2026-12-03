@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using SmartTrack.Client.Ui;
 using SmartTrack.ClientCore;
 using SmartTrack.ClientCore.Api;
 using SmartTrack.ClientCore.Configuration;
@@ -23,6 +24,8 @@ internal static class Program
             return CollectDiagnostics(args);
         }
         ApplicationConfiguration.Initialize();
+        // The start screen comes first and stays until the main window is up; a start error closes it before its message.
+        var splash = Splash.Show();
 
         IHost host;
         try
@@ -38,6 +41,7 @@ internal static class Program
             var reason = ex is OptionsValidationException validation
                 ? string.Join(Environment.NewLine, validation.Failures)
                 : "The settings files could not be read or contain unknown or malformed values.";
+            splash.Dismiss();
             MessageBox.Show(
                 $"Smart Track V2 cannot start because its configuration is invalid.{Environment.NewLine}{Environment.NewLine}{reason}",
                 Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -53,6 +57,7 @@ internal static class Program
         catch (StationCredentialUnavailableException ex)
         {
             host.Dispose();
+            splash.Dismiss();
             MessageBox.Show(
                 $"Smart Track V2 cannot start.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
                 Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -68,6 +73,7 @@ internal static class Program
         catch (StateDirectoryUnavailableException ex)
         {
             host.Dispose();
+            splash.Dismiss();
             MessageBox.Show(
                 $"Smart Track V2 cannot start.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
                 Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -86,6 +92,7 @@ internal static class Program
             catch (RealPlcOutputUnavailableException ex)
             {
                 host.Dispose();
+                splash.Dismiss();
                 MessageBox.Show(
                     $"Smart Track V2 cannot start.{Environment.NewLine}{Environment.NewLine}{ex.Message}",
                     Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -103,6 +110,7 @@ internal static class Program
             Application.ThreadException += (_, e) =>
             {
                 logger.LogError(e.Exception, "Unhandled UI error");
+                splash.Dismiss();
                 MessageBox.Show(
                     "An unexpected error occurred. Details were written to the local log.",
                     Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -128,10 +136,13 @@ internal static class Program
             TaskScheduler.UnobservedTaskException += (_, e) => logger.LogError(e.Exception, "Unobserved background error");
             try
             {
-                Application.Run(host.Services.GetRequiredService<MainForm>());
+                var mainForm = host.Services.GetRequiredService<MainForm>();
+                mainForm.Shown += (_, _) => splash.Finish();
+                Application.Run(mainForm);
             }
             finally
             {
+                splash.Dismiss();
                 logger.LogInformation("Client stopped. Version={Version} Bits={Bits}", typeof(Program).Assembly.GetName().Version, Environment.Is64BitProcess ? 64 : 32);
             }
         }

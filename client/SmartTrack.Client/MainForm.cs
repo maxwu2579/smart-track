@@ -63,11 +63,13 @@ public partial class MainForm : Form
 
     // --- shell ------------------------------------------------------------------------------------
     private readonly TableLayoutPanel _top = new() { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 7, RowCount = 1, BackColor = Theme.Top, Padding = new Padding(0) };
-    private readonly Label _brand = new() { AutoSize = true, Text = "⚡ SMART TRACK V2", ForeColor = Theme.Ink, Font = Theme.Head(12f, FontStyle.Bold), Anchor = AnchorStyles.Left, Margin = new Padding(14, 0, 14, 0) };
+    private readonly BrandLabel _brand = new() { Text = "Smart Track", Suffix = "V2", ForeColor = Theme.Ink, Font = Theme.BrandFont(15f), SuffixFont = Theme.Body(10.5f), Anchor = AnchorStyles.Left, Margin = new Padding(14, 0, 14, 0) };
     private readonly FlowLayoutPanel _nav = new() { AutoSize = true, WrapContents = false, Margin = new Padding(0), BackColor = Theme.Top, Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Bottom };
     private readonly FlowLayoutPanel _badges = new() { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 8, 0), Anchor = AnchorStyles.Right, BackColor = Theme.Top };
     private readonly Chip _cameraBadge = new(9f);
     private readonly DarkButton _factoryButton = new("FACTORY ▾", ButtonKind.Neutral, 10f) { AutoSize = true, Anchor = AnchorStyles.Right, Margin = new Padding(0, 6, 10, 6) };
+    private readonly DarkButton _helpButton = new("HELP ▾", ButtonKind.Neutral, 10f) { AutoSize = true, Anchor = AnchorStyles.Right, Margin = new Padding(0, 6, 10, 6) };
+    private readonly ContextMenuStrip _helpMenu = new() { Renderer = new ToolStripProfessionalRenderer(new DarkMenuColours()), ShowImageMargin = false };
     private readonly Label _clock = new() { AutoSize = true, ForeColor = Theme.Ink, Font = Theme.Head(15f, FontStyle.Bold), Anchor = AnchorStyles.Right, Margin = new Padding(0, 0, 14, 0) };
     private readonly Label _notice = new() { Dock = DockStyle.Top, AutoSize = true, Visible = false, Font = Theme.Body(9.5f, FontStyle.Bold), Padding = new Padding(14, 6, 14, 6) };
     private readonly Panel _content = new() { Dock = DockStyle.Fill, BackColor = Theme.Bg };
@@ -140,6 +142,8 @@ public partial class MainForm : Form
         _mxAvailable = _plcStatus.RealPlc && mxComponent.IsAvailable(out _);
         _testEntry = launch?.TestBench == true;
         InitializeComponent();
+        // The AuraPlex triangle (the program icon) in the title bar and on the taskbar.
+        Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? Application.ExecutablePath) ?? Icon;
         KeyPreview = true;
         KeyPress += MainForm_KeyPress;
         _scannerTimer = new System.Windows.Forms.Timer(components!) { Interval = 10 };
@@ -290,6 +294,10 @@ public partial class MainForm : Form
         _top.Controls.Add(_clock, 6, 0);
         _factoryButton.Click += (_, _) => ShowFactoryMenu();
         _factoryButton.AccessibleName = "Factory";
+        _top.Controls.Add(_helpButton, 5, 0);
+        _helpButton.Click += (_, _) => ShowHelpMenu();
+        _helpButton.AccessibleName = "Help";
+        _tips.SetToolTip(_helpButton, "User manual (PDF) / 使用说明");
 
         _rail.ColumnCount = 11;
         for (var i = 0; i < 11; i++)
@@ -432,7 +440,7 @@ public partial class MainForm : Form
         }
         var buttons = _pages.Where(p => p.Value.Button is not null && CanOpenPage(p.Key))
             .Select(p => (p.Key, Button: p.Value.Button!)).ToList();
-        var space = ClientSize.Width - Wide(_brand) - Wide(_badges) - Wide(_factoryButton)
+        var space = ClientSize.Width - Wide(_brand) - Wide(_badges) - Wide(_factoryButton) - Wide(_helpButton)
             - (_clock.Visible ? Wide(_clock) : 0) - 12;
         _navHidden.Clear();
         if (buttons.Sum(b => Wide(b.Button)) > space)
@@ -557,7 +565,10 @@ public partial class MainForm : Form
         // The rail is as tall as a touch button needs; the clock gives way first on very narrow windows (the FAKE badges never do).
         _rail.Height = Theme.Touch(this, 56);
         _clock.Visible = !minimal;
-        _brand.Text = tiny ? "⚡ ST V2" : "⚡ SMART TRACK V2";
+        // "Smart Track" with a smaller grey "V2" behind the company mark (the ⚡ only when no mark is built in).
+        _brand.Text = _brand.HasMark ? "Smart Track" : "⚡ Smart Track";
+        _brand.Font = Theme.BrandFont(tiny ? 12f : compact ? 13.5f : 15f);
+        _brand.SuffixFont = Theme.Body(tiny ? 8.5f : compact ? 9.5f : 10.5f);
         _brand.Margin = new Padding(compact ? 8 : 14, 0, compact ? 6 : 14, 0);
         foreach (var (_, button) in _pages.Values)
         {
@@ -1007,6 +1018,40 @@ public partial class MainForm : Form
             : _console.ReloadListsAsync(token));
         _factoryMenu.Items.Add(reload);
         _factoryMenu.Show(_factoryButton, new Point(0, _factoryButton.Height));
+    }
+
+    /// <summary>HELP: the user manual in Chinese or English, installed with the program (no internet needed).</summary>
+    private void ShowHelpMenu()
+    {
+        _helpMenu.Items.Clear();
+        foreach (var (title, file) in UserManual.Files)
+        {
+            var item = new ToolStripMenuItem(title) { Font = Theme.Head(11f), Padding = new Padding(4, 8, 4, 8), ForeColor = Theme.Ink };
+            item.Click += (_, _) => OpenManual(file);
+            _helpMenu.Items.Add(item);
+        }
+
+        _helpMenu.Show(_helpButton, new Point(0, _helpButton.Height));
+    }
+
+    private void OpenManual(string file)
+    {
+        var path = UserManual.PathOf(file);
+        if (!File.Exists(path))
+        {
+            ShowNotice($"The user manual is not installed on this computer ({path}).", Tone.Bad);
+            return;
+        }
+
+        try
+        {
+            // Opens in the computer's PDF viewer (Microsoft Edge when nothing else is set).
+            using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            ShowNotice($"The user manual could not be opened: {ex.Message}", Tone.Bad);
+        }
     }
 
     private async Task RunAsync(Func<CancellationToken, Task<ConsoleResult>> action)

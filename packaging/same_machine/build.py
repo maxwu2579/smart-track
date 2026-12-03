@@ -24,7 +24,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 LAUNCHER = REPO / "deploy" / "same-machine"
-VERSION = "0.11.1-nl"  # nl: the no-login edition (branch edition/no-login)
+VERSION = "0.11.2-nl"  # nl: the no-login edition (branch edition/no-login)
 
 # Alembic reads compiled migrations only (no migration source in the package).
 ALEMBIC_INI = """[alembic]
@@ -117,7 +117,8 @@ def main() -> None:
     env = dict(os.environ, DOTNET_ROOT=str(REPO / ".dotnet"))
     run(REPO / ".dotnet/dotnet.exe", "publish", REPO / "client/SmartTrack.Client/SmartTrack.Client.csproj",
         "-c", "Release", "-r", "win-x86", "--self-contained", "true", "-nologo",
-        "-p:DebugType=None", "-p:DebugSymbols=false", "-o", out / "client", env=env)
+        "-p:DebugType=None", "-p:DebugSymbols=false", f"-p:InformationalVersion={VERSION}",  # shown on the start screen
+        "-o", out / "client", env=env)
     for path in (out / "client").glob("appsettings.*.json"):
         path.unlink()  # Development settings never ship; the launcher sets the station API per installation.
 
@@ -131,6 +132,11 @@ def main() -> None:
             "if errorlevel 1 pause\r\n", encoding="ascii")
     shutil.copyfile(HERE / "README_ZH.md", out / "README_ZH.md")
     shutil.copyfile(REPO / "docs/operations/现场出问题时如何发送诊断包.md", out / "现场出问题时如何发送诊断包.md")
+    # The user manuals, opened from HELP in the client (Ui\Brand.cs, UserManual: same names) and from the Start menu.
+    manual_out = out / "manual"
+    manual_out.mkdir(exist_ok=True)
+    shutil.copyfile(REPO / "docs/说明书/2_客户使用说明_中文.pdf", manual_out / "Smart Track V2 使用说明.pdf")
+    shutil.copyfile(REPO / "docs/说明书/2_User_Manual_EN.pdf", manual_out / "Smart Track V2 User Manual.pdf")
     camera_ftp_out = out / "camera-ftp"
     camera_ftp_out.mkdir(exist_ok=True)
     for name in ("Setup-CameraFtp.cmd", "Setup-CameraFtp.ps1", "README_ZH.txt"):
