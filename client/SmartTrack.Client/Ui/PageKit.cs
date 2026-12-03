@@ -532,6 +532,7 @@ internal sealed class TopAndFill : Panel
 internal sealed class PageColumn : TableLayoutPanel
 {
     private bool _finished;
+    private bool _suspended;
 
     public PageColumn(bool scroll = true)
     {
@@ -549,6 +550,10 @@ internal sealed class PageColumn : TableLayoutPanel
         }
 
         Resize += (_, _) => PageKit.WrapLabels(this);
+        // No layout while the page fills the column: every control added to a section inside it used to lay out the
+        // whole column again (nested auto-sized tables), which took up to 2 s per page. One layout at Finish().
+        SuspendLayout();
+        _suspended = true;
     }
 
     public T Add<T>(T control) where T : Control
@@ -577,6 +582,24 @@ internal sealed class PageColumn : TableLayoutPanel
             _finished = true;
             RowStyles.Add(new RowStyle(SizeType.AutoSize));
             RowCount++;
+        }
+
+        Resume();
+    }
+
+    // A column whose page did not call Finish() is laid out all the same once it gets its window.
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        Resume();
+        base.OnHandleCreated(e);
+    }
+
+    private void Resume()
+    {
+        if (_suspended)
+        {
+            _suspended = false;
+            ResumeLayout(true);
         }
     }
 }

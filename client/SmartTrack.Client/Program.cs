@@ -135,21 +135,31 @@ internal static class Program
             };
             TaskScheduler.UnobservedTaskException += (_, e) => logger.LogError(e.Exception, "Unobserved background error");
 
-            // Same-machine start: the launcher opened this client while the backend starts. The start screen (its own
-            // thread) stays until the backend is ready, so the window does not open showing the backend unreachable.
+            // Same-machine start: the launcher opened this client while the backend starts. The window is built meanwhile
+            // (it asks nothing of the backend before it is shown); the start screen (its own thread) stays until the
+            // backend is ready too, so the window does not open showing the backend unreachable.
             var startupWait = host.Services.GetRequiredService<IOptions<ClientOptions>>().Value.StartupWaitSeconds;
-            if (startupWait > 0)
-            {
-                var waitStarted = Environment.TickCount64;
-                var ready = Task.Run(() => host.Services.GetRequiredService<BackendStartupWait>()
-                    .WaitAsync(TimeSpan.FromSeconds(startupWait), TimeSpan.FromMilliseconds(150))).GetAwaiter().GetResult();
-                logger.LogInformation("Start wait: backend {State} after {Milliseconds} ms.",
-                    ready ? "ready" : "not ready", Environment.TickCount64 - waitStarted);
-            }
+            var started = Environment.TickCount64;
+            var backendReady = startupWait > 0
+                ? Task.Run(() => host.Services.GetRequiredService<BackendStartupWait>()
+                    .WaitAsync(TimeSpan.FromSeconds(startupWait), TimeSpan.FromMilliseconds(150)))
+                : null;
 
             try
             {
                 var mainForm = host.Services.GetRequiredService<MainForm>();
+                var built = Environment.TickCount64 - started;
+                if (backendReady is not null)
+                {
+                    var ready = backendReady.GetAwaiter().GetResult();
+                    logger.LogInformation("Start: window built in {Built} ms; backend {State} after {Waited} ms.",
+                        built, ready ? "ready" : "not ready", Environment.TickCount64 - started);
+                }
+                else
+                {
+                    logger.LogInformation("Start: window built in {Built} ms.", built);
+                }
+
                 mainForm.Shown += (_, _) => splash.Finish();
                 Application.Run(mainForm);
             }
@@ -237,6 +247,8 @@ internal static class Program
         builder.Services.AddTransient<SapMappingsView>();
         builder.Services.AddTransient<ProductionDataView>();
         builder.Services.AddTransient<CameraSettingsView>();
+        // The pages MainForm builds when they are first opened (Ui.DeferredPage).
+        builder.Services.AddTransient(typeof(PageFactory<>));
         builder.Services.AddTransient<MainForm>();
         return builder.Build();
     }

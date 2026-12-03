@@ -516,6 +516,7 @@ public sealed class HistoryView : OperatorView
         top.Add(filters);
         top.Add(_stateLabel);
         top.Add(PageKit.HideWhenEmpty(_exportStateLabel));
+        top.Finish(); // laid out once, now (PageColumn); the extra auto-sized row is empty and takes no height
 
         var list = new Card("Recorded scans (read only; newest first)");
         // The line above the list already counts the scans and says newest first.

@@ -17,7 +17,9 @@ namespace SmartTrack.Client;
 /// output, interlock, History, local log, last fault; what does not fit is listed under STATUS). Presentation only:
 /// everything else is asked of ClientCore. The Maintenance and Test Bench is not part of this window: it is reached only
 /// through the separate test entry (started with --test-bench, see <see cref="ClientLaunch"/>).
-/// Every page is created once and only shown or hidden, so moving between pages subscribes nothing again.
+/// Every page is created once and only shown or hidden, so moving between pages subscribes nothing again. The pages the
+/// window does not show first are created when they are first opened (<see cref="DeferredPage{T}"/>): creating every
+/// page took most of the start.
 /// </summary>
 public partial class MainForm : Form
 {
@@ -27,7 +29,7 @@ public partial class MainForm : Form
     private readonly ProductionConsole _console;
     private readonly ProductionConsoleView _consoleView;
     private string? _factoryHint;
-    private readonly ProductProfilesView _profilesView;
+    private readonly DeferredPage<ProductProfilesView> _profilesPage;
     private readonly ScannerInputReader _scannerInputReader;
     private readonly System.Windows.Forms.Timer _scannerTimer;
     private readonly HistoryView _historyView;
@@ -104,11 +106,11 @@ public partial class MainForm : Form
         TimeProvider time,
         ProductionConsole console,
         ProductionConsoleView consoleView,
-        ProductProfilesView profilesView,
-        BatchesView batchesView,
-        FixedFieldsView fixedFieldsView,
+        PageFactory<ProductProfilesView> profilesView,
+        PageFactory<BatchesView> batchesView,
+        PageFactory<FixedFieldsView> fixedFieldsView,
         HistoryView historyView,
-        CameraSettingsView cameraSettingsView,
+        PageFactory<CameraSettingsView> cameraSettingsView,
         RejectInterlock interlock,
         IOptions<PlcOptions> plcOptions,
         IMxComponentSessionFactory mxComponent,
@@ -118,12 +120,12 @@ public partial class MainForm : Form
         CameraFeed? cameraFeed = null,
         Microsoft.Extensions.Logging.ILogger<MainForm>? logger = null,
         IOptions<CameraOptions>? cameraOptions = null,
-        ExportTemplatesView? exportTemplatesView = null,
+        PageFactory<ExportTemplatesView>? exportTemplatesView = null,
         CameraLineLog? cameraLineLog = null,
-        AuditLogView? auditLogView = null,
+        PageFactory<AuditLogView>? auditLogView = null,
         AuditReporter? auditReporter = null,
-        SapMappingsView? sapMappingsView = null,
-        ProductionDataView? productionDataView = null)
+        PageFactory<SapMappingsView>? sapMappingsView = null,
+        PageFactory<ProductionDataView>? productionDataView = null)
     {
         _healthClient = healthClient;
         _logStatus = logStatus;
@@ -131,7 +133,7 @@ public partial class MainForm : Form
         _time = time;
         _console = console;
         _consoleView = consoleView;
-        _profilesView = profilesView;
+        _profilesPage = new(profilesView.Create);
         _scannerInputReader = new ScannerInputReader(time.TimestampFrequency);
         _historyView = historyView;
         _options = options.Value;
@@ -158,20 +160,23 @@ public partial class MainForm : Form
         BuildShell();
 
         AddPage("console", "CONSOLE", consoleView);
-        AddPage("profiles", "PROFILES", profilesView);
-        AddPage("batches", "BATCHES", batchesView);
+        AddPage("profiles", "PROFILES", _profilesPage);
+        AddPage("batches", "BATCHES", new DeferredPage<BatchesView>(batchesView.Create,
+            batches => batches.OpenConsoleRequested += (_, _) => ShowPage("console")));
         AddPage("history", "HISTORY", historyView);
         // Settings: one top-bar page; its sections are reached by their keys too (the rail opens them directly).
         _settingsView.PageRequested += (_, key) => ShowPage(key);
-        cameraSettingsView.BindPermission(() => _options.BusinessApiEnabled);
+        var cameraPage = new DeferredPage<CameraSettingsView>(cameraSettingsView.Create,
+            camera => camera.BindPermission(() => _options.BusinessApiEnabled));
         _systemView.BindPermission(() => _options.BusinessApiEnabled);
-        _refreshDevicePermissions = () => { cameraSettingsView.RefreshPermission(); _systemView.RefreshFieldSettings(); _systemView.RefreshManualTest(); };
-        _settingsView.Add("camera", "CAMERA", cameraSettingsView);
+        // A Camera page not built yet takes the permission when it is built.
+        _refreshDevicePermissions = () => { cameraPage.Built?.RefreshPermission(); _systemView.RefreshFieldSettings(); _systemView.RefreshManualTest(); };
+        _settingsView.Add("camera", "CAMERA", cameraPage);
         _settingsView.Add("system", "PLC", _systemView);
-        _settingsView.Add("fixed", "FIXED FIELDS", fixedFieldsView);
+        _settingsView.Add("fixed", "FIXED FIELDS", new DeferredPage<FixedFieldsView>(fixedFieldsView.Create));
         if (auditLogView is not null)
         {
-            _settingsView.Add("audit", "AUDIT LOG", auditLogView);
+            _settingsView.Add("audit", "AUDIT LOG", new DeferredPage<AuditLogView>(auditLogView.Create));
         }
         if (auditReporter is not null)
         {
@@ -181,15 +186,15 @@ public partial class MainForm : Form
         _settingsView.Add("diagnostics", "DIAGNOSTICS", _diagnosticsView);
         if (exportTemplatesView is not null)
         {
-            _settingsView.Add("export-templates", "EXPORT TEMPLATES", exportTemplatesView);
+            _settingsView.Add("export-templates", "EXPORT TEMPLATES", new DeferredPage<ExportTemplatesView>(exportTemplatesView.Create));
         }
         if (sapMappingsView is not null)
         {
-            _settingsView.Add("sap-mappings", "SAP MAPPINGS", sapMappingsView);
+            _settingsView.Add("sap-mappings", "SAP MAPPINGS", new DeferredPage<SapMappingsView>(sapMappingsView.Create));
         }
         if (productionDataView is not null)
         {
-            _settingsView.Add("production-data", "PRODUCTION DATA", productionDataView);
+            _settingsView.Add("production-data", "PRODUCTION DATA", new DeferredPage<ProductionDataView>(productionDataView.Create));
         }
         AddPage("settings", "SETTINGS", _settingsView);
         if (_testEntry)
@@ -198,7 +203,6 @@ public partial class MainForm : Form
         }
 
         _systemView.OpenConsoleRequested += (_, _) => ShowPage("console");
-        batchesView.OpenConsoleRequested += (_, _) => ShowPage("console");
         _diagnosticsView.CheckBackendRequested += async (_, _) => await CheckBackendAsync(manual: true);
         var diagnosticsState = string.IsNullOrEmpty(_options.StateDirectory) ? ProfileSaveGuard.DefaultDirectory : _options.StateDirectory;
         var installation = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
@@ -255,7 +259,7 @@ public partial class MainForm : Form
         await ShowPageAsync("profiles");
         if (_page == "profiles" && CanOpenPage("profiles"))
         {
-            _profilesView.PrepareCreateProduct(code);
+            _profilesPage.Page.PrepareCreateProduct(code);
         }
     }
 
@@ -554,7 +558,9 @@ public partial class MainForm : Form
     {
         base.OnResize(e);
         var k = Theme.Scale(this);
-        if (k <= 0 || _pages.Count == 0)
+        // Not while closing: the last size change comes while the window is destroyed, when its tool tips can no longer
+        // be set (a NullReferenceException in ToolTip, reported as an unexpected error).
+        if (k <= 0 || _pages.Count == 0 || _closed || IsDisposed || Disposing)
         {
             return;
         }
