@@ -194,29 +194,98 @@ internal interface IActUtlType64
 }
 
 /// <summary>
+/// MX Component's 32-bit control (ActUtlType.dll, ProgID ActUtlType.ActUtlType, in-process): the one the installed
+/// client uses, since the package is 32-bit. Its dual interface IActUtlType, in vtable order from its type library
+/// (checked on MX Component 5.002C, 2026-12-04). The members between Close and ReadDeviceBlock2, and the write after
+/// it, are placeholders that keep the order and are never called.
+/// </summary>
+[ComImport, Guid("f4a6601a-130d-4fee-b4cd-7facae1011c6"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+internal interface IActUtlType32
+{
+    [PreserveSig] int GetActLogicalStationNumber(out int value);
+    [PreserveSig] int SetActLogicalStationNumber(int value);
+    [PreserveSig] int Open(out int returnCode);
+    [PreserveSig] int Close(out int returnCode);
+    void NotUsedGetCpuType();
+    void NotUsedSetCpuStatus();
+    void NotUsedReadDeviceBlock();
+    void NotUsedWriteDeviceBlock();
+    void NotUsedReadDeviceRandom();
+    void NotUsedWriteDeviceRandom();
+    void NotUsedReadBuffer();
+    void NotUsedWriteBuffer();
+    void NotUsedGetClockData();
+    void NotUsedSetClockData();
+    void NotUsedSetDevice();
+    void NotUsedGetDevice();
+    void NotUsedCheckDeviceString();
+    void NotUsedEntryDeviceStatus();
+    void NotUsedFreeDeviceStatus();
+    void NotUsedGetActPassword();
+    void NotUsedSetActPassword();
+    [PreserveSig] int ReadDeviceBlock2([MarshalAs(UnmanagedType.BStr)] string device, int size,
+        [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] short[] data, out int returnCode);
+    void NotUsedWriteDeviceBlock2();
+    [PreserveSig] int ReadDeviceRandom2([MarshalAs(UnmanagedType.BStr)] string devices, int size,
+        [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] short[] data, out int returnCode);
+}
+
+/// <summary>The reading calls of either control; each returns the HRESULT and gives the MX Component code.</summary>
+internal sealed class MxReadControl
+{
+    public delegate int Station(int number);
+    public delegate int Call(out int code);
+    public delegate int Read(string devices, int size, short[] data, out int code);
+
+    public required Station SetStation { get; init; }
+    public required Call Open { get; init; }
+    public required Call Close { get; init; }
+    public required Read ReadRandom { get; init; }
+    public required Read ReadBlock { get; init; }
+
+    public static MxReadControl From(object instance) => instance switch
+    {
+        IActUtlType64 x64 => new()
+        {
+            SetStation = x64.SetActLogicalStationNumber, Open = x64.Open, Close = x64.Close,
+            ReadRandom = x64.ReadDeviceRandom2, ReadBlock = x64.ReadDeviceBlock2,
+        },
+        IActUtlType32 x86 => new()
+        {
+            SetStation = x86.SetActLogicalStationNumber, Open = x86.Open, Close = x86.Close,
+            ReadRandom = x86.ReadDeviceRandom2, ReadBlock = x86.ReadDeviceBlock2,
+        },
+        _ => throw new InvalidCastException("Not an MX Component ActUtlType control."),
+    };
+}
+
+/// <summary>
 /// Reads the PLC through MX Component, the logical station set up in its Communication Setup Utility: D registers in
-/// one ReadDeviceRandom2 call, bit devices (M, X, Y) as 16-bit blocks with ReadDeviceBlock2. Its own control on its
-/// own STA thread, never the Reject driver's. Opens on the first read and again after a failure. Never writes.
-/// **Not yet tried against the machine** (on this PC without a PLC: Open answers 0xF0000002, station not set up).
+/// one ReadDeviceRandom2 call, bit devices (M, X, Y) as 16-bit blocks with ReadDeviceBlock2. Uses the 32-bit control
+/// in a 32-bit process (the installed client) and the 64-bit one in a 64-bit process. Its own control on its own STA
+/// thread, never the Reject driver's. Opens on the first read and again after a failure. Never writes.
+/// Tried on 2026-12-04 against a bench FX5U-32M (both bitnesses); not yet against the labeller itself.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class MxComponentMachineReader(int logicalStationNumber) : IMachineWordReader
 {
     public const string ProgId64 = "ActUtlType64.ActUtlWrap";
+    public const string ProgId32 = "ActUtlType.ActUtlType";
+
+    private static string ProgId => Environment.Is64BitProcess ? ProgId64 : ProgId32;
 
     private readonly StaComWorker _sta = new("MachineReader");
     private object? _instance;
-    private IActUtlType64? _control;
+    private MxReadControl? _control;
 
     public string Source => $"MX Component, logical station {logicalStationNumber}";
 
     public bool IsSimulated => false;
 
-    /// <summary>Why MX Component cannot be used by this 64-bit program, or null when it can.</summary>
+    /// <summary>Why MX Component cannot be used by this program (its bitness decides which control), or null when it can.</summary>
     public static string? Unavailable() =>
-        !Environment.Is64BitProcess ? "The Machine page needs the 64-bit Smart Track client."
-        : Type.GetTypeFromProgID(ProgId64, throwOnError: false) is null
-            ? "MX Component 5 (64-bit, ActUtlType64) is not installed on this PC."
+        Type.GetTypeFromProgID(ProgId, throwOnError: false) is null
+            ? $"MX Component ({(Environment.Is64BitProcess ? "64" : "32")}-bit control {ProgId}) is not installed on this PC."
             : null;
 
     public Task<IReadOnlyDictionary<string, short>> ReadAsync(IReadOnlyList<string> devices, CancellationToken cancellationToken) =>
@@ -229,7 +298,7 @@ public sealed class MxComponentMachineReader(int logicalStationNumber) : IMachin
             if (registers.Count > 0)
             {
                 var data = new short[registers.Count];
-                Check(control.ReadDeviceRandom2(string.Join('\n', registers), registers.Count, data, out var code), code, registers[0]);
+                Check(control.ReadRandom(string.Join('\n', registers), registers.Count, data, out var code), code, registers[0]);
                 for (var i = 0; i < registers.Count; i++)
                 {
                     words[registers[i]] = data[i];
@@ -239,7 +308,7 @@ public sealed class MxComponentMachineReader(int logicalStationNumber) : IMachin
             foreach (var device in devices.Where(device => !device.StartsWith('D')))
             {
                 var data = new short[1];
-                Check(control.ReadDeviceBlock2(device, 1, data, out var code), code, device);
+                Check(control.ReadBlock(device, 1, data, out var code), code, device);
                 words[device] = data[0];
             }
 
@@ -257,7 +326,7 @@ public sealed class MxComponentMachineReader(int logicalStationNumber) : IMachin
         }
     }
 
-    private IActUtlType64 Open()
+    private MxReadControl Open()
     {
         if (_control is { } open)
         {
@@ -272,15 +341,25 @@ public sealed class MxComponentMachineReader(int logicalStationNumber) : IMachin
         object instance;
         try
         {
-            instance = Activator.CreateInstance(Type.GetTypeFromProgID(ProgId64, throwOnError: true)!)!;
+            instance = Activator.CreateInstance(Type.GetTypeFromProgID(ProgId, throwOnError: true)!)!;
         }
         catch (Exception exception) when (exception is COMException or InvalidCastException or TypeLoadException or UnauthorizedAccessException)
         {
             throw new MachineReadException("MX Component could not be started for the Machine page.");
         }
 
-        var control = (IActUtlType64)instance;
-        var hresult = control.SetActLogicalStationNumber(logicalStationNumber);
+        MxReadControl control;
+        try
+        {
+            control = MxReadControl.From(instance);
+        }
+        catch (InvalidCastException)
+        {
+            Marshal.FinalReleaseComObject(instance);
+            throw new MachineReadException("This MX Component version is not supported by the Machine page.");
+        }
+
+        var hresult = control.SetStation(logicalStationNumber);
         var code = 0;
         var opened = hresult == 0 ? control.Open(out code) : hresult;
         if (opened != 0 || code != 0)

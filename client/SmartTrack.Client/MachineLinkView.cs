@@ -67,7 +67,7 @@ public sealed class MachineLinkView : OperatorView
         _current.Text = $"In use: {_monitor.Source}";
         _current.ForeColor = _monitor.IsSimulated ? Theme.WarnText : Theme.GoodText;
         var unavailable = MxComponentMachineReader.Unavailable();
-        _mxStatus.Text = unavailable ?? "MX Component 5 (64-bit) is installed on this PC.";
+        _mxStatus.Text = unavailable ?? $"MX Component is installed on this PC ({(Environment.Is64BitProcess ? "64" : "32")}-bit control).";
         _mxStatus.ForeColor = unavailable is null ? Theme.Ink2 : Theme.WarnText;
         UpdateActions();
     }
@@ -130,7 +130,7 @@ public sealed class MachineLinkView : OperatorView
 
         _busy = true;
         UpdateActions();
-        Say(null, options.UsesMxComponent ? "Connecting to the PLC… (this can take up to about 20 seconds)" : "Testing…");
+        Say(null, options.UsesMxComponent ? "Connecting to the PLC… (if it does not answer, this waits for the Time out set for the station in the Communication Setup Utility)" : "Testing…");
         try
         {
             var (ok, message) = await _monitor.TestAsync(options, CancellationToken.None);
