@@ -93,7 +93,8 @@ def export_template(database, filters, template_id, file_format, *, limit=standa
             if file_format == "xlsx":
                 workbook = Workbook(write_only=True)
                 sheet = workbook.create_sheet("History")
-                sheet.append([standard.text_cell(sheet, c["header"]) for c in columns])
+                # Readable when opened, as the Standard workbook: fitted widths, the title row bold and kept in view, filters.
+                fitted = standard.FittedSheet(sheet, [c["header"] for c in columns])
             else:
                 writer_stream = io.TextIOWrapper(target, encoding="utf-8-sig", newline="")
                 csv_writer = csv.writer(writer_stream, quoting=csv.QUOTE_ALL, lineterminator="\r\n")
@@ -111,11 +112,14 @@ def export_template(database, filters, template_id, file_format, *, limit=standa
                     if (column["source"] == "batch" or ":" in column["source"]) and value == "":
                         blanks[index]["blank"] += 1
                 if file_format == "xlsx":
-                    sheet.append([standard.number_cell(sheet, value) if column["source"] in NUMERIC_SOURCES else standard.text_cell(sheet, value) for column, value in zip(columns, cells, strict=True)])
+                    fitted.append([standard.number_cell(sheet, value) if column["source"] in NUMERIC_SOURCES else standard.text_cell(sheet, value) for column, value in zip(columns, cells, strict=True)])
                 else:
                     csv_writer.writerow([csv_text(value) for value in cells])
             if file_format == "xlsx":
+                fitted.close()
                 about = workbook.create_sheet("Export")
+                about.column_dimensions["A"].width = 36
+                about.column_dimensions["B"].width = 60
                 metadata = [
                     ("Smart Track V2 History export", ""), ("Generated (UTC)", standard.utc_text(generated_at)),
                     ("Rows", rows), ("Row limit", limit), ("Pinned field columns", "Template-selected columns"),

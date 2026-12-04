@@ -24,6 +24,7 @@ database and to a temporary file, so memory does not grow with the row count.
 
 import re
 import tempfile
+import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 from typing import IO
@@ -57,15 +58,10 @@ EXCEL_CELL_MAX = 32_767
 EXCEL_ZONE = timezone(timedelta(hours=8))
 EXCEL_ZONE_LABEL = "UTC+08:00"
 EXCEL_OPERATOR_COLUMN = False
-# Column widths (Excel character units) by header; a field column gets FIELD_WIDTH.
-_WIDTHS = {
-    "Factory": 12, "Product": 16, "Product Name": 26, "Batch": 16, "Barcode": 22, "Camera Score": 13,
-    "Camera Count": 13, "Score Threshold": 15, "Expected Count": 15, "Profile Version": 14, "Result": 10,
-    "Reasons": 22, "Reject Request Status": 20, "Operator": 14, "Event ID": 38,
-}
-TIME_WIDTH = 25
-FIELD_WIDTH = 18
-FIELDS_WIDTH = 70
+# Column widths fit the title and the first FIT_ROWS rows, within FIT_MIN..FIT_MAX characters.
+FIT_ROWS = 500
+FIT_MIN = 8
+FIT_MAX = 80
 
 CORE_HEADERS = (
     "Recorded (UTC)", "Captured (UTC)", "Factory", "Product", "Product Name", "Batch", "Barcode", "Camera Score",
@@ -150,12 +146,57 @@ def excel_headers(columns: tuple[HistoryColumn, ...], batch_view: bool, include_
     return headers
 
 
-def column_width(header: str) -> int:
-    if header.startswith(("Recorded (", "Captured (")):
-        return TIME_WIDTH
-    if header.endswith("fields (CAMERA / FIXED)") or header == "Fields (CAMERA / FIXED)":
-        return FIELDS_WIDTH
-    return _WIDTHS.get(header, FIELD_WIDTH)
+def text_width(text: str) -> int:
+    """Excel character units a text needs: wide (CJK) characters count twice."""
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in text)
+
+
+class FittedSheet:
+    """Writes rows to a write-only sheet with column widths that fit its content.
+
+    Excel does not fit columns when a file opens, and a write-only sheet takes its widths before its first row: the
+    first FIT_ROWS rows are held back, the widths are taken from the title and those rows (wide CJK characters count
+    twice), and every later row is written straight away, so memory does not grow with the row count. The title row is
+    bold and kept in view; close() puts filter buttons on it.
+    """
+
+    def __init__(self, sheet: WriteOnlyWorksheet, titles: list[str]) -> None:
+        self.sheet = sheet
+        self.titles = titles
+        self.widths = [text_width(title) + 4 for title in titles]  # bold, and room for the filter button
+        self.held: list[list[WriteOnlyCell]] = []
+        self.rows = 0
+        self.started = False
+
+    def append(self, cells: list[WriteOnlyCell]) -> None:
+        self.rows += 1
+        if self.started:
+            self.sheet.append(cells)
+            return
+        for index, cell in enumerate(cells):
+            self.widths[index] = max(self.widths[index], text_width("" if cell.value is None else str(cell.value)) + 2)
+        self.held.append(cells)
+        if len(self.held) >= FIT_ROWS:
+            self._start()
+
+    def _start(self) -> None:
+        for index, width in enumerate(self.widths, start=1):
+            self.sheet.column_dimensions[get_column_letter(index)].width = min(FIT_MAX, max(FIT_MIN, width))
+        self.sheet.freeze_panes = "A2"
+        bold = Font(bold=True)
+        title = [text_cell(self.sheet, text) for text in self.titles]
+        for cell in title:
+            cell.font = bold
+        self.sheet.append(title)
+        for cells in self.held:
+            self.sheet.append(cells)
+        self.held = []
+        self.started = True
+
+    def close(self) -> None:
+        if not self.started:
+            self._start()
+        self.sheet.auto_filter.ref = f"A1:{get_column_letter(len(self.titles))}{self.rows + 1}"
 
 
 def aggregate_text(scan: HistoryScan) -> str:
@@ -261,15 +302,8 @@ def export_history(database: Database, filters: HistoryFilters, *, limit: int = 
             raise ExportTooLargeError(count, limit)
 
         headers = excel_headers(columns, filters.batch_id is not None, include_operator)
-        # Readable when opened: widths set, the title row bold and kept in view, filter buttons on it (below).
-        for index, title in enumerate(headers, start=1):
-            sheet.column_dimensions[get_column_letter(index)].width = column_width(title)
-        sheet.freeze_panes = "A2"
-        bold = Font(bold=True)
-        titles = [text_cell(sheet, title) for title in headers]
-        for cell in titles:
-            cell.font = bold
-        sheet.append(titles)
+        # Readable when opened: fitted widths, the title row bold and kept in view, filter buttons on it.
+        fitted = FittedSheet(sheet, headers)
         result = session.execute(query.execution_options(stream_results=True, yield_per=FETCH_SIZE))
         for row in result:
             rows += 1
@@ -278,8 +312,8 @@ def export_history(database: Database, filters: HistoryFilters, *, limit: int = 
             scan = history._scan(row, columns)
             cells = scan_row(sheet, scan, include_operator)
             cells[:2] = [text_cell(sheet, excel_time_text(scan.recorded_at)), text_cell(sheet, excel_time_text(scan.captured_at))]
-            sheet.append(cells)
-        sheet.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{rows + 1}"
+            fitted.append(cells)
+        fitted.close()
 
     about.column_dimensions["A"].width = 30
     about.column_dimensions["B"].width = 60
