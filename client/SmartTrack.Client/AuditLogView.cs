@@ -8,12 +8,20 @@ namespace SmartTrack.Client;
 /// <summary>Factory-scoped, read-only audit history.</summary>
 public sealed class AuditLogView : OperatorView
 {
-    private static readonly IReadOnlyList<string> Actions = AuditPresentation.FilterActions;
+    // No-login edition: no accounts, so no login, account, role or operator-recording entries are recorded any more
+    // (older ones are still listed, unfiltered). Times are site time (SiteTime), as the History Excel.
+    private static readonly HashSet<string> AccountActions =
+    [
+        "login", "logout", "login_failed", "login_locked", "user_created", "user_updated", "password_changed",
+        "password_reset", "role_features_changed", "setting_changed",
+    ];
+
+    private static readonly IReadOnlyList<string> Actions = [.. AuditPresentation.FilterActions.Where(action => !AccountActions.Contains(action))];
     private readonly AdminApiClient _api;
     private readonly ProductionConsole _console;
     private readonly ComboBox _action = new DarkCombo { Width = 220 };
-    private readonly CheckBox _fromEnabled = new() { Text = "From (UTC)", AutoSize = true, ForeColor = Theme.Ink };
-    private readonly CheckBox _toEnabled = new() { Text = "To (UTC)", AutoSize = true, ForeColor = Theme.Ink };
+    private readonly CheckBox _fromEnabled = new() { Text = $"From ({SiteTime.Label})", AutoSize = true, ForeColor = Theme.Ink };
+    private readonly CheckBox _toEnabled = new() { Text = $"To ({SiteTime.Label})", AutoSize = true, ForeColor = Theme.Ink };
     private readonly DateTimePicker _from = Picker();
     private readonly DateTimePicker _to = Picker();
     private readonly DarkButton _search = new("Search", ButtonKind.Primary) { AutoSize = true };
@@ -47,10 +55,10 @@ public sealed class AuditLogView : OperatorView
             _action.Items.Add(new ActionChoice(action, AuditPresentation.ActionText(action)));
         }
         _action.SelectedIndex = 0;
-        (_from.Value, _to.Value) = HistoryQuery.DefaultUtcPickerRange(TimeProvider.System.GetUtcNow());
+        (_from.Value, _to.Value) = SiteTime.TodayPickerRange(TimeProvider.System.GetUtcNow());
         _fromEnabled.CheckedChanged += (_, _) => RenderNow();
         _toEnabled.CheckedChanged += (_, _) => RenderNow();
-        _list = NewList(("Time (UTC)", 165), ("Action", 180), ("User", 120), ("Target", 120), ("Details", 480));
+        _list = NewList(($"Time ({SiteTime.Label})", 185), ("Action", 200), ("Details", 665));
         _list.Dock = DockStyle.None;
         _list.Width = 1050;
         _list.Height = 400;
@@ -151,8 +159,8 @@ public sealed class AuditLogView : OperatorView
         !IsDisposed && generation == _generation && _console.Factory?.Id == factory;
 
     private Query ReadQuery() => new(
-        HistoryQuery.UtcBound(_fromEnabled.Checked, _from.Value),
-        HistoryQuery.UtcBound(_toEnabled.Checked, _to.Value),
+        SiteTime.Bound(_fromEnabled.Checked, _from.Value),
+        SiteTime.Bound(_toEnabled.Checked, _to.Value),
         (_action.SelectedItem as ActionChoice)?.Key);
 
     private Task SearchAsync(CancellationToken token) => LoadAsync(ReadQuery(), null, token);
@@ -193,10 +201,8 @@ public sealed class AuditLogView : OperatorView
             }
             foreach (var entry in result.Value.Items)
             {
-                var item = new ListViewItem(HistoryPresentation.Time(entry.OccurredAt));
+                var item = new ListViewItem(SiteTime.Text(entry.OccurredAt));
                 item.SubItems.Add(AuditPresentation.ActionText(entry.Action));
-                item.SubItems.Add(AuditPresentation.UserText(entry));
-                item.SubItems.Add(AuditPresentation.TargetText(entry));
                 item.SubItems.Add(AuditPresentation.Details(entry));
                 _list.Items.Add(item);
             }

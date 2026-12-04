@@ -36,6 +36,9 @@ public sealed class FixedFieldsView : OperatorView
     private readonly TextBox _valueBox = NewBox();
     private readonly Button _addButton = NewButton("Add fixed field", 130);
     private readonly Label _selectedLabel = NewText("Select a fixed field in the list.", 330);
+    // Why the typed name would be refused (FixedFieldAddRules.NameProblem), under the name boxes; empty when it is valid.
+    private readonly Label _nameHint = NewText("", 330, bold: true);
+    private readonly Label _editNameHint = NewText("", 330, bold: true);
     private readonly TextBox _editNameBox = NewBox();
     private readonly TextBox _editValueBox = NewBox();
     private readonly Button _saveButton = NewButton("Save changes", 120);
@@ -210,7 +213,9 @@ public sealed class FixedFieldsView : OperatorView
             var current = Picked;
             var draft = _editor.SelectedDraft;
             _editNameBox.Enabled = _editValueBox.Enabled = editable && current is not null && draft is not null;
-            _saveButton.Enabled = editable && current is not null && draft is not null && _editor.Confirmed;
+            _saveButton.Enabled = editable && current is not null && draft is not null && _editor.Confirmed
+                && FixedFieldAddRules.NameProblem(_editNameBox.Text) is null;
+            ShowNameHints();
             _toggleButton.Enabled = editable && current is not null && draft is not null && _editor.Confirmed;
             UpdateDiscardAction();
             _toggleButton.Text = draft is { Enabled: false } ? "Enable" : "Disable";
@@ -226,7 +231,15 @@ public sealed class FixedFieldsView : OperatorView
     /// <summary>The offered targets of the current Scope (the target box's items).</summary>
     private List<Guid> OfferedTargets() => [.. _targetBox.Items.OfType<Choice>().Select(choice => choice.Id)];
 
-    private void UpdateAddAction() =>
+    private void ShowNameHints()
+    {
+        _nameHint.Text = FixedFieldAddRules.NameProblem(_nameBox.Text) ?? "";
+        _editNameHint.Text = _editor.SelectedDraft is null ? "" : FixedFieldAddRules.NameProblem(_editNameBox.Text) ?? "";
+    }
+
+    private void UpdateAddAction()
+    {
+        ShowNameHints();
         _addButton.Enabled = FixedFieldAddRules.CanAdd(
             _enabled && _editor.CanEdit && !_busy,
             _scopeBox.SelectedItem as string,
@@ -234,6 +247,7 @@ public sealed class FixedFieldsView : OperatorView
             OfferedTargets(),
             _nameBox.Text,
             _valueBox.Text);
+    }
 
     private void FieldPicked()
     {
@@ -284,6 +298,9 @@ public sealed class FixedFieldsView : OperatorView
         }
 
         _editor.UpdateSelectedDraft(_editNameBox.Text, _editValueBox.Text, draft.Enabled);
+        ShowNameHints();
+        _saveButton.Enabled = _enabled && _editor.CanEdit && !_busy && Picked is not null && _editor.Confirmed
+            && FixedFieldAddRules.NameProblem(_editNameBox.Text) is null;
         // Editing a draft raises no change in ClientCore: the Discard state is recomputed here, as typed.
         UpdateDiscardAction();
     }
@@ -438,12 +455,15 @@ public sealed class FixedFieldsView : OperatorView
         var add = right.Add(new Section("Add a fixed field"));
         add.Add(PageKit.Pair(PageKit.Field("Scope", _scopeBox), PageKit.Field("Target", _targetBox)));
         add.Add(PageKit.Pair(PageKit.Field("Field name", _nameBox), PageKit.Field("Fixed value", _valueBox)));
+        _nameHint.ForeColor = _editNameHint.ForeColor = Theme.BadText;
+        add.Add(PageKit.HideWhenEmpty(_nameHint));
         add.Add(PageKit.Note("Name: 1-32 characters; start with an ASCII letter or Chinese character. Use only ASCII letters, digits, Chinese characters, _ - .; no spaces."));
         ((DarkButton)_addButton).Kind = ButtonKind.Primary;
         add.Add(PageKit.Buttons(_addButton));
         var edit = right.Add(new Section("Selected fixed field"));
         edit.Add(_selectedLabel);
         edit.Add(PageKit.Field("Field name", _editNameBox));
+        edit.Add(PageKit.HideWhenEmpty(_editNameHint));
         edit.Add(PageKit.Field("Fixed value", _editValueBox));
         ((DarkButton)_saveButton).Kind = ButtonKind.Primary;
         edit.Add(PageKit.Buttons(_saveButton, _toggleButton, _discardButton));
