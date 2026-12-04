@@ -243,6 +243,27 @@ public sealed class StaComObject : IDisposable
 
     public object? Get(string member) => _sta.Invoke(() => Dispatch(member, BindingFlags.GetProperty, []));
 
+    /// <summary>
+    /// A method call whose argument at <paramref name="referenceIndex"/> is passed by reference (an out value of the
+    /// control); <paramref name="arguments"/> holds the value it returned there afterwards.
+    /// </summary>
+    public object? CallWithReference(string member, object?[] arguments, int referenceIndex) => _sta.Invoke(() =>
+    {
+        var instance = _instance ?? throw new ObjectDisposedException(nameof(StaComObject));
+        var modifier = new ParameterModifier(arguments.Length);
+        modifier[referenceIndex] = true;
+        try
+        {
+            return instance.GetType().InvokeMember(member, BindingFlags.InvokeMethod, binder: null, instance, arguments, [modifier],
+                CultureInfo.InvariantCulture, namedParameters: null);
+        }
+        catch (TargetInvocationException wrapped) when (wrapped.InnerException is not null)
+        {
+            ExceptionDispatchInfo.Capture(wrapped.InnerException).Throw();
+            throw;
+        }
+    });
+
     public void Set(string member, object? value) => _sta.Invoke(() => Dispatch(member, BindingFlags.SetProperty, [value]));
 
     private object? Dispatch(string member, BindingFlags kind, object?[] arguments)

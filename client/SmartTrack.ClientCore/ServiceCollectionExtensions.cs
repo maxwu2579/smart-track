@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using SmartTrack.ClientCore.Api;
 using SmartTrack.ClientCore.Configuration;
 using SmartTrack.ClientCore.Dispatch;
+using SmartTrack.ClientCore.Machine;
 using SmartTrack.ClientCore.Presentation;
 using SmartTrack.ClientCore.Production;
 using SmartTrack.ClientCore.Scanning;
@@ -34,6 +35,10 @@ public static class ServiceCollectionExtensions
                 configuration.GetSection(PlcOptions.SectionName),
                 binder => binder.ErrorOnUnknownConfiguration = true);
         services.AddSingleton<IValidateOptions<PlcOptions>, PlcOptionsValidator>();
+        // The Machine page (the labeller's HMI, read only): simulated values unless "Machine": { "Source": "MxComponent" }.
+        services.AddOptions<MachineOptions>().Bind(configuration.GetSection(MachineOptions.SectionName));
+        services.AddSingleton(provider => new MachineMonitor(MachineMonitor.CreateReader(
+            provider.GetRequiredService<IOptions<MachineOptions>>().Value, provider.GetRequiredService<TimeProvider>())));
         // PLC field settings saved from System & PLC for this installation (driver mode, logical station, M device;
         // ON-only fixed), in the client state folder. Applied once at start-up, before validation; explicit startup
         // values win, and a saved MX Component mode applies only with the separate startup write approval.

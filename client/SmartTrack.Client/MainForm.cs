@@ -125,7 +125,8 @@ public partial class MainForm : Form
         PageFactory<AuditLogView>? auditLogView = null,
         AuditReporter? auditReporter = null,
         PageFactory<SapMappingsView>? sapMappingsView = null,
-        PageFactory<ProductionDataView>? productionDataView = null)
+        PageFactory<ProductionDataView>? productionDataView = null,
+        PageFactory<MachineView>? machineView = null)
     {
         _healthClient = healthClient;
         _logStatus = logStatus;
@@ -160,6 +161,10 @@ public partial class MainForm : Form
         BuildShell();
 
         AddPage("console", "CONSOLE", consoleView);
+        if (machineView is not null)
+        {
+            AddPage("machine", "MACHINE", new DeferredPage<MachineView>(machineView.Create));
+        }
         AddPage("profiles", "PROFILES", _profilesPage);
         AddPage("batches", "BATCHES", new DeferredPage<BatchesView>(batchesView.Create,
             batches => batches.OpenConsoleRequested += (_, _) => ShowPage("console")));
@@ -370,7 +375,7 @@ public partial class MainForm : Form
     /// No-login edition: every page is open. Without a business API (no station credential) only the
     /// Console and the read-only Diagnostics stay open, so support can still check the station.
     /// </summary>
-    private bool CanOpenPage(string key) => _options.BusinessApiEnabled || key is "console" or "settings" or "diagnostics";
+    private bool CanOpenPage(string key) => _options.BusinessApiEnabled || key is "console" or "machine" or "settings" or "diagnostics";
 
     private long _navigationGeneration;
 
