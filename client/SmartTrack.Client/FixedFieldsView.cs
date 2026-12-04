@@ -149,22 +149,48 @@ public sealed class FixedFieldsView : OperatorView
             _readOnlyLabel.Text = _console.CanEditProfiles ? "" : "READ-ONLY: " + FixedFieldEditor.RunningRefusal;
 
             var picked = _editor.SelectedFieldId;
-            var fields = _editor.Fields;
-            _fieldsList.BeginUpdate();
-            _fieldsList.Items.Clear();
-            foreach (var field in fields)
-            {
-                _fieldsList.Items.Add(new ListViewItem(
-                    [field.Scope, TargetText(field), field.Name, field.Value, field.Enabled ? "enabled" : "DISABLED",
-                     field.VersionNumber.ToString(System.Globalization.CultureInfo.InvariantCulture)])
+            var rows = _editor.Fields.Select(field => (
+                field.Id,
+                Texts: new[]
                 {
-                    Tag = field.Id,
-                    Selected = field.Id == picked,
-                    ForeColor = field.Enabled ? Theme.Ink : Theme.Ink3,
-                });
-            }
+                    field.Scope, TargetText(field), field.Name, field.Value, field.Enabled ? "enabled" : "DISABLED",
+                    field.VersionNumber.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                },
+                Fore: field.Enabled ? Theme.Ink : Theme.Ink3)).ToList();
+            // Rebuilt only when what it shows changed. Rebuilding it on every render (every change in ClientCore, and
+            // the click itself) cleared the row under a left click before the list had finished the click (it waits
+            // for the button to come up), so a left click did not select; a right click did.
+            var same = _fieldsList.Items.Count == rows.Count && _fieldsList.Items.Cast<ListViewItem>().Zip(rows).All(pair =>
+                pair.First.Tag is Guid id && id == pair.Second.Id && pair.First.ForeColor == pair.Second.Fore
+                && pair.First.SubItems.Cast<ListViewItem.ListViewSubItem>().Select(cell => cell.Text).SequenceEqual(pair.Second.Texts));
+            if (!same)
+            {
+                _fieldsList.BeginUpdate();
+                _fieldsList.Items.Clear();
+                foreach (var row in rows)
+                {
+                    _fieldsList.Items.Add(new ListViewItem(row.Texts)
+                    {
+                        Tag = row.Id,
+                        Selected = row.Id == picked,
+                        ForeColor = row.Fore,
+                    });
+                }
 
-            _fieldsList.EndUpdate();
+                _fieldsList.EndUpdate();
+            }
+            else if (!_pickPending)
+            {
+                // Same rows: only the selection follows the editor, and not while a click is being applied.
+                foreach (ListViewItem item in _fieldsList.Items)
+                {
+                    var wanted = item.Tag is Guid id && id == picked;
+                    if (item.Selected != wanted)
+                    {
+                        item.Selected = wanted;
+                    }
+                }
+            }
 
             var scope = _scopeBox.SelectedItem as string ?? "FACTORY";
             var choices = scope switch
