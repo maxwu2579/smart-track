@@ -84,10 +84,9 @@ public sealed class MachineView : UserControl
         right.Finish();
 
         Controls.Add(new PageSplit(left, right, 520));
-        if (monitor.IsSimulated)
-        {
-            Controls.Add(_banner);
-        }
+        Controls.Add(_banner);
+        _banner.Visible = monitor.IsSimulated;
+        monitor.SourceChanged += SourceChanged;
         Controls.Add(new PageHeader("Machine", _subtitle));
         _subtitle.Text = $"{FukaMc3.MachineName} · read only · {monitor.Source}";
         VisibleChanged += (_, _) => Follow();
@@ -104,6 +103,21 @@ public sealed class MachineView : UserControl
         }
 
         base.OnLayout(e);
+    }
+
+    // Settings > Machine link changed the source: the banner and the subtitle follow at once.
+    private void SourceChanged(object? sender, EventArgs e)
+    {
+        if (!IsDisposed && IsHandleCreated)
+        {
+            BeginInvoke(() =>
+            {
+                _banner.Visible = _monitor.IsSimulated;
+                Set(_subtitle, $"{FukaMc3.MachineName} · read only · {_monitor.Source}");
+                Set(_error, "");
+                _ = RefreshAsync();
+            });
+        }
     }
 
     private static Label Value(float points = 10.5f) => new() { AutoSize = true, Font = Theme.Body(points, FontStyle.Bold), Text = "—" };
@@ -210,6 +224,7 @@ public sealed class MachineView : UserControl
     {
         if (disposing)
         {
+            _monitor.SourceChanged -= SourceChanged;
             _timer.Dispose();
             _closing?.Cancel();
             _closing?.Dispose();

@@ -126,7 +126,8 @@ public partial class MainForm : Form
         AuditReporter? auditReporter = null,
         PageFactory<SapMappingsView>? sapMappingsView = null,
         PageFactory<ProductionDataView>? productionDataView = null,
-        PageFactory<MachineView>? machineView = null)
+        PageFactory<MachineView>? machineView = null,
+        PageFactory<MachineLinkView>? machineLinkView = null)
     {
         _healthClient = healthClient;
         _logStatus = logStatus;
@@ -187,6 +188,10 @@ public partial class MainForm : Form
         {
             // Saved PLC settings are reported by name (never by value) to the audit log.
             _systemView.BindAudit(auditReporter);
+        }
+        if (machineLinkView is not null)
+        {
+            _settingsView.Add("machine-link", "MACHINE LINK", new DeferredPage<MachineLinkView>(machineLinkView.Create));
         }
         _settingsView.Add("diagnostics", "DIAGNOSTICS", _diagnosticsView);
         if (exportTemplatesView is not null)
@@ -375,7 +380,7 @@ public partial class MainForm : Form
     /// No-login edition: every page is open. Without a business API (no station credential) only the
     /// Console and the read-only Diagnostics stay open, so support can still check the station.
     /// </summary>
-    private bool CanOpenPage(string key) => _options.BusinessApiEnabled || key is "console" or "machine" or "settings" or "diagnostics";
+    private bool CanOpenPage(string key) => _options.BusinessApiEnabled || key is "console" or "machine" or "machine-link" or "settings" or "diagnostics";
 
     private long _navigationGeneration;
 
