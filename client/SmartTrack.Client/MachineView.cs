@@ -1,13 +1,17 @@
 using Microsoft.Extensions.Options;
 using SmartTrack.Client.Ui;
+using SmartTrack.ClientCore.Api;
 using SmartTrack.ClientCore.History;
 using SmartTrack.ClientCore.Machine;
+using SmartTrack.ClientCore.Production;
 
 namespace SmartTrack.Client;
 
 /// <summary>
-/// The Machine page (step 1 of moving the HMI into Smart Track): what the labeller's HMI shows, read from the PLC
-/// about once a second while the page is visible. Read only: nothing on this page writes to the PLC.
+/// The Machine page (moving the HMI into Smart Track): what the labeller's HMI shows, read from the PLC about once a
+/// second while the page is visible, and, when Settings › Machine link allows it, the HMI main screen's operations
+/// (alarm and buzzer reset, LABEL / REJECT / BTJD, NG function, dispense, counter resets). Each operation is confirmed
+/// (except the two resets), sent one at a time, checked on the PLC where it has a visible result, and audited.
 /// </summary>
 public sealed class MachineView : UserControl
 {
@@ -33,18 +37,43 @@ public sealed class MachineView : UserControl
     private readonly LampList _alarms = new(Theme.Red, showDevice: false);
     private readonly LampList _inputs = new(Theme.Pass, showDevice: true);
     private readonly LampList _outputs = new(Theme.Cyan, showDevice: true);
+    private readonly ProductionConsole? _console;
+    private readonly AuditReporter? _audit;
+    private readonly Label _controlNote = new() { AutoSize = true, Font = Theme.Body(10f), UseMnemonic = false };
+    private readonly Label _commandResult = new() { AutoSize = true, Font = Theme.Body(10f, FontStyle.Bold), UseMnemonic = false };
+    private readonly DarkButton _alarmReset = Command("ALARM RESET");
+    private readonly DarkButton _buzzerReset = Command("BUZZER RESET");
+    private readonly DarkButton _dispense = Command("DISPENSE");
+    private readonly DarkButton _label = Command("LABEL");
+    private readonly DarkButton _reject = Command("REJECT");
+    private readonly DarkButton _rejectForced = Command("REJECT FORCED");
+    private readonly DarkButton _btjd = Command("BTJD");
+    private readonly DarkButton _btjdForced = Command("BTJD FORCED");
+    private readonly DarkButton _ng = Command("NG FUNCTION");
+    private readonly DarkButton[] _counterResets;
     private CancellationTokenSource? _closing = new();
+    private MachineStatus? _last;
     private bool _reading;
+    private bool _sending;
 
-    public MachineView(MachineMonitor monitor, IOptions<MachineOptions> options)
+    public MachineView(MachineMonitor monitor, IOptions<MachineOptions> options, ProductionConsole? console = null, AuditReporter? audit = null)
     {
         _monitor = monitor;
+        _console = console;
+        _audit = audit;
+        _counterResets = FukaMc3.CounterNames.Select(name => Command("Reset " + name.ToLowerInvariant())).ToArray();
         BackColor = Theme.Bg;
         ForeColor = Theme.Ink;
         _timer = new System.Windows.Forms.Timer { Interval = Math.Clamp(options.Value.RefreshMilliseconds, 250, 10_000) };
         _timer.Tick += async (_, _) => await RefreshAsync();
 
         var left = new PageColumn();
+        var operate = left.Add(new Section("Operate"));
+        operate.Add(_controlNote);
+        operate.Add(PageKit.Buttons(_alarmReset, _buzzerReset, _dispense));
+        operate.Add(PageKit.Buttons(_label, _reject, _rejectForced));
+        operate.Add(PageKit.Buttons(_btjd, _btjdForced, _ng));
+        operate.Add(_commandResult);
         var status = left.Add(new Section("Machine"));
         var statusValues = status.Add(new KeyValues());
         statusValues.Add("State", _running);
@@ -60,7 +89,7 @@ public sealed class MachineView : UserControl
         {
             counterValues.Add(counterNames[i], _counters[i]);
         }
-        counters.Add(PageKit.Note("Reset the counters on the machine's HMI for now."));
+        counters.Add(PageKit.Buttons(_counterResets));
         var axes = left.Add(new Section("Auto axes"));
         var axisValues = axes.Add(new KeyValues());
         axisValues.Add("All axes", _axesState);
@@ -83,12 +112,39 @@ public sealed class MachineView : UserControl
         outputs.Add(_outputs);
         right.Finish();
 
+        _alarmReset.Click += async (_, _) => await SendAsync(FukaMc3.AlarmReset, null);
+        _buzzerReset.Click += async (_, _) => await SendAsync(FukaMc3.BuzzerReset, null);
+        _dispense.Click += async (_, _) => await SendAsync(FukaMc3.Dispense, "Dispense one label now? The label motor turns.");
+        _label.Click += async (_, _) => await SwitchAsync(FukaMc3.Label, _last?.Switches.Label);
+        _reject.Click += async (_, _) => await SwitchAsync(FukaMc3.Reject, _last?.Switches.Reject);
+        _rejectForced.Click += async (_, _) => await SwitchAsync(FukaMc3.RejectForced, _last?.Switches.RejectForced);
+        _btjd.Click += async (_, _) => await SwitchAsync(FukaMc3.Btjd, _last?.Switches.Btjd);
+        _btjdForced.Click += async (_, _) => await SwitchAsync(FukaMc3.BtjdForced, _last?.Switches.BtjdForced);
+        _ng.Click += async (_, _) =>
+        {
+            if (_last is { } last)
+            {
+                var stop = !last.Switches.NgStopsMachine;
+                await SendAsync(FukaMc3.NgStopsMachine(stop), stop
+                    ? "Change the NG function to STOP THE MACHINE? On a camera NG the machine stops and REJECT is turned off."
+                    : "Change the NG function to REJECT THE PRODUCT? On a camera NG the product is rejected.");
+            }
+        };
+        for (var i = 0; i < _counterResets.Length; i++)
+        {
+            var index = i;
+            _counterResets[i].Click += async (_, _) => await SendAsync(FukaMc3.ResetCounter(index),
+                $"Reset the {FukaMc3.CounterNames[index].ToLowerInvariant()} to 0?"
+                + (_last is { } last ? $" It shows {MachineStatus.Count(CounterValue(last, index))} now." : "") + " This cannot be undone.");
+        }
+
         Controls.Add(new PageSplit(left, right, 520));
         Controls.Add(_banner);
         _banner.Visible = monitor.IsSimulated;
         monitor.SourceChanged += SourceChanged;
         Controls.Add(new PageHeader("Machine", _subtitle));
-        _subtitle.Text = $"{FukaMc3.MachineName} · read only · {monitor.Source}";
+        _subtitle.Text = $"{FukaMc3.MachineName} · {monitor.Source}";
+        UpdateControls();
         VisibleChanged += (_, _) => Follow();
         HandleCreated += (_, _) => Follow();
     }
@@ -113,10 +169,126 @@ public sealed class MachineView : UserControl
             BeginInvoke(() =>
             {
                 _banner.Visible = _monitor.IsSimulated;
-                Set(_subtitle, $"{FukaMc3.MachineName} · read only · {_monitor.Source}");
+                Set(_subtitle, $"{FukaMc3.MachineName} · {_monitor.Source}");
                 Set(_error, "");
+                _last = null;
+                UpdateControls();
                 _ = RefreshAsync();
             });
+        }
+    }
+
+    private static DarkButton Command(string text) => new(text, ButtonKind.Neutral, 10f) { AutoSize = true, TouchHeight = 44 };
+
+    private static long CounterValue(MachineStatus status, int index) => index switch
+    {
+        0 => status.ProductCounter,
+        1 => status.LabelCounter,
+        2 => status.TotalProductCounter,
+        3 => status.TotalLabelCounter,
+        4 => status.SystemProductCounter,
+        _ => status.SystemLabelCounter,
+    };
+
+    private async Task SwitchAsync(Func<bool, MachineCommand> make, bool? now)
+    {
+        if (now is not { } on)
+        {
+            return;
+        }
+
+        var command = make(!on);
+        await SendAsync(command, $"Turn {command.Text}?");
+    }
+
+    private async Task SendAsync(MachineCommand command, string? question)
+    {
+        if (_sending || !_monitor.Options.ControlEnabled || _closing is not { } closing)
+        {
+            return;
+        }
+
+        if (question is not null && MessageBox.Show(this, question, command.Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        {
+            return;
+        }
+
+        _sending = true;
+        UpdateControls();
+        Set(_commandResult, $"{command.Text} — sending…", Theme.Ink2);
+        try
+        {
+            var result = await _monitor.SendAsync(command, closing.Token);
+            if (_console?.Factory is { } factory)
+            {
+                _audit?.ReportMachineCommand(factory.Id, command.Code, result.Ok, _monitor.IsSimulated);
+            }
+
+            if (!IsDisposed)
+            {
+                Set(_commandResult, result.Message, result.Ok ? Theme.GoodText : Theme.BadText);
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            _sending = false;
+            if (!IsDisposed)
+            {
+                UpdateControls();
+                _ = RefreshAsync();
+            }
+        }
+    }
+
+    // Buttons work only when operating is allowed, the last read succeeded and nothing is being sent; switch buttons
+    // show the state the PLC holds.
+    private void UpdateControls()
+    {
+        var allowed = _monitor.Options.ControlEnabled;
+        var ready = allowed && _last is not null && !_sending;
+        Set(_controlNote, !allowed
+            ? "View only. To use these buttons, allow operating the machine in Settings › Machine link."
+            : _last is null ? "Waiting for the PLC: the buttons work once the machine is read."
+            : _monitor.IsSimulated ? "Simulated data: the buttons change only the invented values. Each operation is recorded in the Audit log."
+            : "These buttons write to the machine's PLC, like the HMI. Each operation is recorded in the Audit log.",
+            allowed && !_monitor.IsSimulated ? Theme.WarnText : Theme.Ink2);
+        foreach (var button in new[] { _alarmReset, _buzzerReset, _dispense, _label, _reject, _rejectForced, _btjd, _btjdForced, _ng }.Concat(_counterResets))
+        {
+            if (button.Enabled != ready)
+            {
+                button.Enabled = ready;
+            }
+        }
+
+        var switches = _last?.Switches;
+        Toggle(_label, "LABEL", switches?.Label);
+        Toggle(_reject, "REJECT", switches?.Reject);
+        Toggle(_rejectForced, "REJECT FORCED", switches?.RejectForced);
+        Toggle(_btjd, "BTJD", switches?.Btjd);
+        Toggle(_btjdForced, "BTJD FORCED", switches?.BtjdForced);
+        var ng = switches is null ? "NG FUNCTION" : switches.NgStopsMachine ? "NG: STOP MACHINE" : "NG: REJECT PRODUCT";
+        if (_ng.Text != ng)
+        {
+            _ng.Text = ng;
+        }
+    }
+
+    private static void Toggle(DarkButton button, string name, bool? on)
+    {
+        var text = on is { } value ? $"{name}: {(value ? "ON" : "OFF")}" : name;
+        if (button.Text != text)
+        {
+            button.Text = text;
+        }
+
+        var kind = on == true ? ButtonKind.Start : ButtonKind.Neutral;
+        if (button.Kind != kind)
+        {
+            button.Kind = kind;
         }
     }
 
@@ -154,8 +326,10 @@ public sealed class MachineView : UserControl
             }
 
             Show(status);
+            _last = status;
+            UpdateControls();
             Set(_error, "");
-            Set(_subtitle, $"{FukaMc3.MachineName} · read only · {_monitor.Source} · updated {SiteTime.Text(DateTimeOffset.UtcNow, "HH:mm:ss")}");
+            Set(_subtitle, $"{FukaMc3.MachineName} · {(_monitor.Options.ControlEnabled ? "operating allowed" : "view only")} · {_monitor.Source} · updated {SiteTime.Text(DateTimeOffset.UtcNow, "HH:mm:ss")}");
         }
         catch (MachineReadException exception)
         {
@@ -163,6 +337,8 @@ public sealed class MachineView : UserControl
             {
                 Set(_error, exception.Message);
                 Set(_running, "NO CONNECTION", Theme.BadText);
+                _last = null;
+                UpdateControls();
             }
         }
         catch (OperationCanceledException)

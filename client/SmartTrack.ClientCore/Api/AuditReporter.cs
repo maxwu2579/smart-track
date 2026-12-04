@@ -16,7 +16,8 @@ public sealed class AuditReporter : IDisposable
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
     private static readonly Regex Field = new(@"\A[A-Za-z][A-Za-z0-9_.]{0,63}\z", RegexOptions.CultureInvariant);
     private static readonly Regex TokenLike = new(@"(?<![A-Za-z0-9_-])(?:stv2s_)?[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])", RegexOptions.CultureInvariant);
-    private static readonly HashSet<string> Areas = new(StringComparer.Ordinal) { "camera", "plc", "plc_engineering", "image_preview" };
+    private static readonly HashSet<string> Areas = new(StringComparer.Ordinal) { "camera", "plc", "plc_engineering", "image_preview", "machine" };
+    private static readonly HashSet<string> MachineCommands = new(Machine.FukaMc3.CommandCodes, StringComparer.Ordinal);
     private readonly Channel<Report> _queue = Channel.CreateBounded<Report>(new BoundedChannelOptions(100)
     {
         FullMode = BoundedChannelFullMode.Wait, SingleReader = true, AllowSynchronousContinuations = false,
@@ -100,6 +101,22 @@ public sealed class AuditReporter : IDisposable
             var details = new Dictionary<string, object> { ["area"] = area };
             if (fields.Count > 0) details["fields"] = string.Join(",", fields);
             Enqueue(new(factoryId, action, details));
+        }
+        catch (Exception) { Warn(action, null); }
+    }
+
+    /// <summary>One operation of the Machine page: its fixed code, whether it was done, and whether the values were simulated.</summary>
+    public void ReportMachineCommand(Guid factoryId, string command, bool done, bool simulated)
+    {
+        if (!_enabled) return;
+        const string action = "machine_command";
+        try
+        {
+            if (!MachineCommands.Contains(command)) { Warn(action, null); return; }
+            Enqueue(new(factoryId, action, new Dictionary<string, object>
+            {
+                ["command"] = command, ["result"] = done ? "done" : "failed", ["simulated"] = simulated,
+            }));
         }
         catch (Exception) { Warn(action, null); }
     }

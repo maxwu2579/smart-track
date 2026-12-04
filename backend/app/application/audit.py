@@ -33,7 +33,12 @@ _KEY = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _TOKEN_LIKE = re.compile(r"(?<![A-Za-z0-9_-])(?:stv2s_)?[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")
 # The comma-separated names of the settings that changed, never their values.
 _FIELD_NAMES = re.compile(r"[A-Za-z][A-Za-z0-9_.]{0,63}(?:,[A-Za-z][A-Za-z0-9_.]{0,63})*")
-_SETTING_AREAS = frozenset({"camera", "plc", "plc_engineering", "image_preview"})
+_SETTING_AREAS = frozenset({"camera", "plc", "plc_engineering", "image_preview", "machine"})
+# The Machine page's operations (client FukaMc3.CommandCodes): fixed codes only.
+_MACHINE_COMMANDS = frozenset(
+    ["alarm_reset", "buzzer_reset", "dispense", "ng_stop_machine", "ng_reject_product"]
+    + [f"{name}_{state}" for name in ("label", "reject", "reject_forced", "btjd", "btjd_forced") for state in ("on", "off")]
+    + [f"reset_{name}_counter" for name in ("product", "label", "total_product", "total_label", "system_product", "system_label")])
 
 
 def _code(value: object) -> bool:
@@ -56,6 +61,11 @@ _SCHEMAS: dict[str, dict[str, Callable[[object], bool]]] = {
         "from_product_code": _code, "to_product_code": _code, "batch_code": _code,
         "unlocked": lambda value: type(value) is bool,
     },
+    "machine_command": {
+        "command": lambda value: value in _MACHINE_COMMANDS,
+        "result": lambda value: value in ("done", "failed"),
+        "simulated": lambda value: type(value) is bool,
+    },
     "settings_changed": {
         "area": lambda value: value in _SETTING_AREAS,
         "fields": lambda value: isinstance(value, str) and len(value) <= 300 and _FIELD_NAMES.fullmatch(value) is not None,
@@ -63,6 +73,7 @@ _SCHEMAS: dict[str, dict[str, Callable[[object], bool]]] = {
 }
 _REQUIRED = {
     "settings_changed": frozenset({"area"}),
+    "machine_command": frozenset({"command", "result", "simulated"}),
     "product_switched": frozenset({"from_product_code", "to_product_code"}),
 }
 

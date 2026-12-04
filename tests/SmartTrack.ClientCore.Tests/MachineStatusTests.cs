@@ -58,3 +58,55 @@ public sealed class MachineStatusTests
         Assert.Equal(20, status.Alarms.Count);
     }
 }
+
+public sealed class MachineCommandTests
+{
+    private static MachineMonitor Simulated(bool control) =>
+        new(new SimulatedMachineReader(TimeProvider.System), TimeProvider.System, new MachineOptions { ControlEnabled = control });
+
+    [Fact]
+    public async Task Operating_is_refused_unless_allowed()
+    {
+        using var monitor = Simulated(control: false);
+
+        var result = await monitor.SendAsync(FukaMc3.Label(false), CancellationToken.None);
+
+        Assert.False(result.Ok);
+        Assert.True((await monitor.ReadAsync(CancellationToken.None)).Switches.Label);
+    }
+
+    [Fact]
+    public async Task A_switch_is_written_and_checked()
+    {
+        using var monitor = Simulated(control: true);
+
+        var result = await monitor.SendAsync(FukaMc3.Label(false), CancellationToken.None);
+
+        Assert.True(result.Ok, result.Message);
+        Assert.False((await monitor.ReadAsync(CancellationToken.None)).Switches.Label);
+    }
+
+    [Fact]
+    public async Task A_counter_reset_starts_the_counter_at_zero()
+    {
+        using var monitor = Simulated(control: true);
+
+        var result = await monitor.SendAsync(FukaMc3.ResetCounter(0), CancellationToken.None);
+
+        Assert.True(result.Ok, result.Message);
+        Assert.InRange((await monitor.ReadAsync(CancellationToken.None)).ProductCounter, 0, 2);
+    }
+
+    [Fact]
+    public void Commands_write_the_HMI_addresses()
+    {
+        Assert.Equal("M300", FukaMc3.AlarmReset.PressDevice);
+        Assert.Equal("M301", FukaMc3.BuzzerReset.PressDevice);
+        Assert.Equal("M410", FukaMc3.Dispense.PressDevice);
+        Assert.Equal([("M400", (short)1)], FukaMc3.Label(true).Writes);
+        Assert.Equal([("M431", (short)0)], FukaMc3.RejectForced(false).Writes);
+        Assert.Equal([("M420", (short)1)], FukaMc3.NgStopsMachine(true).Writes);
+        Assert.Equal([("D152", (short)0), ("D153", (short)0)], FukaMc3.ResetCounter(5).Writes);
+        Assert.Equal(21, FukaMc3.CommandCodes.Distinct().Count());
+    }
+}
