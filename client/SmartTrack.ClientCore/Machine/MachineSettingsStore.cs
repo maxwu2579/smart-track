@@ -3,8 +3,8 @@ using System.Text.Json;
 namespace SmartTrack.ClientCore.Machine;
 
 /// <summary>
-/// The Machine connection saved from Settings (source, MX Component logical station, and whether the Machine page may
-/// operate the machine), in the client state folder as machine-settings.json. It replaces the "Machine" startup
+/// The Machine connection saved from Settings (source, MX Component logical station, the machine profile in use, and
+/// whether the Machine page may operate the machine), in the client state folder as machine-settings.json. It replaces the "Machine" startup
 /// configuration when present. A file without the control setting (0.11.12/0.11.13) leaves operating off.
 /// </summary>
 public sealed class MachineSettingsStore(string directory)
@@ -12,7 +12,7 @@ public sealed class MachineSettingsStore(string directory)
     public const string FileName = "machine-settings.json";
     public const int MaxLogicalStation = 1023;
 
-    private sealed record Stored(int Format, string Source, int LogicalStationNumber, bool ControlEnabled = false);
+    private sealed record Stored(int Format, string Source, int LogicalStationNumber, bool ControlEnabled = false, string? ProfileId = null);
 
     public string FilePath { get; } = Path.Combine(directory, FileName);
 
@@ -27,7 +27,7 @@ public sealed class MachineSettingsStore(string directory)
                 return new MachineOptions
                 {
                     Source = stored.Source, LogicalStationNumber = stored.LogicalStationNumber, RefreshMilliseconds = startup.RefreshMilliseconds,
-                    ControlEnabled = stored.ControlEnabled,
+                    ControlEnabled = stored.ControlEnabled, ProfileId = stored.ProfileId ?? "",
                 };
             }
         }
@@ -50,7 +50,7 @@ public sealed class MachineSettingsStore(string directory)
         try
         {
             Directory.CreateDirectory(directory);
-            File.WriteAllText(temporary, JsonSerializer.Serialize(new Stored(1, options.Source, options.LogicalStationNumber, options.ControlEnabled),
+            File.WriteAllText(temporary, JsonSerializer.Serialize(new Stored(1, options.Source, options.LogicalStationNumber, options.ControlEnabled, options.ProfileId),
                 new JsonSerializerOptions { WriteIndented = true }));
             File.Move(temporary, FilePath, overwrite: true);
             return null;

@@ -7,17 +7,24 @@ using SmartTrack.ClientCore.Production;
 namespace SmartTrack.Client;
 
 /// <summary>
-/// Settings > Machine link: where the Machine page reads from (simulated values or the PLC through MX Component),
-/// a connection test, whether the Machine page may operate the machine, and saving. Nothing here writes to the PLC;
-/// the connection test reads only.
+/// Settings › Machine link: where the Machine page reads from (simulated values or the PLC through MX Component),
+/// which machine profile it shows, whether it may operate the machine, a connection test, and a read / write test of
+/// one address. The connection test and Read only read; the write test writes only when operating is allowed, after a
+/// confirmation, and is audited.
 /// </summary>
 public sealed class MachineLinkView : OperatorView
 {
     private const string SimulatedChoice = "Simulated — invented values, no machine connected";
-    private const string MxChoice = "MX Component — read the machine's PLC (read only)";
+    private const string MxChoice = "MX Component — the machine's PLC";
+
+    private sealed record ProfileChoice(MachineProfile Profile)
+    {
+        public override string ToString() => Profile.Name;
+    }
 
     private readonly MachineMonitor _monitor;
     private readonly MachineSettingsStore _store;
+    private readonly MachineProfileStore _profiles;
     private readonly ProductionConsole? _console;
     private readonly AuditReporter? _audit;
     private readonly CheckBox _control = new()
@@ -26,53 +33,85 @@ public sealed class MachineLinkView : OperatorView
         Text = "Allow operating the machine from the MACHINE page", UseMnemonic = false,
     };
     private readonly ComboBox _source = NewCombo();
+    private readonly ComboBox _profile = NewCombo();
     private readonly TextBox _station = NewBox();
     private readonly Label _current = NewText("", 900, bold: true);
     private readonly Label _mxStatus = NewText("", 900);
     private readonly Label _result = NewText("", 900, bold: true);
     private readonly Button _test = NewButton("Test connection");
     private readonly Button _save = NewButton("Save and use");
+    private readonly TextBox _address = NewBox();
+    private readonly TextBox _value = NewBox();
+    private readonly Button _read = NewButton("Read");
+    private readonly Button _write = NewButton("Write");
+    private readonly Button _press = NewButton("Press");
+    private readonly Label _testResult = NewText("", 900, bold: true);
     private bool _busy;
 
-    public MachineLinkView(MachineMonitor monitor, MachineSettingsStore store, ProductionConsole? console = null, AuditReporter? audit = null)
+    public MachineLinkView(MachineMonitor monitor, MachineSettingsStore store, MachineProfileStore profiles, ProductionConsole? console = null,
+        AuditReporter? audit = null)
     {
         _monitor = monitor;
         _store = store;
+        _profiles = profiles;
         _console = console;
         _audit = audit;
         BackColor = Theme.Bg;
         ForeColor = Theme.Ink;
         _source.DropDownStyle = ComboBoxStyle.DropDownList;
         _source.Items.AddRange([SimulatedChoice, MxChoice]);
+        _profile.DropDownStyle = ComboBoxStyle.DropDownList;
+        _profile.Width = Math.Max(_profile.Width, 420);
         ((DarkButton)_save).Kind = ButtonKind.Primary;
 
-        var column = new PageColumn();
-        var link = column.Add(new Section("Data source of the Machine page"));
+        var left = new PageColumn();
+        var link = left.Add(new Section("Data source of the Machine page"));
         link.Add(_current);
         link.Add(PageKit.Field("Source", _source));
         link.Add(PageKit.Field("MX Component logical station", _station));
         link.Add(_mxStatus);
+        link.Add(PageKit.Field("Machine profile (what the page shows; edit profiles in Settings › Machine profiles)", _profile));
         link.Add(_control);
-        link.Add(PageKit.Note("Off: the MACHINE page only shows the machine. On: its buttons write to the PLC, like the HMI's main "
-            + "screen: alarm and buzzer reset, LABEL / REJECT / BTJD, NG function, dispense one label, counter resets. Each operation "
-            + "is recorded in the Audit log. Axes, parameters and recipes stay on the HMI."));
-        link.Add(PageKit.Buttons(_test, _save));
+        link.Add(PageKit.Note("Off: the MACHINE page only shows the machine. On: its switches, buttons, Change… and Reset write to the "
+            + "PLC, like the HMI, and so does the write test below. Each write is recorded in the Audit log."));
+        link.Add(PageKit.Buttons(_test, _save)).WrapContents = false;
         link.Add(_result);
-        link.Add(PageKit.Note("Test connection only reads. Nothing on this page writes to the PLC."));
-        var steps = column.Add(new Section("How to connect at the machine"));
+        link.Add(PageKit.Note("Test connection only reads."));
+
+        var probe = left.Add(new Section("Read / write test"));
+        probe.Add(PageKit.Note("Read any address with the saved connection: D100 (register), D100.3 (bit 3 of D100), M12, X10, Y5. "
+            + "Write a number to a D register or 0 / 1 to an M bit, or Press an M bit (1, held 0.3 s, then 0). Writing needs "
+            + "operating allowed (saved above)."));
+        probe.Add(PageKit.Field("Address", _address));
+        probe.Add(PageKit.Field("Value to write (for Write)", _value));
+        probe.Add(PageKit.Buttons(_read, _write, _press)).WrapContents = false;
+        probe.Add(_testResult);
+        left.Finish();
+
+        var right = new PageColumn();
+        var steps = right.Add(new Section("How to connect at the machine"));
         steps.Add(PageKit.Note("1. Connect this PC with a network cable to the machine's network (the switch of the PLC and the HMI)."));
-        steps.Add(PageKit.Note("2. In MX Component's Communication Setup Utility, add a logical station for the FX5U (Ethernet, the PLC's IP address) and test it there."));
-        steps.Add(PageKit.Note("3. Choose MX Component here, enter that station number, press Test connection, then Save and use."));
-        steps.Add(PageKit.Note("4. Open the MACHINE page and compare it with the HMI: recipe number, counters, alarms."));
-        column.Finish();
-        Controls.Add(column);
-        Controls.Add(new PageHeader("Machine link", PageKit.Note("Where the MACHINE page reads the labeller's values from.")));
+        steps.Add(PageKit.Note("2. In MX Component's Communication Setup Utility, add a logical station for the PLC (Ethernet, the PLC's IP address) and test it there."));
+        steps.Add(PageKit.Note("3. Choose MX Component here, enter that station number and the machine's profile, press Test connection, then Save and use."));
+        steps.Add(PageKit.Note("4. Open the MACHINE page and compare it with the HMI."));
+        var profileHelp = right.Add(new Section("Another kind of machine"));
+        profileHelp.Add(PageKit.Note("Each machine has its own addresses. In Settings › Machine profiles, copy a profile or import one from "
+            + "Excel, list the machine's values, settings, switches, buttons, alarms and lamps with their PLC addresses, save it, "
+            + "then choose it here. Use the read test to find out which address holds what."));
+        right.Finish();
+        Controls.Add(new PageSplit(left, right, 520));
+        Controls.Add(new PageHeader("Machine link", PageKit.Note("Where the MACHINE page reads the machine's values from, and which profile it shows.")));
 
         _source.SelectedIndexChanged += (_, _) => UpdateActions();
         _control.CheckedChanged += (_, _) => UpdateActions();
         _station.TextChanged += (_, _) => UpdateActions();
+        _profile.SelectedIndexChanged += (_, _) => UpdateActions();
+        _address.TextChanged += (_, _) => UpdateActions();
         _test.Click += async (_, _) => await TestAsync();
         _save.Click += (_, _) => Save();
+        _read.Click += async (_, _) => await ReadAsync();
+        _write.Click += async (_, _) => await WriteAsync(press: false);
+        _press.Click += async (_, _) => await WriteAsync(press: true);
         _monitor.SourceChanged += SourceChanged;
         ShowOptions(_monitor.Options);
     }
@@ -81,12 +120,31 @@ public sealed class MachineLinkView : OperatorView
 
     protected override void RenderNow()
     {
-        _current.Text = $"In use: {_monitor.Source}" + (_monitor.Options.ControlEnabled ? " · operating the machine allowed" : " · view only");
+        FillProfiles((_profile.SelectedItem as ProfileChoice)?.Profile.Id ?? _monitor.Profile.Id);
+        _current.Text = $"In use: {_monitor.Source} · {_monitor.Profile.Name}"
+            + (_monitor.Options.ControlEnabled ? " · operating the machine allowed" : " · view only");
         _current.ForeColor = _monitor.IsSimulated ? Theme.WarnText : Theme.GoodText;
         var unavailable = MxComponentMachineReader.Unavailable();
         _mxStatus.Text = unavailable ?? $"MX Component is installed on this PC ({(Environment.Is64BitProcess ? "64" : "32")}-bit control).";
         _mxStatus.ForeColor = unavailable is null ? Theme.Ink2 : Theme.WarnText;
         UpdateActions();
+    }
+
+    // The profile list is read again each time the page is shown: Settings › Machine profiles may have changed it.
+    private void FillProfiles(string selectedId)
+    {
+        var profiles = _profiles.List();
+        var same = _profile.Items.Count == profiles.Count && profiles.Select((profile, i) => (_profile.Items[i] as ProfileChoice)?.Profile == profile).All(x => x);
+        if (!same)
+        {
+            _profile.BeginUpdate();
+            _profile.Items.Clear();
+            _profile.Items.AddRange(profiles.Select(profile => (object)new ProfileChoice(profile)).ToArray());
+            _profile.EndUpdate();
+        }
+
+        var index = profiles.ToList().FindIndex(profile => profile.Id == selectedId);
+        _profile.SelectedIndex = index >= 0 ? index : 0;
     }
 
     private void SourceChanged(object? sender, EventArgs e)
@@ -102,11 +160,12 @@ public sealed class MachineLinkView : OperatorView
         _source.SelectedIndex = options.UsesMxComponent ? 1 : 0;
         _station.Text = options.UsesMxComponent ? options.LogicalStationNumber.ToString(CultureInfo.InvariantCulture) : "";
         _control.Checked = options.ControlEnabled;
+        FillProfiles(_monitor.Profile.Id);
         RenderNow();
     }
 
     // The options typed, or null with the reason shown.
-    private MachineOptions? Typed(bool show)
+    private (MachineOptions Options, MachineProfile Profile)? Typed(bool show)
     {
         var mx = _source.SelectedIndex == 1;
         var station = 0;
@@ -129,60 +188,59 @@ public sealed class MachineLinkView : OperatorView
             return null;
         }
 
-        return new MachineOptions
+        if (_profile.SelectedItem is not ProfileChoice { Profile: var profile })
         {
-            Source = source, LogicalStationNumber = station, RefreshMilliseconds = _monitor.Options.RefreshMilliseconds, ControlEnabled = _control.Checked,
-        };
+            return null;
+        }
+
+        return (new MachineOptions
+        {
+            Source = source, LogicalStationNumber = station, RefreshMilliseconds = _monitor.Options.RefreshMilliseconds,
+            ControlEnabled = _control.Checked, ProfileId = profile.Id,
+        }, profile);
     }
 
     private void UpdateActions()
     {
         _station.Enabled = !_busy && _source.SelectedIndex == 1;
-        _source.Enabled = !_busy;
-        _control.Enabled = !_busy;
+        _source.Enabled = _profile.Enabled = _control.Enabled = !_busy;
         _test.Enabled = _save.Enabled = !_busy && Typed(show: false) is not null;
+        var address = MachineAddress.Parse(_address.Text);
+        _read.Enabled = !_busy && address is not null;
+        _write.Enabled = !_busy && address is not null && _monitor.Options.ControlEnabled;
+        _press.Enabled = !_busy && address is { Kind: 'M' } && _monitor.Options.ControlEnabled;
     }
 
     private async Task TestAsync()
     {
-        if (Typed(show: true) is not { } options)
+        if (Typed(show: true) is not var (options, profile))
         {
             return;
         }
 
-        _busy = true;
-        UpdateActions();
-        Say(null, options.UsesMxComponent ? "Connecting to the PLC… (if it does not answer, this waits for the Time out set for the station in the Communication Setup Utility)" : "Testing…");
-        try
+        await BusyAsync(async () =>
         {
-            var (ok, message) = await _monitor.TestAsync(options, CancellationToken.None);
+            Say(null, options.UsesMxComponent ? "Connecting to the PLC… (if it does not answer, this waits for the Time out set for the station in the Communication Setup Utility)" : "Testing…");
+            var (ok, message) = await _monitor.TestAsync(options, profile, CancellationToken.None);
             if (!IsDisposed)
             {
                 Say(ok, message);
             }
-        }
-        finally
-        {
-            _busy = false;
-            if (!IsDisposed)
-            {
-                UpdateActions();
-            }
-        }
+        });
     }
 
     private void Save()
     {
-        if (Typed(show: true) is not { } options)
+        if (Typed(show: true) is not var (options, profile))
         {
             return;
         }
 
         var previous = _monitor.Options;
         if (options.ControlEnabled && !previous.ControlEnabled && MessageBox.Show(this,
-                "The MACHINE page will be able to operate the machine: reset alarms, turn LABEL / REJECT / BTJD on and off, change "
-                + "the NG function, dispense a label and reset counters.\n\nUse it only when you can see the machine, or know "
-                + "that nobody is working on it. Allow it?",
+                "The MACHINE page will be able to operate the machine: its switches, buttons, Change… and Reset write to the PLC, "
+                + "like the HMI. The write test on this page too.\n\nUse it only when you can see the machine, or know that nobody "
+                + "is working on it. Allow it?",
                 "Allow operating the machine", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
         {
             return;
@@ -194,11 +252,13 @@ public sealed class MachineLinkView : OperatorView
             return;
         }
 
-        _monitor.Use(options);
+        var previousProfile = _monitor.Profile.Id;
+        _monitor.Use(options, profile);
         var fields = new List<string>();
         if (previous.Source != options.Source) fields.Add("Source");
         if (previous.LogicalStationNumber != options.LogicalStationNumber) fields.Add("LogicalStationNumber");
         if (previous.ControlEnabled != options.ControlEnabled) fields.Add("ControlEnabled");
+        if (previousProfile != profile.Id) fields.Add("ProfileId");
         if (fields.Count > 0 && _console?.Factory is { } factory)
         {
             _audit?.ReportSettingsChanged(factory.Id, "machine", fields);
@@ -207,12 +267,115 @@ public sealed class MachineLinkView : OperatorView
         var where = options.UsesMxComponent
             ? $"The MACHINE page now reads the PLC through logical station {options.LogicalStationNumber}"
             : "The MACHINE page shows simulated values";
-        Say(true, $"Saved. {where}; {(options.ControlEnabled ? "its buttons can operate the machine." : "it only shows the machine.")}");
+        Say(true, $"Saved. {where} with \"{profile.Name}\"; {(options.ControlEnabled ? "its buttons can operate the machine." : "it only shows the machine.")}");
+    }
+
+    // --- read / write test (uses the saved connection) -------------------------------------------------------------
+
+    private async Task ReadAsync()
+    {
+        if (MachineAddress.Parse(_address.Text) is not { } address)
+        {
+            return;
+        }
+
+        await BusyAsync(async () =>
+        {
+            Probe(null, $"Reading {address.Text}…");
+            try
+            {
+                var text = await _monitor.ReadAddressAsync(address, CancellationToken.None);
+                Probe(true, text + (_monitor.IsSimulated ? " (simulated data)" : ""));
+            }
+            catch (MachineReadException exception)
+            {
+                Probe(false, exception.Message);
+            }
+        });
+    }
+
+    private async Task WriteAsync(bool press)
+    {
+        if (MachineAddress.Parse(_address.Text) is not { } address)
+        {
+            return;
+        }
+
+        MachineCommand? command;
+        string? problem;
+        if (press)
+        {
+            (command, problem) = MachineCommand.TestPress(address);
+        }
+        else if (!long.TryParse(_value.Text.Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value))
+        {
+            Probe(false, "Enter the value to write: a whole number (for an M bit 0 or 1).");
+            return;
+        }
+        else
+        {
+            (command, problem) = MachineCommand.TestWrite(address, value);
+        }
+
+        if (command is null)
+        {
+            Probe(false, problem ?? "That cannot be written.");
+            return;
+        }
+
+        var where = _monitor.IsSimulated ? "the simulated values (no machine)" : "the machine's PLC";
+        if (MessageBox.Show(this, $"{(press ? $"Press {address.Text}" : $"Write {command.Text}")} to {where}?\n\n"
+                + "Do this only when you know what the address does in the PLC program.",
+                "Write test", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        {
+            return;
+        }
+
+        await BusyAsync(async () =>
+        {
+            Probe(null, $"{command.Text} — sending…");
+            var result = await _monitor.SendAsync(command, CancellationToken.None);
+            if (_console?.Factory is { } factory)
+            {
+                _audit?.ReportMachineWrite(factory.Id, command.Address, command.Operation, command.Value, result.Ok, _monitor.IsSimulated);
+            }
+
+            Probe(result.Ok, result.Message);
+        });
+    }
+
+    private async Task BusyAsync(Func<Task> work)
+    {
+        _busy = true;
+        UpdateActions();
+        try
+        {
+            await work();
+        }
+        finally
+        {
+            _busy = false;
+            if (!IsDisposed)
+            {
+                UpdateActions();
+            }
+        }
     }
 
     private void Say(bool? ok, string text)
     {
         _result.Text = text;
         _result.ForeColor = ok switch { true => Theme.GoodText, false => Theme.BadText, null => Theme.Ink2 };
+    }
+
+    private void Probe(bool? ok, string text)
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        _testResult.Text = text;
+        _testResult.ForeColor = ok switch { true => Theme.GoodText, false => Theme.BadText, null => Theme.Ink2 };
     }
 }

@@ -34,7 +34,9 @@ _TOKEN_LIKE = re.compile(r"(?<![A-Za-z0-9_-])(?:stv2s_)?[A-Za-z0-9_-]{43}(?![A-Z
 # The comma-separated names of the settings that changed, never their values.
 _FIELD_NAMES = re.compile(r"[A-Za-z][A-Za-z0-9_.]{0,63}(?:,[A-Za-z][A-Za-z0-9_.]{0,63})*")
 _SETTING_AREAS = frozenset({"camera", "plc", "plc_engineering", "image_preview", "machine"})
-# The Machine page's operations (client FukaMc3.CommandCodes): fixed codes only.
+# A PLC address of a machine profile row (client MachineAddress.Text): D100, D100.3, M12, X10, Y5.
+_MACHINE_ADDRESS = re.compile(r"^(?:D(?:0|[1-9][0-9]{0,4})(?:\.[0-9A-F])?|M(?:0|[1-9][0-9]{0,4})|[XY](?:0|[1-7][0-7]{0,3}))$")
+# 0.11.14's fixed operations of the FUKA page (still accepted; 0.11.15 reports machine_write instead).
 _MACHINE_COMMANDS = frozenset(
     ["alarm_reset", "buzzer_reset", "dispense", "ng_stop_machine", "ng_reject_product"]
     + [f"{name}_{state}" for name in ("label", "reject", "reject_forced", "btjd", "btjd_forced") for state in ("on", "off")]
@@ -66,6 +68,13 @@ _SCHEMAS: dict[str, dict[str, Callable[[object], bool]]] = {
         "result": lambda value: value in ("done", "failed"),
         "simulated": lambda value: type(value) is bool,
     },
+    "machine_write": {
+        "address": lambda value: isinstance(value, str) and _MACHINE_ADDRESS.fullmatch(value) is not None,
+        "operation": lambda value: value in ("press", "on", "off", "set", "reset", "test_write", "test_press"),
+        "value": lambda value: type(value) is int and -(2**31) <= value < 2**31,
+        "result": lambda value: value in ("done", "failed"),
+        "simulated": lambda value: type(value) is bool,
+    },
     "settings_changed": {
         "area": lambda value: value in _SETTING_AREAS,
         "fields": lambda value: isinstance(value, str) and len(value) <= 300 and _FIELD_NAMES.fullmatch(value) is not None,
@@ -74,6 +83,7 @@ _SCHEMAS: dict[str, dict[str, Callable[[object], bool]]] = {
 _REQUIRED = {
     "settings_changed": frozenset({"area"}),
     "machine_command": frozenset({"command", "result", "simulated"}),
+    "machine_write": frozenset({"address", "operation", "result", "simulated"}),
     "product_switched": frozenset({"from_product_code", "to_product_code"}),
 }
 

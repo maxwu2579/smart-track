@@ -20,10 +20,13 @@ public sealed class MachineOptions
     public int RefreshMilliseconds { get; set; } = 1000;
 
     /// <summary>
-    /// Whether the Machine page may operate the machine (alarm and buzzer reset, LABEL/REJECT/BTJD, NG function,
-    /// dispense, counter resets). Off by default: the page only reads. Set in Settings › Machine link.
+    /// Whether the Machine page may operate the machine (the profile's switches, buttons, settings and resets, and the
+    /// write test). Off by default: the page only reads. Set in Settings › Machine link.
     /// </summary>
     public bool ControlEnabled { get; set; }
+
+    /// <summary>The machine profile in use (its id); the built-in FUKA profile when empty or not found.</summary>
+    public string ProfileId { get; set; } = "";
 
     public bool UsesMxComponent => string.Equals(Source, MxComponent, StringComparison.OrdinalIgnoreCase);
 }
@@ -52,12 +55,16 @@ public interface IMachineWordReader : IDisposable
 /// <summary>The PLC could not be read; the message is fixed text for the operator.</summary>
 public sealed class MachineReadException(string message) : Exception(message);
 
+/// <summary>What happened, in one sentence for the operator.</summary>
+public sealed record MachineCommandResult(MachineCommand Command, bool Ok, string Message);
+
 /// <summary>
-/// Reads the machine and decodes it for the page. The source can be changed while the program runs (Settings,
-/// Machine connection): the next read uses the new one; the old reader is closed in the background, after a read
-/// it may still be doing.
+/// Reads the machine through the profile in use and decodes it for the page. The source and the profile can be
+/// changed while the program runs (Settings › Machine link): the next read uses the new ones; the old reader is closed
+/// in the background, after a read it may still be doing.
 /// </summary>
-public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time = null, MachineOptions? options = null) : IDisposable
+public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time = null, MachineOptions? options = null, MachineProfile? profile = null)
+    : IDisposable
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private IMachineWordReader _reader = reader;
@@ -65,38 +72,49 @@ public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time
     /// <summary>The source in use (for Settings).</summary>
     public MachineOptions Options { get; private set; } = options ?? new MachineOptions();
 
-    /// <summary>Raised on the thread that changed the source.</summary>
+    /// <summary>The profile in use: what the page shows and may operate.</summary>
+    public MachineProfile Profile { get; private set; } = profile ?? BuiltInProfiles.Fuka;
+
+    /// <summary>Raised on the thread that changed the source or the profile.</summary>
     public event EventHandler? SourceChanged;
 
     public string Source => _reader.Source;
 
     public bool IsSimulated => _reader.IsSimulated;
 
-    public async Task<MachineStatus> ReadAsync(CancellationToken cancellationToken) =>
-        FukaMc3.Decode(await _reader.ReadAsync(FukaMc3.Words, cancellationToken).ConfigureAwait(false));
-
-    public void Use(MachineOptions options)
+    public async Task<MachineReading> ReadAsync(CancellationToken cancellationToken)
     {
+        var profile = Profile;
+        return MachineReading.Decode(profile, await _reader.ReadAsync(profile.Words(), cancellationToken).ConfigureAwait(false));
+    }
+
+    public void Use(MachineOptions options, MachineProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
         Options = options;
+        Profile = profile;
         var old = Interlocked.Exchange(ref _reader, CreateReader(options, _time));
         _ = Task.Run(old.Dispose);
         SourceChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
-    /// Connects with <paramref name="options"/> once (its own reader, closed afterwards), reads the recipe number and
-    /// the run state, and says what happened in one sentence for the operator. Reads only.
+    /// Connects with <paramref name="options"/> once (its own reader, closed afterwards), reads every address of
+    /// <paramref name="profile"/>, and says what happened in one sentence for the operator. Reads only.
     /// </summary>
-    public async Task<(bool Ok, string Message)> TestAsync(MachineOptions options, CancellationToken cancellationToken)
+    public async Task<(bool Ok, string Message)> TestAsync(MachineOptions options, MachineProfile profile, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(profile);
         using var reader = CreateReader(options, _time);
         try
         {
-            var words = await reader.ReadAsync(["D250", "M0"], cancellationToken).ConfigureAwait(false);
-            var running = (unchecked((ushort)words["M0"]) & (1 << 12)) != 0;
+            var words = profile.Words();
+            var read = await reader.ReadAsync(words.Count > 0 ? words : ["D0"], cancellationToken).ConfigureAwait(false);
             var prefix = reader.IsSimulated ? "Simulated data works" : "Connected to the PLC";
-            return (true, $"{prefix}: recipe no. {unchecked((ushort)words["D250"])}, machine {(running ? "running" : "stopped")}. "
-                          + "Check that the HMI shows the same recipe number.");
+            var first = words.Count > 0 ? MachineReading.Decode(profile, read).Values.FirstOrDefault(value => !value.Item.IsBit) : null;
+            return (true, $"{prefix}: {words.Count} words of \"{profile.Name}\" read"
+                          + (first is null ? "." : $"; {first.Item.Name} = {first.Text}.")
+                          + " Compare the MACHINE page with the HMI.");
         }
         catch (MachineReadException exception)
         {
@@ -105,10 +123,10 @@ public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time
     }
 
     /// <summary>
-    /// Carries out one operation (<see cref="FukaMc3"/> builds them) and says what happened in one sentence for the
-    /// operator. Refused unless <see cref="MachineOptions.ControlEnabled"/>. One operation at a time. A press is
-    /// written as 1, held <see cref="PressMilliseconds"/> (the HMI's momentary button), then 0; the 0 is written even
-    /// when the 1 failed or the page closed. Afterwards the PLC is read again to check the result where one is expected.
+    /// Carries out one operation and says what happened in one sentence for the operator. Refused unless
+    /// <see cref="MachineOptions.ControlEnabled"/>. One operation at a time. A press is written as 1, held
+    /// <see cref="PressMilliseconds"/> (the HMI's momentary button), then 0; the 0 is written even when the 1 failed or
+    /// the page closed. Afterwards the PLC is read again to check the result where one is expected.
     /// </summary>
     public async Task<MachineCommandResult> SendAsync(MachineCommand command, CancellationToken cancellationToken)
     {
@@ -143,14 +161,13 @@ public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time
                 await reader.WriteAsync(command.Writes, cancellationToken).ConfigureAwait(false);
             }
 
-            if (command.Expect is { } expect)
+            if (command.Expect is { } expect && command.CheckWords.Count > 0)
             {
                 await Task.Delay(CheckDelay, _time, cancellationToken).ConfigureAwait(false);
-                var status = FukaMc3.Decode(await reader.ReadAsync(FukaMc3.Words, cancellationToken).ConfigureAwait(false));
-                if (!expect(status))
+                if (!expect(await reader.ReadAsync(command.CheckWords, cancellationToken).ConfigureAwait(false)))
                 {
-                    return new(command, false, $"{command.Text} — sent, but the PLC does not show the change. Its program may have refused it "
-                        + "(for example a FORCED ON is cleared at power-up, or the NG function turns REJECT off). Check the HMI.");
+                    return new(command, false, $"{command.Text} — sent, but the PLC does not show it. Its program may have changed it "
+                        + "back at once (an interlock, or a value the program writes itself). Check the HMI.");
                 }
             }
 
@@ -168,6 +185,30 @@ public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time
         {
             _commandGate.Release();
         }
+    }
+
+    /// <summary>
+    /// Settings › Machine link's read test: one address read with the reader in use, shown every way it can be read
+    /// (a bit: on/off; a register: 16-bit, and 32-bit and float with the next register). Reads only.
+    /// </summary>
+    public async Task<string> ReadAddressAsync(MachineAddress address, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        if (!address.IsWord)
+        {
+            var word = address.Bit is not null ? address.WordName : address.BlockName;
+            var read = await _reader.ReadAsync([word], cancellationToken).ConfigureAwait(false);
+            return $"{address.Text} = {(((unchecked((ushort)read[word]) >> address.BitInWord) & 1) == 1 ? "ON (1)" : "OFF (0)")}";
+        }
+
+        var words = await _reader.ReadAsync([address.WordName, address.NextWordName], cancellationToken).ConfigureAwait(false);
+        var low = unchecked((ushort)words[address.WordName]);
+        var both = unchecked((int)(low | ((uint)unchecked((ushort)words[address.NextWordName]) << 16)));
+        var single = BitConverter.Int32BitsToSingle(both);
+        return $"{address.Text} = {unchecked((short)low).ToString(System.Globalization.CultureInfo.InvariantCulture)} "
+            + $"(with {address.NextWordName} as 32-bit: {both.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
+            + (float.IsFinite(single) && Math.Abs(single) is > 1e-6f and < 1e9f
+                ? $"; as float: {single.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)})" : ")");
     }
 
     /// <summary>How long a press is held: several PLC scans, like a finger on the HMI button.</summary>
@@ -192,17 +233,17 @@ public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time
 }
 
 /// <summary>
-/// Invented values that change like a running labeller (counters rising, sensors blinking, now and then a
-/// "Top Label Low" alarm), so the page can be seen without a machine. Never connects to anything.
+/// Invented values, so the page can be seen and tried without a machine; never connects to anything. The FUKA
+/// labeller's addresses change like a running machine (counters rising, sensors blinking, now and then a "Top Label
+/// Low" alarm); every other address is 0 until written. Writes are kept: bits and registers then read as written.
 /// </summary>
 public sealed class SimulatedMachineReader(TimeProvider time) : IMachineWordReader
 {
     private readonly DateTimeOffset _start = time.GetUtcNow();
     private readonly object _gate = new();
-    // Switch bits as written (LABEL, REJECT, BTJD on; FORCED ON and the NG stop off), and the counter values a reset
-    // subtracts from.
+    // Bits as written (the FUKA labeller's LABEL, REJECT, BTJD start on), and registers as written.
     private readonly Dictionary<string, bool> _bits = new(StringComparer.Ordinal) { ["M400"] = true, ["M404"] = true, ["M430"] = true };
-    private readonly Dictionary<string, int> _zero = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, short> _registers = new(StringComparer.Ordinal);
     private bool _alarmsCleared;
 
     public string Source => "Simulated data (not connected to the machine)";
@@ -213,94 +254,103 @@ public sealed class SimulatedMachineReader(TimeProvider time) : IMachineWordRead
     {
         var seconds = (time.GetUtcNow() - _start).TotalSeconds;
         var tick = (long)seconds;
-        var words = new Dictionary<string, short>(StringComparer.Ordinal);
-        void Put(string device, int value) => words[device] = unchecked((short)value);
-        void PutDouble(string low, string high, int value)
+        var invented = new Dictionary<string, short>(StringComparer.Ordinal);
+        void Put(string device, int value) => invented[device] = unchecked((short)value);
+        void PutDouble(int low, int value)
         {
-            Put(low, value & 0xFFFF);
-            Put(high, (value >> 16) & 0xFFFF);
+            Put($"D{low}", value & 0xFFFF);
+            Put($"D{low + 1}", (value >> 16) & 0xFFFF);
         }
 
         var products = 1250 + (int)(seconds * 32 / 60);
-        var lowLabel = tick % 40 is >= 30 && !_alarmsCleared;
-        if (tick % 40 < 30)
+        bool lowLabel;
+        lock (_gate)
         {
-            _alarmsCleared = false;
-        }
-        Put("D100", 0);
-        Put("D101", 0);
-        if (lowLabel)
-        {
-            Put("D100", 1 << 9); // alarm 10, Top Label Low
-        }
-        Put("D12", 31 + (int)(tick % 3));
-        int Counter(string low, int value)
-        {
-            lock (_gate)
+            if (tick % 40 < 30)
             {
-                return value - _zero.GetValueOrDefault(low);
+                _alarmsCleared = false;
             }
+
+            lowLabel = tick % 40 is >= 30 && !_alarmsCleared;
         }
-        PutDouble("D130", "D131", Counter("D130", products));
-        PutDouble("D132", "D133", Counter("D132", products + 3));
-        PutDouble("D140", "D141", Counter("D140", 48_200 + products));
-        PutDouble("D142", "D143", Counter("D142", 48_260 + products));
-        PutDouble("D150", "D151", Counter("D150", 1_204_500 + products));
-        PutDouble("D152", "D153", Counter("D152", 1_205_100 + products));
-        PutDouble("D236", "D237", BitConverter.SingleToInt32Bits((float)Math.Round(250.0 + Math.Sin(seconds) * 1.5, 1)));
+
+        Put("D100", lowLabel ? 1 << 9 : 0); // alarm 10, Top Label Low
+        Put("D101", 0);
+        Put("D12", 31 + (int)(tick % 3));
+        PutDouble(130, products);
+        PutDouble(132, products + 3);
+        PutDouble(140, 48_200 + products);
+        PutDouble(142, 48_260 + products);
+        PutDouble(150, 1_204_500 + products);
+        PutDouble(152, 1_205_100 + products);
+        PutDouble(236, BitConverter.SingleToInt32Bits((float)Math.Round(250.0 + Math.Sin(seconds) * 1.5, 1)));
         Put("D250", 3);
-        PutDouble("D20", "D21", (int)(42.50 / FukaMc3.PulsesToMm));
-        PutDouble("D30", "D31", (int)(118.20 / FukaMc3.PulsesToMm));
-        PutDouble("D50", "D51", (int)(86.00 / FukaMc3.PulsesToMm));
-        Put("D45", 0);
-        Put("D46", 0);
-        Put("D47", 0);
+        PutDouble(20, (int)(42.50 / 0.0781));
+        PutDouble(30, (int)(118.20 / 0.0781));
+        PutDouble(50, (int)(86.00 / 0.0781));
         Put("M0", (1 << 11) | (1 << 12));   // machine OK, running
-        Put("M112", 0);
         var product = tick % 2 == 0;
         // X4 product sensor, X5 camera sensor, X7 label gap blinking; X12 stop and X13 E-stop are normally closed (on).
         Put("X0", (product ? (1 << 4) | (1 << 5) : 0) | (tick % 3 == 0 ? 1 << 7 : 0) | (1 << 10) | (1 << 11));
         Put("X20", product ? 1 : 0);
         // Y0 dispense pulse, Y11 green light, Y14 inverter run, Y16 camera signal.
         Put("Y0", (product ? 1 : 0) | (1 << 9) | (1 << 12) | (product ? 1 << 14 : 0) | (lowLabel ? 1 << 11 : 0));
+
+        var words = new Dictionary<string, short>(StringComparer.Ordinal);
         lock (_gate)
         {
-            int Bits(int first) => Enumerable.Range(0, 16).Sum(bit => _bits.GetValueOrDefault($"M{first + bit}") ? 1 << bit : 0);
-            Put("M400", Bits(400));
-            Put("M416", Bits(416));
-        }
-        foreach (var device in devices)
-        {
-            words.TryAdd(device, 0);
+            foreach (var device in devices)
+            {
+                if (_registers.TryGetValue(device, out var written))
+                {
+                    words[device] = written;
+                    continue;
+                }
+
+                var value = invented.GetValueOrDefault(device);
+                if (device.StartsWith('M') && int.TryParse(device[1..], System.Globalization.NumberStyles.None,
+                        System.Globalization.CultureInfo.InvariantCulture, out var first))
+                {
+                    for (var bit = 0; bit < 16; bit++)
+                    {
+                        if (_bits.TryGetValue($"M{first + bit}", out var on))
+                        {
+                            var raw = value & 0xFFFF;
+                            value = unchecked((short)(on ? raw | (1 << bit) : raw & ~(1 << bit)));
+                        }
+                    }
+                }
+
+                words[device] = value;
+            }
         }
 
         return Task.FromResult<IReadOnlyDictionary<string, short>>(words);
     }
 
-    /// <summary>Applies a write to the invented values: switches stay as written, a counter reset starts it at 0.</summary>
-    public async Task WriteAsync(IReadOnlyList<(string Device, short Value)> values, CancellationToken cancellationToken)
+    /// <summary>Keeps a write: an M bit reads as written, a D register reads as written (a reset counter stays at 0).</summary>
+    public Task WriteAsync(IReadOnlyList<(string Device, short Value)> values, CancellationToken cancellationToken)
     {
-        var current = await ReadAsync(FukaMc3.Words, cancellationToken).ConfigureAwait(false);
         lock (_gate)
         {
             foreach (var (device, value) in values)
             {
-                if (device == "M300" && value == 1)
+                if (device == "M300")
                 {
-                    _alarmsCleared = true;
+                    _alarmsCleared |= value == 1;
                 }
                 else if (device.StartsWith('M'))
                 {
                     _bits[device] = value != 0;
                 }
-                else if (FukaMc3.CounterLowWords.Contains(device) && value == 0)
+                else if (device.StartsWith('D'))
                 {
-                    var high = "D" + (int.Parse(device[1..], System.Globalization.CultureInfo.InvariantCulture) + 1);
-                    _zero[device] = _zero.GetValueOrDefault(device)
-                        + (unchecked((ushort)current[device]) | (unchecked((ushort)current[high]) << 16));
+                    _registers[device] = value;
                 }
             }
         }
+
+        return Task.CompletedTask;
     }
 
     public void Dispose()
@@ -438,18 +488,19 @@ public sealed class MxComponentMachineReader(int logicalStationNumber) : IMachin
             cancellationToken.ThrowIfCancellationRequested();
             var control = Open();
             var words = new Dictionary<string, short>(StringComparer.Ordinal);
-            var registers = devices.Where(device => device.StartsWith('D')).ToList();
-            if (registers.Count > 0)
+            var registers = devices.Where(device => device.StartsWith('D')).Distinct(StringComparer.Ordinal).ToList();
+            // Random reads in parts of at most 64 words: well inside what one request may carry.
+            foreach (var part in registers.Chunk(64))
             {
-                var data = new short[registers.Count];
-                Check(control.ReadRandom(string.Join('\n', registers), registers.Count, data, out var code), code, registers[0]);
-                for (var i = 0; i < registers.Count; i++)
+                var data = new short[part.Length];
+                Check(control.ReadRandom(string.Join('\n', part), part.Length, data, out var code), code, part[0]);
+                for (var i = 0; i < part.Length; i++)
                 {
-                    words[registers[i]] = data[i];
+                    words[part[i]] = data[i];
                 }
             }
 
-            foreach (var device in devices.Where(device => !device.StartsWith('D')))
+            foreach (var device in devices.Where(device => !device.StartsWith('D')).Distinct(StringComparer.Ordinal))
             {
                 var data = new short[1];
                 Check(control.ReadBlock(device, 1, data, out var code), code, device);
@@ -480,9 +531,13 @@ public sealed class MxComponentMachineReader(int logicalStationNumber) : IMachin
         if (hresult != 0 || code != 0)
         {
             Drop();
+            // 0x01802001 / 0x01802002: MX Component's device name and device number errors (the PLC has no such address).
             throw new MachineReadException(hresult != 0
                 ? $"MX Component failed while {(writing ? "writing" : "reading")} {device} (HRESULT 0x{hresult:X8})."
-                : $"The PLC did not answer the {(writing ? "write" : "read")} of {device} (MX Component code 0x{code:X8}).");
+                : code is 0x01802001 or 0x01802002
+                    ? $"The PLC has no address {device} (or the 16 bits read with it). Check the machine profile: an FX5U has M0 to M7679, "
+                      + $"its special relays such as M8000 are not M (MX Component code 0x{code:X8})."
+                    : $"The PLC did not answer the {(writing ? "write" : "read")} of {device} (MX Component code 0x{code:X8}).");
         }
     }
 

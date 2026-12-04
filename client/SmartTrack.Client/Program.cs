@@ -249,6 +249,7 @@ internal static class Program
         builder.Services.AddTransient<CameraSettingsView>();
         builder.Services.AddTransient<MachineView>();
         builder.Services.AddTransient<MachineLinkView>();
+        builder.Services.AddTransient<MachineProfilesView>();
         // The pages MainForm builds when they are first opened (Ui.DeferredPage).
         builder.Services.AddTransient(typeof(PageFactory<>));
         builder.Services.AddTransient<MainForm>();

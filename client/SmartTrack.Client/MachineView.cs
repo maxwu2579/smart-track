@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Options;
 using SmartTrack.Client.Ui;
 using SmartTrack.ClientCore.Api;
@@ -8,14 +9,17 @@ using SmartTrack.ClientCore.Production;
 namespace SmartTrack.Client;
 
 /// <summary>
-/// The Machine page (moving the HMI into Smart Track): what the labeller's HMI shows, read from the PLC about once a
-/// second while the page is visible, and, when Settings › Machine link allows it, the HMI main screen's operations
-/// (alarm and buzzer reset, LABEL / REJECT / BTJD, NG function, dispense, counter resets). Each operation is confirmed
-/// (except the two resets), sent one at a time, checked on the PLC where it has a visible result, and audited.
+/// The Machine page: the machine profile in use (Settings › Machine link), read from the PLC about once a second while
+/// the page is visible. Each group of the profile is a section: switches and buttons on top, then values (with
+/// Change… for a setting and Reset for a reset), then alarms (only the active ones) and lamps. Operating is possible
+/// only when Settings › Machine link allows it; each operation is confirmed when its row asks for it, sent one at a
+/// time, checked on the PLC where it has a visible result, and audited (address and operation, never a typed name).
 /// </summary>
 public sealed class MachineView : UserControl
 {
     private readonly MachineMonitor _monitor;
+    private readonly ProductionConsole? _console;
+    private readonly AuditReporter? _audit;
     private readonly System.Windows.Forms.Timer _timer;
     private readonly Label _subtitle = new();
     private readonly Label _banner = new()
@@ -24,35 +28,19 @@ public sealed class MachineView : UserControl
         BackColor = Theme.FakeYellow, ForeColor = Color.Black, Font = Theme.Body(10f, FontStyle.Bold), UseMnemonic = false,
         Text = "SIMULATED DATA — this page is not connected to the machine yet. The values are invented to show the layout.",
     };
-    private readonly Label _error = new() { AutoSize = true, Font = Theme.Body(10f, FontStyle.Bold), ForeColor = Theme.BadText };
-    private readonly Label _running = Value(14f);
-    private readonly Label _machineOk = Value();
-    private readonly Label _recipe = Value();
-    private readonly Label _speed = Value();
-    private readonly Label _weight = Value();
-    private readonly Label _axesState = Value();
-    private readonly Label[] _counters = [Value(), Value(), Value(), Value(), Value(), Value()];
-    private readonly Label[] _axes = [Value(), Value(), Value()];
-    private readonly Label _alarmSummary = Value(11f);
-    private readonly LampList _alarms = new(Theme.Red, showDevice: false);
-    private readonly LampList _inputs = new(Theme.Pass, showDevice: true);
-    private readonly LampList _outputs = new(Theme.Cyan, showDevice: true);
-    private readonly ProductionConsole? _console;
-    private readonly AuditReporter? _audit;
-    private readonly Label _controlNote = new() { AutoSize = true, Font = Theme.Body(10f), UseMnemonic = false };
-    private readonly Label _commandResult = new() { AutoSize = true, Font = Theme.Body(10f, FontStyle.Bold), UseMnemonic = false };
-    private readonly DarkButton _alarmReset = Command("ALARM RESET");
-    private readonly DarkButton _buzzerReset = Command("BUZZER RESET");
-    private readonly DarkButton _dispense = Command("DISPENSE");
-    private readonly DarkButton _label = Command("LABEL");
-    private readonly DarkButton _reject = Command("REJECT");
-    private readonly DarkButton _rejectForced = Command("REJECT FORCED");
-    private readonly DarkButton _btjd = Command("BTJD");
-    private readonly DarkButton _btjdForced = Command("BTJD FORCED");
-    private readonly DarkButton _ng = Command("NG FUNCTION");
-    private readonly DarkButton[] _counterResets;
+    private readonly Label _status = new()
+    {
+        Dock = DockStyle.Top, AutoSize = false, Padding = new Padding(16, 6, 16, 6), TextAlign = ContentAlignment.MiddleLeft,
+        BackColor = Theme.Panel, Font = Theme.Body(10f), UseMnemonic = false,
+    };
+    private readonly List<Action<MachineReading?>> _renderers = [];
+    private readonly List<DarkButton> _actions = [];
+    private Control? _content;
     private CancellationTokenSource? _closing = new();
-    private MachineStatus? _last;
+    private MachineReading? _last;
+    private string _error = "";
+    private string _result = "";
+    private bool _resultOk;
     private bool _reading;
     private bool _sending;
 
@@ -61,144 +49,259 @@ public sealed class MachineView : UserControl
         _monitor = monitor;
         _console = console;
         _audit = audit;
-        _counterResets = FukaMc3.CounterNames.Select(name => Command("Reset " + name.ToLowerInvariant())).ToArray();
         BackColor = Theme.Bg;
         ForeColor = Theme.Ink;
         _timer = new System.Windows.Forms.Timer { Interval = Math.Clamp(options.Value.RefreshMilliseconds, 250, 10_000) };
         _timer.Tick += async (_, _) => await RefreshAsync();
 
-        var left = new PageColumn();
-        var operate = left.Add(new Section("Operate"));
-        operate.Add(_controlNote);
-        operate.Add(PageKit.Buttons(_alarmReset, _buzzerReset, _dispense));
-        operate.Add(PageKit.Buttons(_label, _reject, _rejectForced));
-        operate.Add(PageKit.Buttons(_btjd, _btjdForced, _ng));
-        operate.Add(_commandResult);
-        var status = left.Add(new Section("Machine"));
-        var statusValues = status.Add(new KeyValues());
-        statusValues.Add("State", _running);
-        statusValues.Add("Machine OK", _machineOk);
-        statusValues.Add("Recipe no.", _recipe);
-        statusValues.Add("Speed", _speed);
-        statusValues.Add("Weight", _weight);
-        status.Add(_error);
-        var counters = left.Add(new Section("Counters"));
-        var counterValues = counters.Add(new KeyValues());
-        string[] counterNames = ["Product counter", "Label counter", "Total products", "Total labels", "System products", "System labels"];
-        for (var i = 0; i < _counters.Length; i++)
-        {
-            counterValues.Add(counterNames[i], _counters[i]);
-        }
-        counters.Add(PageKit.Buttons(_counterResets));
-        var axes = left.Add(new Section("Auto axes"));
-        var axisValues = axes.Add(new KeyValues());
-        axisValues.Add("All axes", _axesState);
-        string[] axisNames = ["Appc vertical", "Appc horizontal", "Centering horizontal"];
-        for (var i = 0; i < _axes.Length; i++)
-        {
-            axisValues.Add(axisNames[i], _axes[i]);
-        }
-        axes.Add(PageKit.Note("Homing, jogging and moving the axes stay on the machine's HMI."));
-        left.Finish();
-
-        var right = new PageColumn();
-        var alarms = right.Add(new Section("Alarms"));
-        alarms.Add(_alarmSummary);
-        alarms.Add(_alarms);
-        alarms.Add(PageKit.Note($"Only active alarms are listed ({FukaMc3.AlarmTexts.Count} alarms are watched, as on the HMI)."));
-        var inputs = right.Add(new Section("Inputs (X)"));
-        inputs.Add(_inputs);
-        var outputs = right.Add(new Section("Outputs (Y)"));
-        outputs.Add(_outputs);
-        right.Finish();
-
-        _alarmReset.Click += async (_, _) => await SendAsync(FukaMc3.AlarmReset, null);
-        _buzzerReset.Click += async (_, _) => await SendAsync(FukaMc3.BuzzerReset, null);
-        _dispense.Click += async (_, _) => await SendAsync(FukaMc3.Dispense, "Dispense one label now? The label motor turns.");
-        _label.Click += async (_, _) => await SwitchAsync(FukaMc3.Label, _last?.Switches.Label);
-        _reject.Click += async (_, _) => await SwitchAsync(FukaMc3.Reject, _last?.Switches.Reject);
-        _rejectForced.Click += async (_, _) => await SwitchAsync(FukaMc3.RejectForced, _last?.Switches.RejectForced);
-        _btjd.Click += async (_, _) => await SwitchAsync(FukaMc3.Btjd, _last?.Switches.Btjd);
-        _btjdForced.Click += async (_, _) => await SwitchAsync(FukaMc3.BtjdForced, _last?.Switches.BtjdForced);
-        _ng.Click += async (_, _) =>
-        {
-            if (_last is { } last)
-            {
-                var stop = !last.Switches.NgStopsMachine;
-                await SendAsync(FukaMc3.NgStopsMachine(stop), stop
-                    ? "Change the NG function to STOP THE MACHINE? On a camera NG the machine stops and REJECT is turned off."
-                    : "Change the NG function to REJECT THE PRODUCT? On a camera NG the product is rejected.");
-            }
-        };
-        for (var i = 0; i < _counterResets.Length; i++)
-        {
-            var index = i;
-            _counterResets[i].Click += async (_, _) => await SendAsync(FukaMc3.ResetCounter(index),
-                $"Reset the {FukaMc3.CounterNames[index].ToLowerInvariant()} to 0?"
-                + (_last is { } last ? $" It shows {MachineStatus.Count(CounterValue(last, index))} now." : "") + " This cannot be undone.");
-        }
-
-        Controls.Add(new PageSplit(left, right, 520));
+        Controls.Add(_status);
         Controls.Add(_banner);
-        _banner.Visible = monitor.IsSimulated;
-        monitor.SourceChanged += SourceChanged;
         Controls.Add(new PageHeader("Machine", _subtitle));
-        _subtitle.Text = $"{FukaMc3.MachineName} · {monitor.Source}";
-        UpdateControls();
+        Build();
+        monitor.SourceChanged += SourceChanged;
         VisibleChanged += (_, _) => Follow();
         HandleCreated += (_, _) => Follow();
     }
 
-    // The banner spans the page; its height follows its text at the current DPI.
+    // The banner and the status line span the page; their height follows their text at the current DPI.
     protected override void OnLayout(LayoutEventArgs e)
     {
-        var height = _banner.GetPreferredSize(new Size(Math.Max(1, Width), 0)).Height;
-        if (_banner.Height != height)
+        foreach (var label in new[] { _banner, _status })
         {
-            _banner.Height = height;
+            var height = label.GetPreferredSize(new Size(Math.Max(1, Width), 0)).Height;
+            if (label.Height != height)
+            {
+                label.Height = height;
+            }
         }
 
         base.OnLayout(e);
     }
 
-    // Settings > Machine link changed the source: the banner and the subtitle follow at once.
+    // Settings › Machine link changed the source or the profile: the page is built again for it.
     private void SourceChanged(object? sender, EventArgs e)
     {
         if (!IsDisposed && IsHandleCreated)
         {
             BeginInvoke(() =>
             {
-                _banner.Visible = _monitor.IsSimulated;
-                Set(_subtitle, $"{FukaMc3.MachineName} · {_monitor.Source}");
-                Set(_error, "");
                 _last = null;
-                UpdateControls();
+                _error = "";
+                _result = "";
+                Build();
                 _ = RefreshAsync();
             });
         }
     }
 
-    private static DarkButton Command(string text) => new(text, ButtonKind.Neutral, 10f) { AutoSize = true, TouchHeight = 44 };
+    // --- building the page from the profile ---------------------------------------------------------------------
 
-    private static long CounterValue(MachineStatus status, int index) => index switch
+    private void Build()
     {
-        0 => status.ProductCounter,
-        1 => status.LabelCounter,
-        2 => status.TotalProductCounter,
-        3 => status.TotalLabelCounter,
-        4 => status.SystemProductCounter,
-        _ => status.SystemLabelCounter,
-    };
+        SuspendLayout();
+        _renderers.Clear();
+        _actions.Clear();
+        if (_content is not null)
+        {
+            Controls.Remove(_content);
+            _content.Dispose();
+        }
 
-    private async Task SwitchAsync(Func<bool, MachineCommand> make, bool? now)
+        var profile = _monitor.Profile;
+        var left = new PageColumn();
+        var right = new PageColumn();
+        var groups = profile.Groups();
+        static bool LampsOnly(IReadOnlyList<MachineItem> items) => items.All(item => item.Kind is MachineItemKind.Alarm or MachineItemKind.Lamp);
+        foreach (var (name, items) in groups)
+        {
+            AddGroup((LampsOnly(items) ? right : left).Add(new Section(name)), items);
+        }
+
+        if (!groups.Any(group => !LampsOnly(group.Items)))
+        {
+            left.Add(new Section("Values")).Add(PageKit.Note("This profile has no values, switches or buttons. Add them in Settings › Machine link."));
+        }
+
+        if (!groups.Any(group => LampsOnly(group.Items)))
+        {
+            right.Add(new Section("Alarms and signals")).Add(PageKit.Note("This profile lists no alarms or lamps."));
+        }
+
+        left.Finish();
+        right.Finish();
+        _content = new PageSplit(left, right, 520);
+        Controls.Add(_content);
+        _content.BringToFront();
+        _banner.Visible = _monitor.IsSimulated;
+        Render();
+        ResumeLayout(true);
+    }
+
+    private void AddGroup(Section section, IReadOnlyList<MachineItem> items)
     {
-        if (now is not { } on)
+        var buttons = items.Where(item => item.Kind is MachineItemKind.Button or MachineItemKind.Switch).Select(ActionButton).ToArray();
+        // Rows of three that do not wrap: a wrapping row is measured narrow by the section and leaves empty space below.
+        foreach (var row in buttons.Chunk(3))
+        {
+            var panel = PageKit.Buttons(row);
+            panel.WrapContents = false;
+            section.Add(panel);
+        }
+
+        var values = items.Where(item => item.Kind is MachineItemKind.Value or MachineItemKind.Setting or MachineItemKind.Reset).ToList();
+        if (values.Count > 0)
+        {
+            var table = new TableLayoutPanel
+            {
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 3, BackColor = Color.Transparent,
+                Margin = new Padding(0, 0, 0, 6),
+            };
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            foreach (var item in values)
+            {
+                var row = table.RowCount++;
+                table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                table.Controls.Add(new Label
+                {
+                    AutoSize = true, Text = item.Name, Font = Theme.Body(9.5f, FontStyle.Bold), ForeColor = Theme.Ink3,
+                    Margin = new Padding(0, 8, 16, 4), UseMnemonic = false,
+                }, 0, row);
+                var value = new Label
+                {
+                    AutoSize = true, Text = "—", Font = Theme.Body(10.5f, FontStyle.Bold), ForeColor = Theme.Ink, Margin = new Padding(0, 7, 16, 4),
+                    UseMnemonic = false,
+                };
+                table.Controls.Add(value, 1, row);
+                _renderers.Add(reading => Set(value, reading?.Of(item)?.Text ?? "—"));
+                if (item.Kind != MachineItemKind.Value)
+                {
+                    var button = Small(item.Kind == MachineItemKind.Setting ? "Change…" : "Reset");
+                    button.Click += async (_, _) => await (item.Kind == MachineItemKind.Setting ? ChangeAsync(item) : ResetAsync(item));
+                    table.Controls.Add(button, 2, row);
+                }
+            }
+
+            section.Add(table);
+        }
+
+        var alarms = items.Where(item => item.Kind == MachineItemKind.Alarm).ToList();
+        if (alarms.Count > 0)
+        {
+            var summary = new Label { AutoSize = true, Font = Theme.Body(11f, FontStyle.Bold), Margin = new Padding(0, 2, 0, 6), UseMnemonic = false };
+            var list = new LampList(Theme.Red, showDevice: false);
+            section.Add(summary);
+            section.Add(list);
+            section.Add(PageKit.Note($"Only active alarms are listed ({alarms.Count} are watched)."));
+            _renderers.Add(reading =>
+            {
+                var active = reading is null ? [] : alarms.Select(reading.Of).Where(value => value?.On == true).Select(value => Lamp(value!)).ToList();
+                Set(summary, reading is null ? "—" : active.Count == 0 ? "No active alarms" : active.Count == 1 ? "1 active alarm" : $"{active.Count} active alarms",
+                    reading is null ? Theme.Ink3 : active.Count == 0 ? Theme.GoodText : Theme.BadText);
+                list.SetItems(active);
+            });
+        }
+
+        var lamps = items.Where(item => item.Kind == MachineItemKind.Lamp).ToList();
+        if (lamps.Count > 0)
+        {
+            var list = new LampList(Theme.Pass, showDevice: true);
+            section.Add(list);
+            _renderers.Add(reading => list.SetItems(lamps.Select(item => reading?.Of(item) is { } value ? Lamp(value)
+                : new LampItem(item.Address, item.Name, false)).ToList()));
+        }
+    }
+
+    private static LampItem Lamp(MachineItemValue value) =>
+        new(value.Item.Address, value.Item.TextMap.Count > 0 ? $"{value.Item.Name}: {value.Text}" : value.Item.Name, value.On == true);
+
+    private DarkButton ActionButton(MachineItem item)
+    {
+        var button = new DarkButton(item.Name, ButtonKind.Neutral, 10f) { AutoSize = true, TouchHeight = 44 };
+        _actions.Add(button);
+        if (item.Kind == MachineItemKind.Button)
+        {
+            button.Click += async (_, _) => await SendAsync(MachineCommand.Press(item), item.Confirm ? $"Press {item.Name}?" : null);
+            return button;
+        }
+
+        button.Click += async (_, _) =>
+        {
+            if (_last?.Of(item)?.On is { } on)
+            {
+                var command = MachineCommand.Switch(item, !on);
+                await SendAsync(command, item.Confirm ? $"{command.Text}?" : null);
+            }
+        };
+        _renderers.Add(reading =>
+        {
+            var value = reading?.Of(item);
+            var text = value is null ? item.Name : $"{item.Name}: {value.Text}";
+            if (button.Text != text)
+            {
+                button.Text = text;
+            }
+
+            var kind = value?.On == true ? ButtonKind.Start : ButtonKind.Neutral;
+            if (button.Kind != kind)
+            {
+                button.Kind = kind;
+            }
+        });
+        return button;
+    }
+
+    private DarkButton Small(string text)
+    {
+        var button = new DarkButton(text, ButtonKind.Neutral, 9.5f) { AutoSize = true, TouchHeight = 36, Margin = new Padding(0, 2, 0, 2) };
+        _actions.Add(button);
+        return button;
+    }
+
+    // --- operations -----------------------------------------------------------------------------------------------
+
+    private async Task ChangeAsync(MachineItem item)
+    {
+        var current = _last?.Of(item);
+        var range = item.Minimum is null && item.Maximum is null ? ""
+            : $" Allowed: {item.Minimum?.ToString(CultureInfo.InvariantCulture) ?? "…"} to {item.Maximum?.ToString(CultureInfo.InvariantCulture) ?? "…"}.";
+        var typed = NumberDialog.Ask(this, $"Change {item.Name}",
+            $"New value for {item.Name}{(item.Unit.Length > 0 ? $" ({item.Unit})" : "")}. Now: {current?.Text ?? "—"}.{range}",
+            current?.Number?.ToString("0.######", CultureInfo.InvariantCulture) ?? "");
+        if (typed is null)
         {
             return;
         }
 
-        var command = make(!on);
-        await SendAsync(command, $"Turn {command.Text}?");
+        if (!double.TryParse(typed.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var shown) || !double.IsFinite(shown))
+        {
+            ShowResult(false, $"\"{typed}\" is not a number. Use a point for decimals (12.5).");
+            return;
+        }
+
+        var (command, problem) = MachineCommand.Set(item, shown);
+        if (command is null)
+        {
+            ShowResult(false, problem ?? "That value cannot be written.");
+            return;
+        }
+
+        await SendAsync(command, null);
+    }
+
+    private async Task ResetAsync(MachineItem item)
+    {
+        var (command, problem) = MachineCommand.Set(item, 0);
+        if (command is null)
+        {
+            ShowResult(false, problem ?? "The value cannot be reset.");
+            return;
+        }
+
+        await SendAsync(command, item.Confirm
+            ? $"Reset {item.Name} to 0?{(_last?.Of(item) is { } now ? $" It shows {now.Text} now." : "")} This cannot be undone."
+            : null);
     }
 
     private async Task SendAsync(MachineCommand command, string? question)
@@ -215,20 +318,19 @@ public sealed class MachineView : UserControl
         }
 
         _sending = true;
-        UpdateControls();
-        Set(_commandResult, $"{command.Text} — sending…", Theme.Ink2);
+        _result = "";
+        Render();
+        Set(_status, $"{command.Text} — sending…", Theme.Ink2);
         try
         {
             var result = await _monitor.SendAsync(command, closing.Token);
             if (_console?.Factory is { } factory)
             {
-                _audit?.ReportMachineCommand(factory.Id, command.Code, result.Ok, _monitor.IsSimulated);
+                _audit?.ReportMachineWrite(factory.Id, command.Address, command.Operation, command.Value, result.Ok, _monitor.IsSimulated);
             }
 
-            if (!IsDisposed)
-            {
-                Set(_commandResult, result.Message, result.Ok ? Theme.GoodText : Theme.BadText);
-            }
+            _result = result.Message;
+            _resultOk = result.Ok;
         }
         catch (ObjectDisposedException)
         {
@@ -238,61 +340,20 @@ public sealed class MachineView : UserControl
             _sending = false;
             if (!IsDisposed)
             {
-                UpdateControls();
+                Render();
                 _ = RefreshAsync();
             }
         }
     }
 
-    // Buttons work only when operating is allowed, the last read succeeded and nothing is being sent; switch buttons
-    // show the state the PLC holds.
-    private void UpdateControls()
+    private void ShowResult(bool ok, string text)
     {
-        var allowed = _monitor.Options.ControlEnabled;
-        var ready = allowed && _last is not null && !_sending;
-        Set(_controlNote, !allowed
-            ? "View only. To use these buttons, allow operating the machine in Settings › Machine link."
-            : _last is null ? "Waiting for the PLC: the buttons work once the machine is read."
-            : _monitor.IsSimulated ? "Simulated data: the buttons change only the invented values. Each operation is recorded in the Audit log."
-            : "These buttons write to the machine's PLC, like the HMI. Each operation is recorded in the Audit log.",
-            allowed && !_monitor.IsSimulated ? Theme.WarnText : Theme.Ink2);
-        foreach (var button in new[] { _alarmReset, _buzzerReset, _dispense, _label, _reject, _rejectForced, _btjd, _btjdForced, _ng }.Concat(_counterResets))
-        {
-            if (button.Enabled != ready)
-            {
-                button.Enabled = ready;
-            }
-        }
-
-        var switches = _last?.Switches;
-        Toggle(_label, "LABEL", switches?.Label);
-        Toggle(_reject, "REJECT", switches?.Reject);
-        Toggle(_rejectForced, "REJECT FORCED", switches?.RejectForced);
-        Toggle(_btjd, "BTJD", switches?.Btjd);
-        Toggle(_btjdForced, "BTJD FORCED", switches?.BtjdForced);
-        var ng = switches is null ? "NG FUNCTION" : switches.NgStopsMachine ? "NG: STOP MACHINE" : "NG: REJECT PRODUCT";
-        if (_ng.Text != ng)
-        {
-            _ng.Text = ng;
-        }
+        _result = text;
+        _resultOk = ok;
+        Render();
     }
 
-    private static void Toggle(DarkButton button, string name, bool? on)
-    {
-        var text = on is { } value ? $"{name}: {(value ? "ON" : "OFF")}" : name;
-        if (button.Text != text)
-        {
-            button.Text = text;
-        }
-
-        var kind = on == true ? ButtonKind.Start : ButtonKind.Neutral;
-        if (button.Kind != kind)
-        {
-            button.Kind = kind;
-        }
-    }
-
-    private static Label Value(float points = 10.5f) => new() { AutoSize = true, Font = Theme.Body(points, FontStyle.Bold), Text = "—" };
+    // --- reading -------------------------------------------------------------------------------------------------
 
     // Reads only while the page is shown.
     private void Follow()
@@ -319,26 +380,27 @@ public sealed class MachineView : UserControl
         _reading = true;
         try
         {
-            var status = await _monitor.ReadAsync(closing.Token);
-            if (IsDisposed)
+            var profile = _monitor.Profile;
+            var reading = await _monitor.ReadAsync(closing.Token);
+            // A reading of a profile that was replaced meanwhile is not shown.
+            if (IsDisposed || !ReferenceEquals(reading.Profile, _monitor.Profile) || !ReferenceEquals(profile, _monitor.Profile))
             {
                 return;
             }
 
-            Show(status);
-            _last = status;
-            UpdateControls();
-            Set(_error, "");
-            Set(_subtitle, $"{FukaMc3.MachineName} · {(_monitor.Options.ControlEnabled ? "operating allowed" : "view only")} · {_monitor.Source} · updated {SiteTime.Text(DateTimeOffset.UtcNow, "HH:mm:ss")}");
+            _last = reading;
+            _error = "";
+            Render();
+            Set(_subtitle, $"{profile.Name} · {(_monitor.Options.ControlEnabled ? "operating allowed" : "view only")} · "
+                + $"{_monitor.Source} · updated {SiteTime.Text(DateTimeOffset.UtcNow, "HH:mm:ss")}");
         }
         catch (MachineReadException exception)
         {
             if (!IsDisposed)
             {
-                Set(_error, exception.Message);
-                Set(_running, "NO CONNECTION", Theme.BadText);
                 _last = null;
-                UpdateControls();
+                _error = exception.Message;
+                Render();
             }
         }
         catch (OperationCanceledException)
@@ -353,34 +415,57 @@ public sealed class MachineView : UserControl
         }
     }
 
-    private void Show(MachineStatus status)
+    // Values, lamps and buttons follow the last reading; buttons work only when operating is allowed, the last read
+    // succeeded and nothing is being sent.
+    private void Render()
     {
-        Set(_running, status.Running ? "RUNNING" : "STOPPED", status.Running ? Theme.GoodText : Theme.WarnText);
-        Set(_machineOk, status.MachineOk ? "OK" : "NOT OK", status.MachineOk ? Theme.GoodText : Theme.BadText);
-        Set(_recipe, status.RecipeNumber.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        Set(_speed, $"{status.PartsPerMinute} PPM");
-        Set(_weight, status.Weight.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
-        long[] counts = [status.ProductCounter, status.LabelCounter, status.TotalProductCounter, status.TotalLabelCounter,
-            status.SystemProductCounter, status.SystemLabelCounter];
-        for (var i = 0; i < counts.Length; i++)
+        if (IsDisposed)
         {
-            Set(_counters[i], MachineStatus.Count(counts[i]));
+            return;
         }
 
-        Set(_axesState, status.AxesHoming ? "Homing" : status.AxesReached ? "Reached" : "Not reached",
-            status.AxesReached && !status.AxesHoming ? Theme.GoodText : Theme.WarnText);
-        for (var i = 0; i < _axes.Length && i < status.Axes.Count; i++)
+        foreach (var render in _renderers)
         {
-            var axis = status.Axes[i];
-            Set(_axes[i], $"{axis.PositionMm:0.00} mm · {axis.StateText}");
+            render(_last);
         }
 
-        var active = status.ActiveAlarms.Count();
-        Set(_alarmSummary, active == 0 ? "No active alarms" : active == 1 ? "1 active alarm" : $"{active} active alarms",
-            active == 0 ? Theme.GoodText : Theme.BadText);
-        _alarms.SetItems(status.ActiveAlarms.ToList());
-        _inputs.SetItems(status.Inputs);
-        _outputs.SetItems(status.Outputs);
+        var allowed = _monitor.Options.ControlEnabled;
+        var ready = allowed && _last is not null && !_sending;
+        foreach (var button in _actions)
+        {
+            if (button.Enabled != ready)
+            {
+                button.Enabled = ready;
+            }
+        }
+
+        if (_last is null)
+        {
+            Set(_subtitle, $"{_monitor.Profile.Name} · {(allowed ? "operating allowed" : "view only")} · {_monitor.Source}");
+        }
+
+        if (_sending)
+        {
+            return;
+        }
+
+        if (_error.Length > 0)
+        {
+            Set(_status, "NO CONNECTION — " + _error, Theme.BadText);
+        }
+        else if (_result.Length > 0)
+        {
+            Set(_status, _result, _resultOk ? Theme.GoodText : Theme.BadText);
+        }
+        else
+        {
+            Set(_status, !allowed
+                ? "View only. To use the buttons, allow operating the machine in Settings › Machine link."
+                : _last is null ? "Waiting for the PLC: the buttons work once the machine is read."
+                : _monitor.IsSimulated ? "Simulated data: the buttons change only the invented values. Each operation is recorded in the Audit log."
+                : "The buttons write to the machine's PLC, like the HMI. Each operation is recorded in the Audit log.",
+                allowed && !_monitor.IsSimulated && _last is not null ? Theme.WarnText : Theme.Ink2);
+        }
     }
 
     private static void Set(Label label, string text, Color? colour = null)
@@ -411,12 +496,41 @@ public sealed class MachineView : UserControl
     }
 }
 
+/// <summary>One lamp: the address, its name, on or off.</summary>
+internal sealed record LampItem(string Device, string Name, bool On);
+
+/// <summary>A small modal question with one text box; returns the typed text, or null when cancelled.</summary>
+internal static class NumberDialog
+{
+    public static string? Ask(IWin32Window owner, string title, string question, string current, string okText = "Write to the PLC")
+    {
+        using var form = new Form
+        {
+            Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false,
+            StartPosition = FormStartPosition.CenterParent, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Theme.Panel, ForeColor = Theme.Ink, Padding = new Padding(16), ShowInTaskbar = false,
+        };
+        var layout = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Fill, BackColor = Theme.Panel };
+        var text = new Label { Text = question, AutoSize = true, MaximumSize = new Size(560, 0), Margin = new Padding(0, 0, 0, 10), UseMnemonic = false };
+        var box = new TextBox { Width = 320, BackColor = Theme.Well, ForeColor = Theme.Ink, Text = current };
+        var ok = new DarkButton(okText, ButtonKind.Primary) { AutoSize = true, DialogResult = DialogResult.OK };
+        var cancel = new DarkButton("Cancel", ButtonKind.Neutral) { AutoSize = true, DialogResult = DialogResult.Cancel };
+        layout.Controls.Add(text);
+        layout.Controls.Add(box);
+        layout.Controls.Add(PageKit.Buttons(ok, cancel));
+        form.Controls.Add(layout);
+        form.AcceptButton = ok;
+        form.CancelButton = cancel;
+        return form.ShowDialog(owner) == DialogResult.OK ? box.Text : null;
+    }
+}
+
 /// <summary>Rows of lamps (a dot, the device, the name), painted in one pass: cheap to refresh every second.</summary>
 internal sealed class LampList : Control
 {
     private readonly Color _on;
     private readonly bool _showDevice;
-    private IReadOnlyList<MachineLamp> _items = [];
+    private IReadOnlyList<LampItem> _items = [];
 
     public LampList(Color on, bool showDevice)
     {
@@ -431,7 +545,7 @@ internal sealed class LampList : Control
 
     private int RowHeight => PageKit.Px(this, 26);
 
-    public void SetItems(IReadOnlyList<MachineLamp> items)
+    public void SetItems(IReadOnlyList<LampItem> items)
     {
         if (items.SequenceEqual(_items))
         {
@@ -461,7 +575,7 @@ internal sealed class LampList : Control
         graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         var row = RowHeight;
         var dot = PageKit.Px(this, 12);
-        var deviceWidth = _showDevice ? PageKit.Px(this, 48) : 0;
+        var deviceWidth = _showDevice ? PageKit.Px(this, 64) : 0;
         using var mono = Theme.Mono(9.5f);
         for (var i = 0; i < _items.Count; i++)
         {

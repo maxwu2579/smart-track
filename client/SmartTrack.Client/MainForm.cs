@@ -127,7 +127,8 @@ public partial class MainForm : Form
         PageFactory<SapMappingsView>? sapMappingsView = null,
         PageFactory<ProductionDataView>? productionDataView = null,
         PageFactory<MachineView>? machineView = null,
-        PageFactory<MachineLinkView>? machineLinkView = null)
+        PageFactory<MachineLinkView>? machineLinkView = null,
+        PageFactory<MachineProfilesView>? machineProfilesView = null)
     {
         _healthClient = healthClient;
         _logStatus = logStatus;
@@ -192,6 +193,10 @@ public partial class MainForm : Form
         if (machineLinkView is not null)
         {
             _settingsView.Add("machine-link", "MACHINE LINK", new DeferredPage<MachineLinkView>(machineLinkView.Create));
+        }
+        if (machineProfilesView is not null)
+        {
+            _settingsView.Add("machine-profiles", "MACHINE PROFILES", new DeferredPage<MachineProfilesView>(machineProfilesView.Create));
         }
         _settingsView.Add("diagnostics", "DIAGNOSTICS", _diagnosticsView);
         if (exportTemplatesView is not null)
@@ -380,7 +385,7 @@ public partial class MainForm : Form
     /// No-login edition: every page is open. Without a business API (no station credential) only the
     /// Console and the read-only Diagnostics stay open, so support can still check the station.
     /// </summary>
-    private bool CanOpenPage(string key) => _options.BusinessApiEnabled || key is "console" or "machine" or "machine-link" or "settings" or "diagnostics";
+    private bool CanOpenPage(string key) => _options.BusinessApiEnabled || key is "console" or "machine" or "machine-link" or "machine-profiles" or "settings" or "diagnostics";
 
     private long _navigationGeneration;
 

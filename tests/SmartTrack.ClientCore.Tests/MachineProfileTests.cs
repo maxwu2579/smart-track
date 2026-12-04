@@ -1,0 +1,218 @@
+using SmartTrack.ClientCore.Machine;
+using Xunit;
+
+namespace SmartTrack.ClientCore.Tests;
+
+public sealed class MachineProfileTests
+{
+    private static MachineItem Find(string name) => BuiltInProfiles.Fuka.Items.Single(item => item.Name == name);
+
+    private static Dictionary<string, short> Words(MachineProfile profile, params (string Device, int Value)[] values)
+    {
+        var words = profile.Words().ToDictionary(device => device, _ => (short)0, StringComparer.Ordinal);
+        foreach (var (device, value) in values)
+        {
+            words[device] = unchecked((short)value);
+        }
+
+        return words;
+    }
+
+    [Fact]
+    public void The_built_in_FUKA_profile_is_valid()
+    {
+        Assert.Empty(BuiltInProfiles.Fuka.Problems());
+        Assert.Equal(20, BuiltInProfiles.Fuka.Items.Count(item => item.Kind == MachineItemKind.Alarm));
+    }
+
+    [Fact]
+    public void Alarms_are_the_bits_of_D100_and_D101_in_HMI_order()
+    {
+        var reading = MachineReading.Decode(BuiltInProfiles.Fuka, Words(BuiltInProfiles.Fuka, ("D100", 1 << 9), ("D101", 1 << 3)));
+
+        Assert.Equal(["Top Label Low Alarm", "Conveyor Stop"], reading.ActiveAlarms.Select(value => value.Item.Name));
+    }
+
+    [Fact]
+    public void Int32_float_scale_and_texts_are_decoded()
+    {
+        var reading = MachineReading.Decode(BuiltInProfiles.Fuka,
+            Words(BuiltInProfiles.Fuka, ("D130", 0x86A0), ("D131", 0x0001), ("D20", 1000), ("D45", 2), ("D236", 0), ("D237", 0x437A)));
+
+        Assert.Equal(100_000, reading.Of(Find("Product counter"))!.Number);
+        Assert.Equal(78.1, reading.Of(Find("Appc vertical position"))!.Number!.Value, 3);
+        Assert.Equal("Homing", reading.Of(Find("Appc vertical state"))!.Text);
+        Assert.Equal(250, reading.Of(Find("Weight"))!.Number);
+    }
+
+    [Fact]
+    public void Bits_of_X_are_read_in_octal_blocks()
+    {
+        var reading = MachineReading.Decode(BuiltInProfiles.Fuka, Words(BuiltInProfiles.Fuka, ("X0", 1 << 8), ("X20", 1), ("M0", 1 << 12)));
+
+        Assert.True(reading.Of(Find("Label end switch"))!.On);   // X10 = bit 8 of the block X0..X17
+        Assert.True(reading.Of(Find("Camera OK signal"))!.On);
+        Assert.True(reading.Of(Find("Running"))!.On);
+        Assert.False(reading.Of(Find("Machine OK"))!.On);
+    }
+
+    [Theory]
+    [InlineData("D100", true)]
+    [InlineData("D100.F", true)]
+    [InlineData("M8000", true)]
+    [InlineData("X17", true)]
+    [InlineData("X18", false)]
+    [InlineData("M12.3", false)]
+    [InlineData("D", false)]
+    [InlineData("W10", false)]
+    public void Addresses_are_checked(string text, bool valid) => Assert.Equal(valid, MachineAddress.Parse(text) is not null);
+
+    [Fact]
+    public void A_switch_on_X_or_a_value_on_M_is_refused()
+    {
+        var profile = new MachineProfile
+        {
+            Name = "Test",
+            Items =
+            [
+                new MachineItem { Name = "Start", Kind = MachineItemKind.Switch, Address = "X0" },
+                new MachineItem { Name = "Time", Kind = MachineItemKind.Setting, Address = "M2" },
+                new MachineItem { Name = "Mode", Kind = MachineItemKind.Value, Address = "D10", Texts = "0=Off;On" },
+            ],
+        };
+
+        Assert.Equal(3, profile.Problems().Count);
+    }
+
+    [Fact]
+    public void A_setting_is_written_as_shown_divided_by_scale_and_checked_against_its_bounds()
+    {
+        var timer = new MachineItem { Name = "Timer", Kind = MachineItemKind.Setting, Address = "D1000", Scale = 0.1, Decimals = 1, Minimum = 0, Maximum = 60 };
+
+        var (command, _) = MachineCommand.Set(timer, 5.5);
+        var (refused, problem) = MachineCommand.Set(timer, 61);
+
+        Assert.Equal([("D1000", (short)55)], command!.Writes);
+        Assert.Null(refused);
+        Assert.NotNull(problem);
+    }
+
+    [Fact]
+    public void A_32_bit_reset_writes_both_registers()
+    {
+        var (command, _) = MachineCommand.Set(Find("System labels"), 0);
+
+        Assert.Equal([("D152", (short)0), ("D153", (short)0)], command!.Writes);
+        Assert.Equal("reset", command.Operation);
+    }
+
+    [Fact]
+    public void A_profile_survives_Excel_export_and_import()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"machine-profile-{Guid.NewGuid():N}.xlsx");
+        try
+        {
+            MachineProfileExcel.Write(BuiltInProfiles.Fuka, path);
+            var (items, problems) = MachineProfileExcel.Read(path);
+
+            Assert.Empty(problems);
+            Assert.Equal(BuiltInProfiles.Fuka.Items, items);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Saved_profiles_are_listed_after_the_built_in_one_and_the_built_in_one_is_not_written()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"machine-profiles-{Guid.NewGuid():N}");
+        try
+        {
+            var store = new MachineProfileStore(folder);
+            var copy = BuiltInProfiles.Fuka with { Id = MachineProfileStore.NewId(), Name = "Line 2", BuiltIn = false };
+
+            Assert.NotNull(store.Save(BuiltInProfiles.Fuka));
+            Assert.Null(store.Save(copy));
+            Assert.Equal([BuiltInProfiles.FukaId, copy.Id], store.List().Select(profile => profile.Id));
+            Assert.Equal(copy.Items, store.Find(copy.Id).Items);
+            Assert.Null(store.Delete(copy.Id));
+            Assert.Same(BuiltInProfiles.Fuka, store.Find(copy.Id));
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+    }
+}
+
+public sealed class MachineCommandTests
+{
+    private static MachineItem Find(string name) => BuiltInProfiles.Fuka.Items.Single(item => item.Name == name);
+
+    private static MachineMonitor Simulated(bool control) =>
+        new(new SimulatedMachineReader(TimeProvider.System), TimeProvider.System, new MachineOptions { ControlEnabled = control });
+
+    [Fact]
+    public async Task The_simulated_machine_is_read_with_the_built_in_profile()
+    {
+        using var monitor = Simulated(control: false);
+
+        var reading = await monitor.ReadAsync(CancellationToken.None);
+
+        Assert.True(monitor.IsSimulated);
+        Assert.True(reading.Of(Find("Running"))!.On);
+        Assert.Equal(3, reading.Of(Find("Recipe no."))!.Number);
+    }
+
+    [Fact]
+    public async Task Operating_is_refused_unless_allowed()
+    {
+        using var monitor = Simulated(control: false);
+
+        var result = await monitor.SendAsync(MachineCommand.Switch(Find("LABEL"), false), CancellationToken.None);
+
+        Assert.False(result.Ok);
+        Assert.True((await monitor.ReadAsync(CancellationToken.None)).Of(Find("LABEL"))!.On);
+    }
+
+    [Fact]
+    public async Task A_switch_is_written_and_checked()
+    {
+        using var monitor = Simulated(control: true);
+
+        var result = await monitor.SendAsync(MachineCommand.Switch(Find("LABEL"), false), CancellationToken.None);
+
+        Assert.True(result.Ok, result.Message);
+        Assert.False((await monitor.ReadAsync(CancellationToken.None)).Of(Find("LABEL"))!.On);
+    }
+
+    [Fact]
+    public async Task A_counter_reset_starts_the_counter_at_zero()
+    {
+        using var monitor = Simulated(control: true);
+
+        var result = await monitor.SendAsync(MachineCommand.Set(Find("Product counter"), 0).Command!, CancellationToken.None);
+
+        Assert.True(result.Ok, result.Message);
+        Assert.Equal(0, (await monitor.ReadAsync(CancellationToken.None)).Of(Find("Product counter"))!.Number);
+    }
+
+    [Fact]
+    public async Task A_setting_of_another_profile_is_written_and_read_back()
+    {
+        var timer = new MachineItem { Name = "Timer", Kind = MachineItemKind.Setting, Address = "D1000", Scale = 0.1, Decimals = 1 };
+        var profile = new MachineProfile { Id = "p-test", Name = "Test", Items = [timer] };
+        using var monitor = new MachineMonitor(new SimulatedMachineReader(TimeProvider.System), TimeProvider.System,
+            new MachineOptions { ControlEnabled = true }, profile);
+
+        var result = await monitor.SendAsync(MachineCommand.Set(timer, 5).Command!, CancellationToken.None);
+
+        Assert.True(result.Ok, result.Message);
+        Assert.Equal("5.0", (await monitor.ReadAsync(CancellationToken.None)).Of(timer)!.Text);
+    }
+}

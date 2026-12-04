@@ -24,7 +24,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 LAUNCHER = REPO / "deploy" / "same-machine"
-VERSION = "0.11.14-nl"  # nl: the no-login edition (branch edition/no-login)
+VERSION = "0.11.15-nl"  # nl: the no-login edition (branch edition/no-login)
 
 # Alembic reads compiled migrations only (no migration source in the package).
 ALEMBIC_INI = """[alembic]

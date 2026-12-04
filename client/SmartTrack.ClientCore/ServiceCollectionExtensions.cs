@@ -39,11 +39,13 @@ public static class ServiceCollectionExtensions
         services.AddOptions<MachineOptions>().Bind(configuration.GetSection(MachineOptions.SectionName));
         // Settings > Machine connection saves machine-settings.json in the state folder; it wins over the startup values.
         services.AddSingleton(provider => new MachineSettingsStore(provider.GetRequiredService<StateDirectoryLock>().Directory));
+        services.AddSingleton(provider => new MachineProfileStore(provider.GetRequiredService<StateDirectoryLock>().Directory));
         services.AddSingleton(provider =>
         {
             var options = provider.GetRequiredService<MachineSettingsStore>().Load(provider.GetRequiredService<IOptions<MachineOptions>>().Value);
             var time = provider.GetRequiredService<TimeProvider>();
-            return new MachineMonitor(MachineMonitor.CreateReader(options, time), time, options);
+            var profile = provider.GetRequiredService<MachineProfileStore>().Find(options.ProfileId);
+            return new MachineMonitor(MachineMonitor.CreateReader(options, time), time, options, profile);
         });
         // PLC field settings saved from System & PLC for this installation (driver mode, logical station, M device;
         // ON-only fixed), in the client state folder. Applied once at start-up, before validation; explicit startup

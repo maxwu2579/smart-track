@@ -31,6 +31,7 @@ public static class AuditPresentation
         "sap_export_failed" => "Automatic export failed",
         "production_data_cleared" => "Production data cleared",
         "machine_command" => "Machine operated",
+        "machine_write" => "Machine operated",
         _ => action,
     };
 
@@ -40,36 +41,8 @@ public static class AuditPresentation
         "login", "logout", "login_failed", "login_locked", "user_created", "user_updated", "password_changed",
         "password_reset", "setting_changed", "settings_changed", "production_started", "production_stopped", "product_switched",
         "batch_created_by_carton", "sap_mappings_imported", "sap_mappings_rejected", "sap_mapping_changed", "sap_mapping_deleted",
-        "sap_export_written", "sap_export_failed", "production_data_cleared", "machine_command", "role_features_changed",
+        "sap_export_written", "sap_export_failed", "production_data_cleared", "machine_write", "role_features_changed",
     ];
-
-    private static string MachineCommandText(string? code)
-    {
-        if (code is null)
-        {
-            return "";
-        }
-
-        foreach (var command in new[]
-                 {
-                     Machine.FukaMc3.AlarmReset, Machine.FukaMc3.BuzzerReset, Machine.FukaMc3.Dispense,
-                     Machine.FukaMc3.NgStopsMachine(true), Machine.FukaMc3.NgStopsMachine(false),
-                 }
-                 .Concat(new[] { true, false }.SelectMany(on => new[]
-                 {
-                     Machine.FukaMc3.Label(on), Machine.FukaMc3.Reject(on), Machine.FukaMc3.RejectForced(on),
-                     Machine.FukaMc3.Btjd(on), Machine.FukaMc3.BtjdForced(on),
-                 }))
-                 .Concat(Enumerable.Range(0, Machine.FukaMc3.CounterLowWords.Count).Select(Machine.FukaMc3.ResetCounter)))
-        {
-            if (command.Code == code)
-            {
-                return command.Text;
-            }
-        }
-
-        return code;
-    }
 
     public static string UserText(AuditEntry entry) => string.IsNullOrEmpty(entry.ActorUsername) ? "—" : entry.ActorUsername;
     public static string TargetText(AuditEntry entry) => entry.TargetUsername ?? "";
@@ -133,9 +106,22 @@ public static class AuditPresentation
             case "sap_export_failed":
                 return Presentation.SapPresentation.ErrorText(Text("error"));
             case "machine_command":
-                var simulated = details.TryGetValue("simulated", out var sim) && sim.ValueKind == JsonValueKind.True;
-                return $"{MachineCommandText(Text("command"))} · {(Text("result") == "done" ? "done" : "failed")}"
-                    + (simulated ? " · simulated data" : "");
+                return $"{Text("command")?.Replace('_', ' ')} · {(Text("result") == "done" ? "done" : "failed")}"
+                    + (details.TryGetValue("simulated", out var simulatedCommand) && simulatedCommand.ValueKind == JsonValueKind.True ? " · simulated data" : "");
+            case "machine_write":
+                var operation = Text("operation") switch
+                {
+                    "press" => "pressed",
+                    "on" => "turned ON",
+                    "off" => "turned OFF",
+                    "set" => "set to " + (Number("value") ?? "?"),
+                    "reset" => "reset to 0",
+                    "test_write" => "written " + (Number("value") ?? "?") + " (write test)",
+                    "test_press" => "pressed (write test)",
+                    var other => other ?? "",
+                };
+                return $"{Text("address")} {operation} · {(Text("result") == "done" ? "done" : "failed")}"
+                    + (details.TryGetValue("simulated", out var simulatedWrite) && simulatedWrite.ValueKind == JsonValueKind.True ? " · simulated data" : "");
             case "production_data_cleared":
                 var scans = Number("event_receipts") ?? "0";
                 var parts = new List<string> { $"{scans} scans deleted" };
