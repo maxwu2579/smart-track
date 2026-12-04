@@ -44,18 +44,15 @@ public static class FixedFieldAddRules
                && !string.IsNullOrWhiteSpace(value);
     }
 
-    public const int MaxNameLength = 32;
+    public const int MaxNameLength = 64;
 
-    /// <summary>The scan columns a fixed field may not be named after (backend RESERVED_FIXED_KEYS), lower case.</summary>
-    public static readonly IReadOnlySet<string> ReservedNames = new HashSet<string>(StringComparer.Ordinal)
-    {
-        "timestamp", "captured", "factory", "product", "batch", "barcode", "ocr", "score", "count", "result", "reasons",
-    };
+    /// <summary>Whether the backend accepts this fixed field name (NameProblem finds nothing).</summary>
+    public static bool IsValidName(string? name) => !string.IsNullOrEmpty(name) && NameProblem(name) is null;
 
     /// <summary>
-    /// Why the backend would refuse this fixed field name (the rule of app.domain.custom_fields: 1-32 characters, an
-    /// ASCII letter or a Chinese character first, then ASCII letters, digits, Chinese characters, _ . -; not a scan
-    /// column), told to the operator in Chinese; null when the name is valid or still empty.
+    /// Why the backend would refuse this fixed field name (app.domain.custom_fields since revision 0020: free text,
+    /// 1-64 characters, no space at either end, no invisible character), told to the operator in Chinese; null when
+    /// the name is valid or still empty.
     /// </summary>
     public static string? NameProblem(string? name)
     {
@@ -64,41 +61,50 @@ public static class FixedFieldAddRules
             return null;
         }
 
-        var text = name.Normalize(System.Text.NormalizationForm.FormC);
-        var length = System.Globalization.StringInfo.ParseCombiningCharacters(text).Length;
-        if (length > MaxNameLength)
+        string text;
+        try
         {
-            return $"字段名最多 {MaxNameLength} 个字（现在 {length} 个）。";
+            text = name.Normalize(System.Text.NormalizationForm.FormC);
+        }
+        catch (ArgumentException)
+        {
+            return Invisible;
         }
 
-        if (text.Any(char.IsWhiteSpace))
+        if (text.Trim().Length == 0)
         {
-            return "字段名不能有空格。可以用 _ 或 - 代替，例如 Line_1。";
+            return "字段名不能只有空格。";
         }
 
-        if (char.IsAsciiDigit(text[0]))
+        var runes = new List<System.Text.Rune>();
+        for (var index = 0; index < text.Length;)
         {
-            return "字段名不能用数字开头，请用英文字母或中文开头，例如 Line1、一号线。";
+            if (System.Text.Rune.DecodeFromUtf16(text.AsSpan(index), out var rune, out var used) != System.Buffers.OperationStatus.Done)
+            {
+                return Invisible;
+            }
+
+            runes.Add(rune);
+            index += used;
         }
 
-        if (!IsAsciiLetter(text[0]) && !IsChinese(text[0]))
+        if (runes.Count > MaxNameLength)
         {
-            return $"字段名要用英文字母或中文开头，不能用“{text[0]}”开头。";
+            return $"字段名最多 {MaxNameLength} 个字（现在 {runes.Count} 个）。";
         }
 
-        var wrong = text.Where(c => !IsAsciiLetter(c) && !char.IsAsciiDigit(c) && !IsChinese(c) && c is not ('_' or '.' or '-'))
-            .Distinct().Take(3).ToList();
-        if (wrong.Count > 0)
+        if (text != text.Trim())
         {
-            return $"字段名不能有“{string.Join(" ", wrong)}”。只能用英文字母、数字、中文和 _ . - 这三个符号。";
+            return "字段名开头和结尾不能有空格（中间可以有）。";
         }
 
-        var key = new string(text.Select(c => c is >= 'A' and <= 'Z' ? (char)(c + 32) : c).ToArray());
-        return ReservedNames.Contains(key) ? $"“{text}”是扫码记录自带的列名，不能用作字段名，请换一个名字。" : null;
+        return runes.Any(rune => System.Text.Rune.GetUnicodeCategory(rune) is System.Globalization.UnicodeCategory.Control
+                or System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.Surrogate
+                or System.Globalization.UnicodeCategory.PrivateUse or System.Globalization.UnicodeCategory.OtherNotAssigned
+                or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator)
+            ? Invisible
+            : null;
     }
 
-    private static bool IsAsciiLetter(char c) => c is >= 'A' and <= 'Z' or >= 'a' and <= 'z';
-
-    // The backend's ranges: CJK Unified Ideographs and Extension A.
-    private static bool IsChinese(char c) => c is >= '㐀' and <= '䶿' or >= '一' and <= '鿿';
+    private const string Invisible = "字段名里有看不见的特殊字符（可能是从别处复制来的），请删掉后重新输入。";
 }

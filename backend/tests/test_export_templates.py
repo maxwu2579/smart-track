@@ -21,7 +21,7 @@ def body(**changes):
     {"utc_offset_minutes": -721}, {"utc_offset_minutes": 841}, {"utc_offset_minutes": 1}, {"utc_offset_minutes": True},
     {"file_format": "pdf"}, {"columns": []}, {"columns": [dict(source="barcode", header=str(i)) for i in range(65)]},
     {"columns": [dict(source="unknown", header="a")]}, {"columns": [dict(source="camera:Mixed", header="a")]},
-    {"columns": [dict(source="camera:中文", header="a")]}, {"columns": [dict(source="fixed:1bad", header="a")]},
+    {"columns": [dict(source="camera:中文", header="a")]}, {"columns": [dict(source="fixed: bad", header="a")]},
     {"columns": [dict(source="barcode", header="a"), dict(source="result", header="a")]},
     {"columns": [dict(source="barcode", header="")]}, {"columns": [dict(source="barcode", header="x" * 129)]},
 ])

@@ -16,10 +16,9 @@ Fixed names use NFC and the locale-independent ASCII A-Z fold; Camera names use 
 """
 
 from enum import StrEnum
-import re
 import unicodedata
 
-from app.domain.camera_fields import MAX_VALUE_LENGTH, name_key, value_problem
+from app.domain.camera_fields import MAX_VALUE_LENGTH, value_problem
 from app.domain.product_configuration import InvalidConfigurationValueError
 
 
@@ -32,21 +31,18 @@ class FieldScope(StrEnum):
 # D7: the most specific scope wins.
 SCOPE_PRECEDENCE = {FieldScope.BATCH: 3, FieldScope.PRODUCT: 2, FieldScope.FACTORY: 1}
 
-# Names a fixed field may not use, compared by their key (design revision 3, section 6.1):
-# they would be confused with authoritative columns. Names with a space ("Camera Score")
-# are already refused by the name rule.
-RESERVED_FIXED_KEYS = frozenset(
-    {"timestamp", "captured", "factory", "product", "batch", "barcode", "ocr", "score", "count", "result", "reasons"}
-)
-
-
 def validate_scope(value: object, field: str = "scope") -> FieldScope:
     if isinstance(value, str) and value in FieldScope.__members__:
         return FieldScope(value)
     raise InvalidConfigurationValueError(field, "must be FACTORY, PRODUCT or BATCH")
 
 
-_FIXED_NAME = re.compile(r"[A-Za-z\u3400-\u4dbf\u4e00-\u9fff][A-Za-z0-9_.\-\u3400-\u4dbf\u4e00-\u9fff]{0,31}\Z")
+# A fixed field name (owner decision 2026-12-04, revision 0020): free text for the operator, 1 to 64 characters,
+# without spaces at either end and without invisible characters (controls, format characters such as zero-width
+# spaces, line separators). Spaces inside, digits first, symbols and Chinese punctuation are allowed. Two names that
+# differ only in ASCII case are the same field (name_key). The name only labels the field: it is never parsed.
+FIXED_NAME_MAX_LENGTH = 64
+_INVISIBLE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
 
 
 def normalise_fixed_field_name(value: str) -> str:
@@ -54,20 +50,24 @@ def normalise_fixed_field_name(value: str) -> str:
 
 
 def is_valid_fixed_field_name(value: object) -> bool:
-    return isinstance(value, str) and _FIXED_NAME.fullmatch(normalise_fixed_field_name(value)) is not None
+    if not isinstance(value, str):
+        return False
+    name = normalise_fixed_field_name(value)
+    return (
+        1 <= len(name) <= FIXED_NAME_MAX_LENGTH
+        and name == name.strip()
+        and not any(unicodedata.category(character) in _INVISIBLE_CATEGORIES for character in name)
+    )
 
 
 def validate_fixed_name(value: object, field: str = "name") -> str:
-    """Normalize the fixed name before checking syntax and reserved names."""
+    """The NFC fixed field name, after the name rule."""
     if not is_valid_fixed_field_name(value):
         raise InvalidConfigurationValueError(
-            field, "must be 1-32 characters, starting with a letter or Chinese character; only letters, digits, Chinese characters, '_', '.', '-' are allowed"
+            field, f"must be 1-{FIXED_NAME_MAX_LENGTH} characters, without spaces at either end or invisible characters"
         )
     assert isinstance(value, str)
-    normalized = normalise_fixed_field_name(value)
-    if name_key(normalized) in RESERVED_FIXED_KEYS:
-        raise InvalidConfigurationValueError(field, "is reserved for a scan column")
-    return normalized
+    return normalise_fixed_field_name(value)
 
 
 def validate_fixed_value(value: object, field: str = "value") -> str:

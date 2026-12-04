@@ -457,7 +457,7 @@ public sealed class FixedFieldsView : OperatorView
         add.Add(PageKit.Pair(PageKit.Field("Field name", _nameBox), PageKit.Field("Fixed value", _valueBox)));
         _nameHint.ForeColor = _editNameHint.ForeColor = Theme.BadText;
         add.Add(PageKit.HideWhenEmpty(_nameHint));
-        add.Add(PageKit.Note("Name: 1-32 characters; start with an ASCII letter or Chinese character. Use only ASCII letters, digits, Chinese characters, _ - .; no spaces."));
+        add.Add(PageKit.Note("字段名可以随意写：中文、英文、数字、符号、中间的空格都可以，最多 64 个字。英文大小写不同算同一个名字。"));
         ((DarkButton)_addButton).Kind = ButtonKind.Primary;
         add.Add(PageKit.Buttons(_addButton));
         var edit = right.Add(new Section("Selected fixed field"));

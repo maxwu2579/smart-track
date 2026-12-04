@@ -64,7 +64,7 @@ public sealed class ExportTemplateDraft
             return false;
         }
         return split[0] == "camera" ? CameraFieldRules.IsValidName(split[1])
-            : split[0] == "fixed" && Regex.IsMatch(split[1], @"\A[A-Za-z\u3400-\u4dbf\u4e00-\u9fff][A-Za-z0-9_.\-\u3400-\u4dbf\u4e00-\u9fff]{0,31}\z", RegexOptions.CultureInvariant);
+            : split[0] == "fixed" && SmartTrack.ClientCore.Production.FixedFieldAddRules.IsValidName(split[1]);
     }
 
     public static string? LabelProblem(string value, int maximum)

@@ -472,13 +472,14 @@ class HistorySettingChange(Base):
 # --- Operator fixed fields (Phase 1.1G-M2) -------------------------------------------
 
 _NAME_CHECKS = (
-    ("(name COLLATE \"C\") ~ '^[A-Za-z][A-Za-z0-9_.-]{0,63}$'", "name_syntax"),
-    ('name_key = lower(name COLLATE "C")', "name_key_folded"),
+    # Free names since revision 0020 (app.domain.custom_fields holds the full rule).
     (
-        "name_key NOT IN ('timestamp', 'captured', 'factory', 'product', 'batch', 'barcode',"
-        " 'ocr', 'score', 'count', 'result', 'reasons')",
-        "name_not_reserved",
+        "char_length(name) BETWEEN 1 AND 64 AND name IS NFC NORMALIZED"
+        " AND (name COLLATE \"C\") !~ '[\\u0001-\\u001f\\u007f-\\u009f]'"
+        " AND (name COLLATE \"C\") !~ '^[[:space:]]|[[:space:]]$'",
+        "name_syntax",
     ),
+    ('name_key = lower(name COLLATE "C")', "name_key_folded"),
     # 1 to 256 characters (code points in a UTF-8 database), no C0/C1 control character.
     ("char_length(value) BETWEEN 1 AND 256 AND (value COLLATE \"C\") !~ '[\\u0001-\\u001f\\u007f-\\u009f]'", "value_text"),
     ("version_number >= 1", "version_number_positive"),

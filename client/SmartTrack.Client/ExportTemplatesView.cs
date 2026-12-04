@@ -379,7 +379,7 @@ public sealed class ExportTemplatesView : OperatorView
             var source = (_fieldKind.SelectedIndex == 1 ? "camera:" : "fixed:") + ExportTemplateDraft.NameKey(name);
             if (!ExportTemplateDraft.ValidSource(source))
             {
-                _message.Text = "Invalid field name. Camera names use ASCII; fixed names also allow Chinese characters (1-32).";
+                _message.Text = _fieldKind.SelectedIndex == 1 ? "相机字段名只能用英文字母开头，后面是英文字母、数字和 _ . -。" : FixedFieldAddRules.NameProblem(name) ?? "字段名不能为空。";
                 return;
             }
             AddColumn(source, name);

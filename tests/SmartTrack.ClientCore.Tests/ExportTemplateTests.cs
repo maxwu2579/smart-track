@@ -112,7 +112,8 @@ public sealed class ExportTemplateTests
     [InlineData("camera:serial", true)]
     [InlineData("camera:Serial", false)]
     [InlineData("camera:品牌", false)]
-    [InlineData("fixed:品牌！", false)]
+    [InlineData("fixed:品牌！", true)]
+    [InlineData("fixed: 品牌", false)]
     [InlineData("unknown", false)]
     public void Sources_use_their_own_name_rules(string source, bool valid)
     {
