@@ -703,6 +703,14 @@ public static class BuiltInProfiles
             items.Add(Axis(axis.Name + " maximum", $"D{axis.Limit}", 500, "mm"));
         }
 
+        // The HMI's lamps beside each axis: on while the position is at or beyond its maximum (M30/M31/M32, PLC steps
+        // 43..56); the axis then only moves back.
+        string[] limits = ["M30", "M31", "M32"];
+        for (var i = 0; i < axes.Length; i++)
+        {
+            items.Add(Item("Auto axis", axes[i].Name + " at maximum", MachineItemKind.Lamp, limits[i]));
+        }
+
         // SYSTEM SETTING: the delays (the machine lock date is not shown).
         items.Add(Item("System", "Buzzer delay off", MachineItemKind.Setting, "D192") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 300 });
         items.Add(Item("System", "Gap detect alarm delay on", MachineItemKind.Setting, "D190") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 600 });
@@ -739,8 +747,8 @@ public static class BuiltInProfiles
         [
             ("Y0", "Label dispense pulse"), ("Y1", "Appc vertical pulse"), ("Y2", "Appc horizontal pulse"), ("Y3", "Centering horizontal pulse"),
             ("Y4", "Appc vertical direction"), ("Y5", "Appc horizontal direction"), ("Y6", "Centering horizontal direction"),
-            ("Y11", "Green tower light"), ("Y12", "Red tower light"), ("Y13", "Buzzer"), ("Y14", "Inverter run relay"),
-            ("Y15", "Reject cylinder"), ("Y16", "Camera signal"),
+            ("Y7", "Weight check cylinder"), ("Y11", "Green tower light"), ("Y12", "Red tower light"), ("Y13", "Buzzer"),
+            ("Y14", "Inverter run relay"), ("Y15", "Reject cylinder"), ("Y16", "Camera signal"),
         ];
         items.AddRange(outputs.Select(output => Item("Outputs (Y)", output.Name, MachineItemKind.Lamp, output.Address)));
         return items;

@@ -80,6 +80,9 @@ public sealed class MachineView : UserControl
     private Section? _noAlarms;
     private Label? _noAlarmsNote;
     private string _choice = MachinePageLayout.All;
+    // The width the values, buttons and lamps were laid out for (see Available).
+    private int _width = 1;
+    private bool _relayout;
     private CancellationTokenSource? _closing = new();
     private MachineReading? _last;
     private string _error = "";
@@ -135,7 +138,27 @@ public sealed class MachineView : UserControl
         }
 
         base.OnLayout(e);
+        // Wider or narrower: the page is built again with as many columns as fit (once the layout is done).
+        if (!_relayout && IsHandleCreated && _content is not null && Resized())
+        {
+            _relayout = true;
+            BeginInvoke(() =>
+            {
+                _relayout = false;
+                if (!IsDisposed && Resized())
+                {
+                    Rebuild();
+                }
+            });
+        }
     }
+
+    private bool Resized() => Math.Abs(Available(_choice) - _width) > PageKit.Px(this, 48);
+
+    // The width the values of a tab have: like the HMI, a tab fills the page's width rather than one narrow column.
+    // All has the alarms and lamps on the right; one tab has the whole width.
+    private int Available(string choice) =>
+        Math.Max(PageKit.Px(this, 300), Width - PageKit.Px(this, 70) - (choice == MachinePageLayout.All ? PageKit.Px(this, 532) : 0));
 
     // Settings › Machine link changed the source or the profile: the page is built again for it.
     private void SourceChanged(object? sender, EventArgs e)
@@ -190,6 +213,8 @@ public sealed class MachineView : UserControl
 
         _menus.Clear();
         var profile = Shown;
+        _choice = MachinePageLayout.Normalize(profile, Editing ? _choice : _choices?.Load(profile.Id));
+        _width = Available(_choice);
         foreach (var (name, items) in profile.Groups())
         {
             var section = new Section(name);
@@ -216,7 +241,6 @@ public sealed class MachineView : UserControl
         // Every table, shown or not, innermost first; the columns and the split last.
         _tables = [.. _sections.Values.Concat([_noValues, _noAlarms]).SelectMany(Tables), .. Tables(_content)];
         BuildBar(profile);
-        _choice = MachinePageLayout.Normalize(profile, Editing ? _choice : _choices?.Load(profile.Id));
         Arrange();
         Controls.Add(_content);
         BuildStrip(profile);
@@ -359,6 +383,12 @@ public sealed class MachineView : UserControl
             _choices?.Save(_monitor.Profile.Id, group);
         }
 
+        if (Available(group) != _width)
+        {
+            Rebuild();
+            return;
+        }
+
         SuspendLayout();
         Arrange();
         ResumeLayout(true);
@@ -429,38 +459,68 @@ public sealed class MachineView : UserControl
         // An alarm tab's buttons (ALARM RESET…) are already in the alarm strip above it.
         var buttons = MachinePageLayout.AlarmPanel(items) ? []
             : items.Where(item => item.Kind is MachineItemKind.Button or MachineItemKind.Switch).Select(ActionButton).ToArray();
-        // Rows of three that do not wrap: a wrapping row is measured narrow by the section and leaves empty space below.
-        foreach (var row in buttons.Chunk(3))
+        // Rows that do not wrap (a wrapping row is measured narrow by the section and leaves empty space below), each
+        // as full as the width allows.
+        var line = new List<Control>();
+        var used = 0;
+        foreach (var button in buttons)
         {
-            var panel = PageKit.Buttons(row);
-            panel.WrapContents = false;
-            section.Add(panel);
+            var width = button.GetPreferredSize(Size.Empty).Width + PageKit.Px(this, 8);
+            if (line.Count > 0 && used + width > _width)
+            {
+                AddButtons(section, line);
+                (line, used) = ([], 0);
+            }
+
+            line.Add(button);
+            used += width;
+        }
+
+        if (line.Count > 0)
+        {
+            AddButtons(section, line);
         }
 
         var values = items.Where(item => item.Kind is MachineItemKind.Value or MachineItemKind.Setting or MachineItemKind.Reset or MachineItemKind.Recipe).ToList();
         if (values.Count > 0)
         {
-            // Like the HMI: the name (with its unit) right-aligned before its box, a button after it where it has one.
+            // Like the HMI: the name (with its unit) right-aligned before its box, a button after it where it has one; in
+            // as many columns as the page's width holds, filled top to bottom.
+            // A column is as wide as the longest name, its box and its button.
+            using var font = Theme.Body(10f, FontStyle.Bold);
+            var name = values.Max(item => TextRenderer.MeasureText(item.Unit.Length > 0 ? $"{item.Name} ({item.Unit})" : item.Name, font).Width);
+            var cell = name + PageKit.Px(this, 12 + 150 + 12 + 28)
+                + (values.Any(item => item.Kind is MachineItemKind.Reset or MachineItemKind.Recipe) ? PageKit.Px(this, 100) : 0);
+            var columns = Math.Clamp(_width / Math.Max(1, cell), 1, Math.Min(4, values.Count));
+            var rows = (values.Count + columns - 1) / columns;
             var table = new TableLayoutPanel
             {
-                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 3, BackColor = Color.Transparent,
-                Margin = new Padding(0, 0, 0, 6),
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = columns * 3, RowCount = rows,
+                BackColor = Color.Transparent, Margin = new Padding(0, 0, 0, 6),
             };
-            table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            foreach (var item in values)
+            for (var i = 0; i < columns * 3; i++)
             {
-                var row = table.RowCount++;
+                table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            }
+
+            for (var i = 0; i < rows; i++)
+            {
                 table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            }
+
+            for (var index = 0; index < values.Count; index++)
+            {
+                var item = values[index];
+                var (row, first) = (index % rows, index / rows * 3);
                 table.Controls.Add(new Label
                 {
                     AutoSize = true, Text = item.Unit.Length > 0 ? $"{item.Name} ({item.Unit})" : item.Name, Font = Theme.Body(10f, FontStyle.Bold),
-                    ForeColor = Theme.Ink2, Anchor = AnchorStyles.Right, Margin = new Padding(0, 4, 12, 4), UseMnemonic = false,
-                }, 0, row);
+                    ForeColor = Theme.Ink2, Anchor = AnchorStyles.Right, Margin = new Padding(first == 0 ? 0 : PageKit.Px(this, 28), 4, 12, 4),
+                    UseMnemonic = false,
+                }, first, row);
                 var entry = item.Kind is MachineItemKind.Setting or MachineItemKind.Recipe;
                 var box = new ValueBox(entry) { Margin = new Padding(0, 4, 12, 4) };
-                table.Controls.Add(box, 1, row);
+                table.Controls.Add(box, first + 1, row);
                 _renderers.Add(reading => box.Value = reading?.Of(item) is { } value ? Plain(value) : "—");
                 if (entry)
                 {
@@ -472,7 +532,7 @@ public sealed class MachineView : UserControl
                 {
                     var button = Small(item.Kind == MachineItemKind.Recipe ? "LOAD…" : "RESET");
                     button.Click += async (_, _) => await (item.Kind == MachineItemKind.Reset ? ResetAsync(item) : ChangeAsync(item));
-                    table.Controls.Add(button, 2, row);
+                    table.Controls.Add(button, first + 2, row);
                 }
             }
 
@@ -486,7 +546,7 @@ public sealed class MachineView : UserControl
             // the active ones.
             var every = MachinePageLayout.AlarmPanel(items);
             var summary = new Label { AutoSize = true, Font = Theme.Body(11f, FontStyle.Bold), Margin = new Padding(0, 2, 0, 6), UseMnemonic = false };
-            var list = new LampList(Theme.Red, showDevice: every);
+            var list = new LampList(Theme.Red, showDevice: every) { Columns = every ? LampColumns(420) : 1 };
             section.Add(summary);
             section.Add(list);
             if (!every)
@@ -508,11 +568,20 @@ public sealed class MachineView : UserControl
         var lamps = items.Where(item => item.Kind == MachineItemKind.Lamp).ToList();
         if (lamps.Count > 0)
         {
-            var list = new LampList(Theme.Pass, showDevice: true);
+            var list = new LampList(Theme.Pass, showDevice: true) { Columns = LampColumns(340) };
             section.Add(list);
             _renderers.Add(reading => list.SetItems(lamps.Select(item => reading?.Of(item) is { } value ? Lamp(value)
                 : new LampItem(item.Address, item.Name, false)).ToList()));
         }
+    }
+
+    private int LampColumns(int logical) => Math.Clamp(_width / Math.Max(1, PageKit.Px(this, logical)), 1, 4);
+
+    private static void AddButtons(Section section, List<Control> row)
+    {
+        var panel = PageKit.Buttons([.. row]);
+        panel.WrapContents = false;
+        section.Add(panel);
     }
 
     // --- edit mode ---------------------------------------------------------------------------------------------------
@@ -1248,6 +1317,8 @@ internal sealed class ValueBox : Control
         Font = Theme.Body(11f, FontStyle.Bold);
         BackColor = Theme.Well;
         AccessibleRole = entry ? AccessibleRole.PushButton : AccessibleRole.StaticText;
+        // Sized now: a box whose value never changes from "—" (no reading yet) would otherwise stay 0 wide and unseen.
+        Size = Wanted();
     }
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -1440,8 +1511,39 @@ internal sealed class LampList : Control
 
     private int RowHeight => PageKit.Px(this, 26);
 
+    private int _columns = 1;
+
+    /// <summary>The lamps in this many columns, filled top to bottom (on a wide page).</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public int Columns
+    {
+        get => _columns;
+        set
+        {
+            _columns = Math.Max(1, value);
+            Fit();
+        }
+    }
+
+    private int Rows => (_items.Count + _columns - 1) / _columns;
+
+    private void Fit()
+    {
+        Height = Rows * RowHeight;
+        Invalidate();
+    }
+
     /// <summary>The row under a point, or null.</summary>
-    public int? IndexAt(Point point) => point.Y >= 0 && point.Y / RowHeight < _items.Count ? point.Y / RowHeight : null;
+    public int? IndexAt(Point point)
+    {
+        if (point.Y < 0 || point.X < 0 || Rows == 0)
+        {
+            return null;
+        }
+
+        var index = point.X / Math.Max(1, Width / _columns) * Rows + point.Y / RowHeight;
+        return point.Y / RowHeight < Rows && index < _items.Count ? index : null;
+    }
 
     public void SetItems(IReadOnlyList<LampItem> items)
     {
@@ -1454,7 +1556,7 @@ internal sealed class LampList : Control
         _items = items;
         if (resized)
         {
-            Height = items.Count * RowHeight;
+            Height = Rows * RowHeight;
             Visible = items.Count > 0;
         }
         Invalidate();
@@ -1463,7 +1565,7 @@ internal sealed class LampList : Control
     protected override void OnDpiChangedAfterParent(EventArgs e)
     {
         base.OnDpiChangedAfterParent(e);
-        Height = _items.Count * RowHeight;
+        Height = Rows * RowHeight;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -1475,16 +1577,19 @@ internal sealed class LampList : Control
         var dot = PageKit.Px(this, 12);
         var deviceWidth = _showDevice ? PageKit.Px(this, 64) : 0;
         using var mono = Theme.Mono(9.5f);
+        var rows = Math.Max(1, Rows);
+        var columnWidth = Width / _columns;
         for (var i = 0; i < _items.Count; i++)
         {
             var item = _items[i];
-            var top = i * row;
+            var top = i % rows * row;
+            var left = i / rows * columnWidth;
             using (var brush = new SolidBrush(item.On ? _on : Theme.Line))
             {
-                graphics.FillEllipse(brush, PageKit.Px(this, 2), top + (row - dot) / 2, dot, dot);
+                graphics.FillEllipse(brush, left + PageKit.Px(this, 2), top + (row - dot) / 2, dot, dot);
             }
 
-            var x = PageKit.Px(this, 2) + dot + PageKit.Px(this, 10);
+            var x = left + PageKit.Px(this, 2) + dot + PageKit.Px(this, 10);
             if (_showDevice)
             {
                 TextRenderer.DrawText(graphics, item.Device, mono, new Rectangle(x, top, deviceWidth, row), item.On ? Theme.Ink : Theme.Ink3,
@@ -1492,7 +1597,7 @@ internal sealed class LampList : Control
                 x += deviceWidth;
             }
 
-            TextRenderer.DrawText(graphics, item.Name, Font, new Rectangle(x, top, Math.Max(0, Width - x), row),
+            TextRenderer.DrawText(graphics, item.Name, Font, new Rectangle(x, top, Math.Max(0, left + columnWidth - x - PageKit.Px(this, 8)), row),
                 item.On ? (_showDevice ? Theme.Ink : Theme.BadText) : Theme.Ink3,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
