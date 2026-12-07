@@ -329,6 +329,17 @@ public sealed class SimulatedMachineReader(TimeProvider time) : IMachineWordRead
         Put("D190", 100);
         Put("D192", 300);
         Put("D355", 50);
+        PutDouble(400, BitConverter.SingleToInt32Bits(100f));   // weight adjust
+        // Auto axis: move speeds 5 mm/s, distances at the positions, homing 3 mm/s, jog 2 mm/s, maximum 300 mm.
+        foreach (var (speed, distance, limit, mm) in new[] { (260, 262, 200, 42.50), (270, 272, 202, 118.20), (280, 282, 204, 86.00) })
+        {
+            PutDouble(speed, (int)(5 / 0.000781));
+            PutDouble(distance, (int)(mm / 0.000781));
+            PutDouble(limit, (int)(300 / 0.000781));
+        }
+
+        PutDouble(266, (int)(3 / 0.000781));
+        PutDouble(268, (int)(2 / 0.000781));
         Put("M0", (1 << 11) | (1 << 12));   // machine OK, running
         var product = tick % 2 == 0;
         // X4 product sensor, X5 camera sensor, X7 label gap blinking; X12 stop and X13 E-stop are normally closed (on).

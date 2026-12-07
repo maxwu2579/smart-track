@@ -661,20 +661,54 @@ public static class BuiltInProfiles
         // Inverter analog output (0-10 V, SD6180 = D221 at PLC step 1003), as the HMI: raw × 0.0782 / 10.
         items.Add(Item("Counters", "BTJD speed", MachineItemKind.Setting, "D221") with { Scale = 0.00782, Decimals = 1, Minimum = 0, Maximum = 30 });
 
-        // AUTO AXIS: positions as the HMI shows them (raw × 0.0781 / 100 mm); moving them one by one stays on the HMI.
+        // AUTO AXIS (HMI screens 40..43): pulses as the HMI shows them, raw × 0.0781 / 100 (mm, mm/s), all 32-bit.
+        // HOME and MOVE TO POS. are rising edges of M200/M201/M205 and M202/M203/M204 (PLC steps 680..901: DSZR at the
+        // homing speed, DRVA to the move distance at the move speed). Jogging (held buttons) stays on the HMI.
+        const double axisMm = 0.000781;
+        MachineItem Axis(string name, string address, double maximum, string unit) =>
+            Item("Auto axis", name, MachineItemKind.Setting, address)
+                with { Type = MachineDataType.Int32, Scale = axisMm, Decimals = 2, Unit = unit, Minimum = 0, Maximum = maximum };
         const string axisStates = "0=Position reached;1=Homed;2=Homing;3=Moving to position;4=Jogging;5=Stopped;6=Moving to offset;7=Offset reached";
-        (string Name, int Position, int State)[] axes = [("Appc vertical", 20, 45), ("Appc horizontal", 30, 46), ("Centering horizontal", 50, 47)];
-        foreach (var (name, position, state) in axes)
+        (string Name, string Short, int Position, int State, string Home, string Move, int Speed, int Distance, int Limit)[] axes =
+        [
+            ("Appc vertical", "APPC VERT", 20, 45, "M200", "M202", 260, 262, 200),
+            ("Appc horizontal", "APPC HORIZ", 30, 46, "M201", "M203", 270, 272, 202),
+            ("Centering horizontal", "CENTERING", 50, 47, "M205", "M204", 280, 282, 204),
+        ];
+        foreach (var axis in axes)
         {
-            items.Add(Item("Auto axis", name + " position", MachineItemKind.Value, $"D{position}")
-                with { Type = MachineDataType.Int32, Scale = 0.000781, Decimals = 2, Unit = "mm" });
-            items.Add(Item("Auto axis", name + " state", MachineItemKind.Value, $"D{state}") with { Texts = axisStates });
+            items.Add(Item("Auto axis", $"{axis.Short} HOME", MachineItemKind.Button, axis.Home) with { Confirm = true });
+            items.Add(Item("Auto axis", $"{axis.Short} MOVE TO POS.", MachineItemKind.Button, axis.Move) with { Confirm = true });
+        }
+
+        items.Add(Item("Auto axis", "HOME ALL", MachineItemKind.Button, "M208") with { Confirm = true });
+        items.Add(Item("Auto axis", "MOVE ALL", MachineItemKind.Button, "M207") with { Confirm = true });
+        // The HMI's "SAVE AXIS TO RECIPE" (PLC step 941): copies the three positions into the move distances (D262, D272,
+        // D282); the recipe itself is then saved on the HMI.
+        items.Add(Item("Auto axis", "SAVE AXIS TO DISTANCES", MachineItemKind.Button, "M206") with { Confirm = true });
+        foreach (var axis in axes)
+        {
+            items.Add(Item("Auto axis", axis.Name + " position", MachineItemKind.Value, $"D{axis.Position}")
+                with { Type = MachineDataType.Int32, Scale = axisMm, Decimals = 2, Unit = "mm" });
+            items.Add(Item("Auto axis", axis.Name + " state", MachineItemKind.Value, $"D{axis.State}") with { Texts = axisStates });
+            items.Add(Axis(axis.Name + " move speed", $"D{axis.Speed}", 10, "mm/s"));
+            items.Add(Axis(axis.Name + " move distance", $"D{axis.Distance}", 400, "mm"));
+        }
+
+        items.Add(Axis("Homing speed", "D266", 10, "mm/s"));
+        items.Add(Axis("Jog speed", "D268", 10, "mm/s"));
+        // MAX AXIS SETTING: beyond it, alarms "AutoAxis 1/2 Maximum Reached" (PLC steps 43..55).
+        foreach (var axis in axes)
+        {
+            items.Add(Axis(axis.Name + " maximum", $"D{axis.Limit}", 500, "mm"));
         }
 
         // SYSTEM SETTING: the delays (the machine lock date is not shown).
         items.Add(Item("System", "Buzzer delay off", MachineItemKind.Setting, "D192") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 300 });
         items.Add(Item("System", "Gap detect alarm delay on", MachineItemKind.Setting, "D190") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 600 });
         items.Add(Item("System", "Camera delay off", MachineItemKind.Setting, "D355") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 600 });
+        // DISPENSER ROLLER SETTING's "Weight Adjust": the load cell's factor (PLC step 1031, D227 = input × D400).
+        items.Add(Item("System", "Weight adjust", MachineItemKind.Setting, "D400") with { Type = MachineDataType.Float, Decimals = 0, Minimum = 0, Maximum = 200 });
 
         // ALARMS, with the HMI's bottom-bar ALARM RESET and BUZZER RESET: always shown beside the chosen screen.
         items.Add(Item("Alarms", "ALARM RESET", MachineItemKind.Button, "M300"));
