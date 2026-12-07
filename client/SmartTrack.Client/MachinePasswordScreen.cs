@@ -194,8 +194,10 @@ internal sealed class MachinePasswordScreen : Form
         layout.Controls.Add(new Label
         {
             AutoSize = true, MaximumSize = new Size(Px(560), 0), ForeColor = Theme.Ink3, UseMnemonic = false,
-            Text = _access.SettingsProtected ? "Changing a password needs SYSADMIN."
-                : "SYSADMIN has no password yet: set it first; from then on, changing a password needs it.",
+            Text = _access.SettingsProtected
+                ? "A password is changed by its level or a higher one: unlocked as SUPERVISOR, you change the SUPERVISOR, USER3 and USER2 "
+                  + "passwords; only SYSADMIN changes the SYSADMIN one."
+                : "SYSADMIN has no password yet: set it first. From then on, a password is changed by its level or a higher one.",
         });
         layout.Controls.Add(Caption("Level"));
         layout.Controls.Add(level);

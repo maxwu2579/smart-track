@@ -116,8 +116,9 @@ public sealed class MachineLinkView : OperatorView
             passwords.Add(_passwordState);
             passwords.Add(PageKit.Note("Like the HMI's Password screen: each row of the MACHINE page needs a level (EDIT PAGE shows it); a "
                 + "row above the unlocked level asks for a password. USER1 needs none. One password per level: it unlocks that level and "
-                + "the ones below. Locked again after 30 minutes without an operation, or with LOCK. This page, Machine profiles and EDIT "
-                + "PAGE need SYSADMIN once SYSADMIN has a password: set that one first. Forgotten passwords: delete "
+                + "the ones below. Locked again after 30 minutes without an operation, or with LOCK. Set SYSADMIN first: from then on this "
+                + "page, Machine profiles and EDIT PAGE need SYSADMIN, and a password is changed by its level or a higher one (a "
+                + "SUPERVISOR changes the SUPERVISOR, USER3 and USER2 passwords). Forgotten passwords: delete "
                 + "machine-passwords.json in the client state folder."));
             for (var level = MachineLevels.Lowest + 1; level <= MachineLevels.Top; level++)
             {

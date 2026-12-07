@@ -129,6 +129,25 @@ public sealed class MachineAccessTests : IDisposable
     }
 
     [Fact]
+    public void A_password_is_changed_by_its_level_or_a_higher_one_once_SYSADMIN_has_one()
+    {
+        var store = new MachinePasswordStore(_directory);
+        var access = new MachineAccess(store, _time);
+        Assert.True(access.AllowsPasswordChange(7));
+
+        store.Set(7, "7777");
+        store.Set(3, "3333");
+        Assert.False(access.AllowsPasswordChange(1));
+        access.Unlock("3333");
+        Assert.True(access.AllowsPasswordChange(1));
+        Assert.True(access.AllowsPasswordChange(3));
+        Assert.False(access.AllowsPasswordChange(5));
+        Assert.False(access.AllowsPasswordChange(7));
+        access.Unlock("7777");
+        Assert.True(access.AllowsPasswordChange(7));
+    }
+
+    [Fact]
     public void The_FUKA_rows_need_the_HMI_levels()
     {
         int Level(string address) => BuiltInProfiles.Fuka.Items.Single(item => item.Address == address && item.Writes).Level;

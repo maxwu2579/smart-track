@@ -248,6 +248,12 @@ public sealed class MachineAccess(MachinePasswordStore passwords, TimeProvider t
     /// </summary>
     public bool AllowsSettings => !passwords.IsSet(MachineLevels.Top) || Level >= MachineLevels.Top;
 
+    /// <summary>
+    /// The password of <paramref name="level"/> may be set or removed: by that level or a higher one (a supervisor manages
+    /// the passwords below theirs; only SYSADMIN the SYSADMIN one), or by anyone while SYSADMIN has no password (setup).
+    /// </summary>
+    public bool AllowsPasswordChange(int level) => !passwords.IsSet(MachineLevels.Top) || Level >= level;
+
     /// <summary>The settings are protected: SYSADMIN has a password.</summary>
     public bool SettingsProtected => passwords.IsSet(MachineLevels.Top);
 

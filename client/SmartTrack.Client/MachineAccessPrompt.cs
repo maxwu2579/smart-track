@@ -73,8 +73,8 @@ internal static class MachineAccessPrompt
     }
 
     /// <summary>
-    /// Sets (or with <paramref name="remove"/> removes) the password of a level, after SYSADMIN (anyone while SYSADMIN
-    /// has no password). Null when cancelled, else whether it was done and what to tell the operator.
+    /// Sets (or with <paramref name="remove"/> removes) the password of a level, by that level or a higher one (anyone
+    /// while SYSADMIN has no password). Null when cancelled, else whether it was done and what to tell the operator.
     /// </summary>
     public static (bool Ok, string Message)? ChangePassword(IWin32Window owner, MachineAccess access, int level, string typed, string again,
         bool remove, ProductionConsole? console, AuditReporter? audit)
@@ -101,9 +101,15 @@ internal static class MachineAccessPrompt
             return null;
         }
 
-        if (!RequireSettings(owner, access, "Changing the passwords", console, audit))
+        // By levels: unlocked to this level or a higher one (anyone while SYSADMIN has no password).
+        if (access.AllowsPasswordChange(level))
         {
-            return null;
+            access.Touch();
+        }
+        else if (!Unlock(owner, access, $"Changing the password of {name} needs {name} or higher (now: {MachineLevels.Name(access.Level)}).",
+                     console, audit) || !access.AllowsPasswordChange(level))
+        {
+            return access.AllowsPasswordChange(level) ? null : (false, $"Changing the password of {name} needs {name} or higher.");
         }
 
         var wasProtected = access.SettingsProtected;
