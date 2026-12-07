@@ -399,3 +399,75 @@ public sealed class MachineProfileTemplateTests
         }
     }
 }
+
+public sealed class MachinePageEditTests
+{
+    private static MachineItem Row(string group, string name, MachineItemKind kind = MachineItemKind.Value, string address = "D1") =>
+        new() { Group = group, Name = name, Kind = kind, Address = address };
+
+    private static readonly MachineItem A1 = Row("A", "a1");
+    private static readonly MachineItem A2 = Row("A", "a2", MachineItemKind.Button, "M1");
+    private static readonly MachineItem A3 = Row("A", "a3");
+    private static readonly MachineItem B1 = Row("B", "b1");
+    private static readonly MachineItem C1 = Row("C", "c1");
+    private static readonly IReadOnlyList<MachineItem> Rows = [A1, A2, A3, B1, C1];
+
+    private static IEnumerable<string> Names(IEnumerable<MachineItem> rows) => rows.Select(row => row.Name);
+
+    [Fact]
+    public void Moving_up_and_down_skips_rows_shown_elsewhere_in_the_section()
+    {
+        // a2 is a button (shown on top), so a3 moves up past it to a1's place.
+        Assert.Equal(["a3", "a2", "a1", "b1", "c1"], Names(MachinePageEdit.Move(Rows, A3, -1)));
+        Assert.False(MachinePageEdit.CanMove(Rows, A1, -1));
+        Assert.False(MachinePageEdit.CanMove(Rows, A2, +1));
+        Assert.False(MachinePageEdit.CanMove(Rows, B1, +1));
+    }
+
+    [Fact]
+    public void A_row_moved_to_another_tab_goes_to_its_end()
+    {
+        var moved = MachinePageEdit.MoveTo(Rows, A1, "B");
+
+        Assert.Equal(["a2", "a3", "b1", "a1", "c1"], Names(moved));
+        Assert.Equal("B", moved[3].Group);
+        Assert.Equal("New", MachinePageEdit.MoveTo(Rows, C1, "New")[^1].Group);
+    }
+
+    [Fact]
+    public void Tabs_are_renamed_moved_and_removed_with_their_rows()
+    {
+        Assert.Equal(["Z", "Z", "Z", "B", "C"], MachinePageEdit.RenameGroup(Rows, "A", "Z").Select(row => row.Group));
+        Assert.Equal(["b1", "a1", "a2", "a3", "c1"], Names(MachinePageEdit.MoveGroup(Rows, "B", -1)));
+        Assert.Equal(Names(Rows), Names(MachinePageEdit.MoveGroup(Rows, "A", -1)));
+        Assert.Equal(["a1", "a2", "a3", "c1"], Names(MachinePageEdit.RemoveGroup(Rows, "B")));
+    }
+
+    [Fact]
+    public void Rows_are_added_to_their_tab_duplicated_after_themselves_and_replaced_in_place()
+    {
+        Assert.Equal(["a1", "a2", "a3", "new", "b1", "c1"], Names(MachinePageEdit.Add(Rows, Row("A", "new"))));
+        Assert.Equal(["a1", "a1 2", "a2", "a3", "b1", "c1"], Names(MachinePageEdit.Duplicate(Rows, A1, A1 with { Name = "a1 2" })));
+        Assert.Equal(["a1", "x", "a3", "b1", "c1"], Names(MachinePageEdit.Replace(Rows, A2, A2 with { Name = "x" })));
+        Assert.Equal(["a1", "a3", "b1", "c1"], Names(MachinePageEdit.Remove(Rows, A2)));
+    }
+
+    [Fact]
+    public void Tab_names_must_be_new_and_unique_names_get_a_number()
+    {
+        Assert.NotNull(MachinePageEdit.GroupNameProblem(Rows, " "));
+        Assert.NotNull(MachinePageEdit.GroupNameProblem(Rows, "b"));
+        Assert.Null(MachinePageEdit.GroupNameProblem(Rows, "a", renaming: "A"));
+        Assert.Null(MachinePageEdit.GroupNameProblem(Rows, "Setting 2"));
+        Assert.Equal("x 3", MachinePageEdit.Unique("x", ["x", "X 2"]));
+    }
+
+    [Fact]
+    public void Every_kind_has_a_place_in_its_section()
+    {
+        foreach (var kind in Enum.GetValues<MachineItemKind>())
+        {
+            Assert.InRange(MachinePageEdit.Place(kind), 0, 3);
+        }
+    }
+}

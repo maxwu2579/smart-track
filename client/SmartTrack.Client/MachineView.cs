@@ -13,7 +13,10 @@ namespace SmartTrack.Client;
 /// the page is visible, laid out like the machine's HMI: a bar names the profile's groups like the HMI's screens (MAIN,
 /// SETTING, SETTING 2…), and the alarm group, with its reset buttons, is always beside the chosen one. Each group is a
 /// section: switches and buttons on top, then values in boxes like the HMI's (a setting's box is clicked to change
-/// it, a reset has RESET), then alarms (only the active ones) and lamps. Operating is possible
+/// it, a reset has RESET), then alarms (only the active ones) and lamps. EDIT PAGE turns the page into an editor of
+/// its profile: each button, box and lamp is clicked to change it or right-clicked to move or delete it, a tab is
+/// right-clicked to rename, move or delete it, + ADD ROW and + TAB add; nothing is read into or written to the PLC from
+/// it, and SAVE keeps the result (a built-in profile is saved as a copy, used from then on). Operating is possible
 /// only when Settings › Machine link allows it; each operation is confirmed when its row asks for it, sent one at a
 /// time, checked on the PLC where it has a visible result, and audited (address and operation, never a typed name).
 /// </summary>
@@ -44,6 +47,14 @@ public sealed class MachineView : UserControl
     // One section per group of the profile, built once; the group bar only moves them between the two columns.
     private readonly Dictionary<string, Section> _sections = new(StringComparer.Ordinal);
     private readonly MachinePageChoiceStore? _choices;
+    private readonly MachineProfileStore? _profiles;
+    private readonly MachineSettingsStore? _settings;
+    // Edit mode: the rows being edited (null when not editing), and the profile they started from.
+    private List<MachineItem>? _draft;
+    private string _draftOf = "";
+    // The result of SAVE, shown once the page is built again for the saved profile.
+    private string? _saved;
+    private readonly List<ContextMenuStrip> _menus = [];
     // The group bar: All and every group but the alarm groups, which are always shown on the right.
     private readonly FlowLayoutPanel _bar = new()
     {
@@ -67,10 +78,12 @@ public sealed class MachineView : UserControl
     private bool _sending;
 
     public MachineView(MachineMonitor monitor, IOptions<MachineOptions> options, ProductionConsole? console = null, AuditReporter? audit = null,
-        MachinePageChoiceStore? choices = null)
+        MachinePageChoiceStore? choices = null, MachineProfileStore? profiles = null, MachineSettingsStore? settings = null)
     {
         _monitor = monitor;
         _choices = choices;
+        _profiles = profiles;
+        _settings = settings;
         _console = console;
         _audit = audit;
         BackColor = Theme.Bg;
@@ -113,7 +126,15 @@ public sealed class MachineView : UserControl
             {
                 _last = null;
                 _error = "";
-                _result = "";
+                _result = _saved ?? "";
+                _resultOk = _saved is not null;
+                _saved = null;
+                if (_draft is not null && _monitor.Profile.Id != _draftOf)
+                {
+                    _draft = null;
+                    _result = "Another machine profile was chosen in Settings › Machine link: the unsaved page changes were dropped.";
+                }
+
                 Build();
                 _ = RefreshAsync();
             });
@@ -121,6 +142,13 @@ public sealed class MachineView : UserControl
     }
 
     // --- building the page from the profile ---------------------------------------------------------------------
+
+    private bool Editable => _profiles is not null && _settings is not null;
+
+    private bool Editing => _draft is not null;
+
+    // The profile the page shows: the one in use, or the rows being edited.
+    private MachineProfile Shown => _draft is { } draft ? _monitor.Profile with { Items = draft } : _monitor.Profile;
 
     private void Build()
     {
@@ -135,16 +163,31 @@ public sealed class MachineView : UserControl
             _content.Dispose();
         }
 
-        var profile = _monitor.Profile;
+        foreach (var menu in _menus)
+        {
+            menu.Dispose();
+        }
+
+        _menus.Clear();
+        var profile = Shown;
         foreach (var (name, items) in profile.Groups())
         {
             var section = new Section(name);
-            AddGroup(section, items);
+            if (Editing)
+            {
+                AddEditableGroup(section, name, items);
+            }
+            else
+            {
+                AddGroup(section, items);
+            }
+
             _sections[name] = section;
         }
 
         _noValues = new Section("Values");
-        _noValues.Add(PageKit.Note("This profile has no values, switches or buttons. Add them in Settings › Machine profiles."));
+        _noValues.Add(PageKit.Note(Editing ? "No rows here yet: + TAB adds a tab with its first row."
+            : "This profile has no values, switches or buttons. Add them with EDIT PAGE or in Settings › Machine profiles."));
         _noAlarms = new Section("Alarms");
         _noAlarmsNote = _noAlarms.Add(PageKit.Note("This profile lists no alarms."));
         _left = new PageColumn();
@@ -153,7 +196,7 @@ public sealed class MachineView : UserControl
         // Every table, shown or not, innermost first; the columns and the split last.
         _tables = [.. _sections.Values.Concat([_noValues, _noAlarms]).SelectMany(Tables), .. Tables(_content)];
         BuildBar(profile);
-        _choice = MachinePageLayout.Normalize(profile, _choices?.Load(profile.Id));
+        _choice = MachinePageLayout.Normalize(profile, Editing ? _choice : _choices?.Load(profile.Id));
         Arrange();
         Controls.Add(_content);
         // Docked below the header, the banner, the status line and the group bar.
@@ -164,20 +207,22 @@ public sealed class MachineView : UserControl
         ResumeLayout(true);
     }
 
-    // The group bar: each group the profile shows apart from its alarm groups, then All. Hidden with fewer than two.
+    // The group bar: each group the profile shows apart from its alarm groups, then All (with fewer than two groups,
+    // none), then EDIT PAGE, or while editing + TAB, SAVE and CANCEL. Hidden when there is nothing to show.
     private void BuildBar(MachineProfile profile)
     {
-        foreach (var (_, button, _) in _barButtons)
+        foreach (var control in _bar.Controls.Cast<Control>().ToList())
         {
-            button.Dispose();
+            control.Dispose();
         }
 
         _barButtons.Clear();
         _bar.Controls.Clear();
         var choices = MachinePageLayout.Choices(profile);
+        var tabs = choices.Count >= 2 || (Editing && choices.Count > 0);
         // Not read back from Visible: while the page is hidden (a profile chosen in Settings), it reads false whatever
         // was set, and the bar was left without its buttons.
-        var shown = choices.Count >= 2;
+        var shown = tabs || Editable;
         _bar.Visible = shown;
         if (!shown)
         {
@@ -185,18 +230,48 @@ public sealed class MachineView : UserControl
         }
 
         var groups = profile.Groups().ToDictionary(group => group.Group, group => group.Items, StringComparer.Ordinal);
-        foreach (var group in choices.Append(MachinePageLayout.All))
+        foreach (var group in tabs ? choices.Append(MachinePageLayout.All) : Enumerable.Empty<string>())
         {
-            var button = new DarkButton(group.Length == 0 ? "All" : group, ButtonKind.Neutral, 10f)
-            {
-                AutoSize = true, TouchHeight = 40, Margin = new Padding(0, 0, 8, 8), UseMnemonic = false,
-            };
+            var button = BarButton(group.Length == 0 ? "All" : group, ButtonKind.Neutral);
             button.Click += (_, _) => Choose(group);
+            if (Editing && group.Length > 0)
+            {
+                button.ContextMenuStrip = GroupMenu(group);
+            }
+
             var alarms = group.Length == 0 ? [] : groups[group].Where(item => item.Kind == MachineItemKind.Alarm).ToList();
             _barButtons.Add((group, button, alarms));
             _bar.Controls.Add(button);
         }
+
+        if (!Editable)
+        {
+            return;
+        }
+
+        if (!Editing)
+        {
+            var edit = BarButton("EDIT PAGE", ButtonKind.Neutral);
+            edit.Margin = new Padding(tabs ? PageKit.Px(this, 24) : 0, 0, 8, 8);
+            edit.Click += (_, _) => StartEditing();
+            _bar.Controls.Add(edit);
+            return;
+        }
+
+        var tab = BarButton("+ TAB", ButtonKind.Neutral);
+        tab.Margin = new Padding(tabs ? PageKit.Px(this, 24) : 0, 0, 8, 8);
+        tab.Click += (_, _) => NewTab();
+        var save = BarButton("SAVE", ButtonKind.Primary);
+        save.Click += (_, _) => SaveEdits();
+        var cancel = BarButton("CANCEL", ButtonKind.Neutral);
+        cancel.Click += (_, _) => CancelEdits();
+        _bar.Controls.AddRange([tab, save, cancel]);
     }
+
+    private static DarkButton BarButton(string text, ButtonKind kind) => new(text, kind, 10f)
+    {
+        AutoSize = true, TouchHeight = 40, Margin = new Padding(0, 0, 8, 8), UseMnemonic = false,
+    };
 
     private void Choose(string group)
     {
@@ -206,7 +281,11 @@ public sealed class MachineView : UserControl
         }
 
         _choice = group;
-        _choices?.Save(_monitor.Profile.Id, group);
+        if (!Editing)
+        {
+            _choices?.Save(_monitor.Profile.Id, group);
+        }
+
         SuspendLayout();
         Arrange();
         ResumeLayout(true);
@@ -220,7 +299,7 @@ public sealed class MachineView : UserControl
             return;
         }
 
-        var (left, right) = MachinePageLayout.Arrange(_monitor.Profile, _choice);
+        var (left, right) = MachinePageLayout.Arrange(Shown, _choice);
         _left.Clear();
         _right.Clear();
         foreach (var group in left)
@@ -354,6 +433,377 @@ public sealed class MachineView : UserControl
             _renderers.Add(reading => list.SetItems(lamps.Select(item => reading?.Of(item) is { } value ? Lamp(value)
                 : new LampItem(item.Address, item.Name, false)).ToList()));
         }
+    }
+
+    // --- edit mode ---------------------------------------------------------------------------------------------------
+
+    // A group while editing: the same places as AddGroup, each showing its address; a click edits the row, a right-click
+    // offers moving, copying and deleting it, and + ADD ROW adds one. Nothing here reads or writes the PLC.
+    private void AddEditableGroup(Section section, string group, IReadOnlyList<MachineItem> items)
+    {
+        section.ContextMenuStrip = GroupMenu(group);
+        var buttons = items.Where(item => item.Kind is MachineItemKind.Button or MachineItemKind.Switch).Select(item =>
+        {
+            var button = new DarkButton($"{item.Name} · {item.Address}", ButtonKind.Neutral, 10f) { AutoSize = true, TouchHeight = 44, UseMnemonic = false };
+            button.Click += (_, _) => EditRow(item);
+            button.ContextMenuStrip = RowMenu(item);
+            return button;
+        }).ToArray();
+        foreach (var row in buttons.Chunk(3))
+        {
+            var panel = PageKit.Buttons(row);
+            panel.WrapContents = false;
+            section.Add(panel);
+        }
+
+        var values = items.Where(item => MachinePageEdit.Place(item.Kind) == 1).ToList();
+        if (values.Count > 0)
+        {
+            var table = new TableLayoutPanel
+            {
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, BackColor = Color.Transparent, Margin = new Padding(0, 0, 0, 6),
+            };
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            foreach (var item in values)
+            {
+                var row = table.RowCount++;
+                table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                var menu = RowMenu(item);
+                var label = new Label
+                {
+                    AutoSize = true, Text = item.Unit.Length > 0 ? $"{item.Name} ({item.Unit})" : item.Name, Font = Theme.Body(10f, FontStyle.Bold),
+                    ForeColor = Theme.Ink2, Anchor = AnchorStyles.Right, Margin = new Padding(0, 4, 12, 4), UseMnemonic = false,
+                    Cursor = Cursors.Hand, ContextMenuStrip = menu,
+                };
+                label.Click += (_, _) => EditRow(item);
+                table.Controls.Add(label, 0, row);
+                var box = new ValueBox(entry: item.Kind is MachineItemKind.Setting or MachineItemKind.Recipe)
+                {
+                    Margin = new Padding(0, 4, 12, 4), Ready = true, AlwaysClickable = true, ContextMenuStrip = menu,
+                    Value = $"{item.Kind} · {item.Address}{(item.Type == MachineDataType.Int16 ? "" : " · " + item.Type)}",
+                };
+                box.Click += (_, _) => EditRow(item);
+                table.Controls.Add(box, 1, row);
+            }
+
+            section.Add(table);
+        }
+
+        foreach (var (kind, colour) in new[] { (MachineItemKind.Alarm, Theme.Red), (MachineItemKind.Lamp, Theme.Pass) })
+        {
+            var rows = items.Where(item => item.Kind == kind).ToList();
+            if (rows.Count == 0)
+            {
+                continue;
+            }
+
+            if (kind == MachineItemKind.Alarm)
+            {
+                section.Add(PageKit.Note($"Alarms ({rows.Count}): shown in red while on. Click one to change it."));
+            }
+
+            var list = new LampList(colour, showDevice: true) { Cursor = Cursors.Hand };
+            list.SetItems(rows.Select(item => new LampItem(item.Address, item.Name, kind == MachineItemKind.Alarm)).ToList());
+            list.MouseUp += (_, e) =>
+            {
+                if (list.IndexAt(e.Location) is not { } index || index >= rows.Count)
+                {
+                    return;
+                }
+
+                if (e.Button == MouseButtons.Right)
+                {
+                    RowMenu(rows[index]).Show(list, e.Location);
+                }
+                else if (e.Button == MouseButtons.Left)
+                {
+                    EditRow(rows[index]);
+                }
+            };
+            section.Add(list);
+        }
+
+        var add = new DarkButton("+ ADD ROW", ButtonKind.Neutral, 9.5f) { AutoSize = true, TouchHeight = 36, Margin = new Padding(0, 6, 0, 2) };
+        add.Click += (_, _) => AddRow(group);
+        section.Add(add);
+    }
+
+    private ContextMenuStrip Menu()
+    {
+        var menu = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new MainForm.DarkMenuColours()), ShowImageMargin = false };
+        menu.ForeColor = Theme.Ink;
+        menu.Font = Theme.Body(10f);
+        _menus.Add(menu);
+        return menu;
+    }
+
+    private static ToolStripMenuItem Entry(string text, Action action, bool enabled = true)
+    {
+        var entry = new ToolStripMenuItem(text) { Enabled = enabled, ForeColor = enabled ? Theme.Ink : Theme.Disabled };
+        entry.Click += (_, _) => action();
+        return entry;
+    }
+
+    private ContextMenuStrip RowMenu(MachineItem item)
+    {
+        var menu = Menu();
+        var draft = _draft ?? [];
+        var group = MachineProfile.GroupOf(item);
+        var moveTo = new ToolStripMenuItem("Move to tab") { ForeColor = Theme.Ink };
+        foreach (var other in MachinePageEdit.Groups(draft).Where(other => other != group))
+        {
+            moveTo.DropDownItems.Add(Entry(other, () => Change(rows => MachinePageEdit.MoveTo(rows, item, other))));
+        }
+
+        moveTo.DropDownItems.Add(Entry("New tab…", () =>
+        {
+            if (AskTabName("Move to a new tab", "") is { } name)
+            {
+                Change(rows => MachinePageEdit.MoveTo(rows, item, name));
+                _choice = name;
+                Arrange();
+            }
+        }));
+        if (moveTo.DropDown is ToolStripDropDownMenu dropDown)
+        {
+            dropDown.Renderer = menu.Renderer;
+            dropDown.ShowImageMargin = false;
+        }
+
+        menu.Items.AddRange(
+        [
+            Entry("Change…", () => EditRow(item)),
+            Entry("Duplicate", () => Change(rows => MachinePageEdit.Duplicate(rows, item,
+                item with { Name = MachinePageEdit.Unique(item.Name, rows.Select(row => row.Name)) }))),
+            new ToolStripSeparator(),
+            Entry("Move up", () => Change(rows => MachinePageEdit.Move(rows, item, -1)), MachinePageEdit.CanMove(draft, item, -1)),
+            Entry("Move down", () => Change(rows => MachinePageEdit.Move(rows, item, +1)), MachinePageEdit.CanMove(draft, item, +1)),
+            moveTo,
+            new ToolStripSeparator(),
+            Entry("Delete", () => Change(rows => MachinePageEdit.Remove(rows, item))),
+        ]);
+        return menu;
+    }
+
+    private ContextMenuStrip GroupMenu(string group)
+    {
+        var menu = Menu();
+        var groups = MachinePageEdit.Groups(_draft ?? []);
+        var index = groups.ToList().IndexOf(group);
+        menu.Items.AddRange(
+        [
+            Entry($"Add a row to {group}…", () => AddRow(group)),
+            Entry("Rename tab…", () => RenameTab(group)),
+            Entry("Move tab left", () => Change(rows => MachinePageEdit.MoveGroup(rows, group, -1)), index > 0),
+            Entry("Move tab right", () => Change(rows => MachinePageEdit.MoveGroup(rows, group, +1)), index >= 0 && index < groups.Count - 1),
+            new ToolStripSeparator(),
+            Entry("Delete tab…", () => DeleteTab(group)),
+        ]);
+        return menu;
+    }
+
+    private void StartEditing()
+    {
+        _draft = [.. _monitor.Profile.Items];
+        _draftOf = _monitor.Profile.Id;
+        _result = "";
+        Rebuild();
+    }
+
+    // The rows changed: the page is built again from them, at the same scroll position.
+    private void Change(Func<IReadOnlyList<MachineItem>, List<MachineItem>> change)
+    {
+        if (_draft is null)
+        {
+            return;
+        }
+
+        _draft = change(_draft);
+        _result = "";
+        Rebuild();
+    }
+
+    private void Rebuild()
+    {
+        var left = _left?.AutoScrollPosition ?? Point.Empty;
+        Build();
+        if (_left is { } column && left != Point.Empty)
+        {
+            BeginInvoke(() =>
+            {
+                if (!column.IsDisposed)
+                {
+                    column.AutoScrollPosition = new Point(-left.X, -left.Y);
+                }
+            });
+        }
+    }
+
+    private void EditRow(MachineItem item)
+    {
+        if (_draft is null || MachineItemDialog.Ask(this, $"Change {item.Name}", item, MachinePageEdit.Groups(_draft)) is not { } changed)
+        {
+            return;
+        }
+
+        Change(rows => MachinePageEdit.Replace(rows, item, changed));
+    }
+
+    private void AddRow(string group)
+    {
+        if (_draft is null)
+        {
+            return;
+        }
+
+        var blank = new MachineItem { Group = group, Name = "New row", Kind = MachineItemKind.Setting, Address = "" };
+        var groups = MachinePageEdit.Groups(_draft).Append(group).Distinct(StringComparer.Ordinal).ToList();
+        if (MachineItemDialog.Ask(this, $"Add a row to {group}", blank, groups) is { } added)
+        {
+            Change(rows => MachinePageEdit.Add(rows, added));
+            _choice = MachinePageLayout.Normalize(Shown, MachineProfile.GroupOf(added));
+            Arrange();
+        }
+    }
+
+    private void NewTab()
+    {
+        if (AskTabName("New tab", "Setting 2") is { } name)
+        {
+            AddRow(name);
+        }
+    }
+
+    private string? AskTabName(string title, string current, string? renaming = null)
+    {
+        var draft = _draft ?? [];
+        var typed = NumberDialog.Ask(this, title, "Name of the tab, like the HMI screen (Main, Setting, Setting 2…). "
+            + "A tab exists while it has rows.", current, "OK");
+        if (typed is null)
+        {
+            return null;
+        }
+
+        if (MachinePageEdit.GroupNameProblem(draft, typed, renaming) is { } problem)
+        {
+            ShowResult(false, problem);
+            return null;
+        }
+
+        return typed.Trim();
+    }
+
+    private void RenameTab(string group)
+    {
+        if (AskTabName($"Rename {group}", group, renaming: group) is not { } name || name == group)
+        {
+            return;
+        }
+
+        var chosen = _choice == group;
+        Change(rows => MachinePageEdit.RenameGroup(rows, group, name));
+        if (chosen)
+        {
+            _choice = name;
+            Arrange();
+        }
+    }
+
+    private void DeleteTab(string group)
+    {
+        var count = _draft?.Count(item => MachineProfile.GroupOf(item) == group) ?? 0;
+        if (MessageBox.Show(this, $"Delete the tab {group} and its {count} row(s)? Nothing is saved until you press SAVE.", "Delete tab",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+        {
+            Change(rows => MachinePageEdit.RemoveGroup(rows, group));
+        }
+    }
+
+    private void CancelEdits()
+    {
+        if (_draft is null)
+        {
+            return;
+        }
+
+        if (!_draft.SequenceEqual(_monitor.Profile.Items) && MessageBox.Show(this, "Drop the changes made to this page?", "Cancel editing",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        {
+            return;
+        }
+
+        _draft = null;
+        _result = "";
+        Rebuild();
+    }
+
+    // SAVE: the profile in use with the edited rows; a built-in one is saved as a copy under a name of the user's, and
+    // Settings › Machine link uses the copy from then on. Audited as a change of the machine profiles.
+    private void SaveEdits()
+    {
+        if (_draft is not { } draft || _profiles is not { } store || _settings is not { } settings)
+        {
+            return;
+        }
+
+        var current = _monitor.Profile;
+        var profile = current with { Items = draft };
+        if (profile.Problems() is { Count: > 0 } problems)
+        {
+            ShowResult(false, "Not saved: " + string.Join(" ", problems.Take(3)));
+            return;
+        }
+
+        var copy = current.BuiltIn;
+        if (copy)
+        {
+            var taken = store.List().Select(other => other.Name).ToList();
+            var suggested = MachinePageEdit.Unique(current.Name.Replace(" (built in)", "", StringComparison.Ordinal) + " (edited)", taken);
+            if (NumberDialog.Ask(this, "Save as your own profile", "The built-in profile itself cannot be changed: the page is saved as a "
+                    + "profile of your own, which the MACHINE page uses from now on (Settings › Machine link). Its name:", suggested, "Save") is not { } name)
+            {
+                return;
+            }
+
+            profile = new MachineProfile { Id = MachineProfileStore.NewId(), Name = name.Trim(), Items = draft };
+        }
+
+        if (store.Save(profile) is { } problem)
+        {
+            ShowResult(false, "Not saved: " + problem.ReplaceLineEndings(" "));
+            return;
+        }
+
+        var options = _monitor.Options;
+        if (copy)
+        {
+            var next = new MachineOptions
+            {
+                Source = options.Source, LogicalStationNumber = options.LogicalStationNumber, RefreshMilliseconds = options.RefreshMilliseconds,
+                ControlEnabled = options.ControlEnabled, ProfileId = profile.Id, RecipeFollowsProduct = options.RecipeFollowsProduct,
+                RecipeDetail = options.RecipeDetail,
+            };
+            if (settings.Save(next) is { } settingsProblem)
+            {
+                ShowResult(false, $"The profile \"{profile.Name}\" was saved, but it could not be chosen in Machine link: {settingsProblem}");
+                return;
+            }
+
+            options = next;
+            _choices?.Save(profile.Id, _choice);
+        }
+
+        if (_console?.Factory is { } factory)
+        {
+            _audit?.ReportSettingsChanged(factory.Id, "machine", copy ? ["Profiles", "ProfileId"] : ["Profiles"]);
+        }
+
+        _draft = null;
+        _saved = copy
+            ? $"Saved as \"{profile.Name}\" ({draft.Count} rows); the MACHINE page uses it now. The built-in profile is unchanged."
+            : $"Saved \"{profile.Name}\" ({draft.Count} rows).";
+        _monitor.Use(options, profile);
     }
 
     // The value without its unit: the unit is in the name, as on the HMI ("Product offset (mm)  10.0").
@@ -624,7 +1074,14 @@ public sealed class MachineView : UserControl
             return;
         }
 
-        if (_error.Length > 0)
+        if (Editing)
+        {
+            Set(_status, _result.Length > 0 ? _result
+                : "EDITING THE PAGE — click a button, box or lamp to change it; right-click it to move, copy or delete it; right-click a tab "
+                  + "to rename, move or delete it. + ADD ROW and + TAB add. Nothing is sent to the PLC. SAVE keeps the changes, CANCEL drops them.",
+                _result.Length > 0 && !_resultOk ? Theme.BadText : Theme.InfoText);
+        }
+        else if (_error.Length > 0)
         {
             Set(_status, "NO CONNECTION — " + _error, Theme.BadText);
         }
@@ -699,6 +1156,7 @@ internal sealed class ValueBox : Control
     private string _value = "—";
     private bool _ready;
     private bool _hover;
+    private bool _always;
 
     public ValueBox(bool entry)
     {
@@ -730,6 +1188,18 @@ internal sealed class ValueBox : Control
         }
     }
 
+    /// <summary>Clicked whatever it shows (the page's edit mode: a click changes the row).</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool AlwaysClickable
+    {
+        get => _always;
+        set
+        {
+            _always = value;
+            Cursor = value || (_entry && _ready) ? Cursors.Hand : Cursors.Default;
+        }
+    }
+
     /// <summary>Operating is possible: an entry box can be clicked.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool Ready
@@ -743,7 +1213,7 @@ internal sealed class ValueBox : Control
             }
 
             _ready = value;
-            Cursor = _entry && value ? Cursors.Hand : Cursors.Default;
+            Cursor = _always || (_entry && value) ? Cursors.Hand : Cursors.Default;
             Invalidate();
         }
     }
@@ -779,7 +1249,7 @@ internal sealed class ValueBox : Control
 
     protected override void OnClick(EventArgs e)
     {
-        if (_entry && _ready)
+        if (_always || (_entry && _ready))
         {
             base.OnClick(e);
         }
@@ -824,7 +1294,7 @@ internal sealed class ValueBox : Control
     {
         base.OnPaint(e);
         var live = _entry && _ready;
-        var border = !_entry ? Theme.Line : !live ? Theme.Disabled : _hover || Focused ? Theme.Cyan : Theme.Ink2;
+        var border = _always && _hover ? Theme.Cyan : !_entry ? Theme.Line : !live ? Theme.Disabled : _hover || Focused ? Theme.Cyan : Theme.Ink2;
         var width = Math.Max(1, PageKit.Px(this, _entry ? 2 : 1));
         using (var pen = new Pen(border, width))
         {
@@ -889,6 +1359,9 @@ internal sealed class LampList : Control
     }
 
     private int RowHeight => PageKit.Px(this, 26);
+
+    /// <summary>The row under a point, or null.</summary>
+    public int? IndexAt(Point point) => point.Y >= 0 && point.Y / RowHeight < _items.Count ? point.Y / RowHeight : null;
 
     public void SetItems(IReadOnlyList<LampItem> items)
     {

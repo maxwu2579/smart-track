@@ -1208,7 +1208,7 @@ public partial class MainForm : Form
     }
 
     /// <summary>The Factory menu in the dark theme.</summary>
-    private sealed class DarkMenuColours : ProfessionalColorTable
+    internal sealed class DarkMenuColours : ProfessionalColorTable
     {
         public override Color ToolStripDropDownBackground => Theme.Panel2;
         public override Color MenuBorder => Theme.Line;
