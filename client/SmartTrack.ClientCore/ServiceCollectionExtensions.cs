@@ -41,6 +41,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(provider => new MachineSettingsStore(provider.GetRequiredService<StateDirectoryLock>().Directory));
         services.AddSingleton(provider => new MachineProfileStore(provider.GetRequiredService<StateDirectoryLock>().Directory));
         services.AddSingleton(provider => new MachinePageChoiceStore(provider.GetRequiredService<StateDirectoryLock>().Directory));
+        // The HMI-like password levels of the Machine page (passwords hashed in machine-passwords.json).
+        services.AddSingleton(provider => new MachinePasswordStore(provider.GetRequiredService<StateDirectoryLock>().Directory));
+        services.AddSingleton(provider => new MachineAccess(provider.GetRequiredService<MachinePasswordStore>(), provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton(provider =>
         {
             var options = provider.GetRequiredService<MachineSettingsStore>().Load(provider.GetRequiredService<IOptions<MachineOptions>>().Value);

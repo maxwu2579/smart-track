@@ -80,6 +80,9 @@ public sealed class MachineView : UserControl
     private Section? _noAlarms;
     private Label? _noAlarmsNote;
     private string _choice = MachinePageLayout.All;
+    // The HMI-like password level: a row above it asks for a password; the bar shows it (LOCK goes back to USER1).
+    private readonly MachineAccess? _access;
+    private DarkButton? _levelButton;
     // The width the values, buttons and lamps were laid out for (see Available).
     private int _width = 1;
     private bool _relayout;
@@ -92,9 +95,11 @@ public sealed class MachineView : UserControl
     private bool _sending;
 
     public MachineView(MachineMonitor monitor, IOptions<MachineOptions> options, ProductionConsole? console = null, AuditReporter? audit = null,
-        MachinePageChoiceStore? choices = null, MachineProfileStore? profiles = null, MachineSettingsStore? settings = null)
+        MachinePageChoiceStore? choices = null, MachineProfileStore? profiles = null, MachineSettingsStore? settings = null,
+        MachineAccess? access = null)
     {
         _monitor = monitor;
+        _access = access;
         _choices = choices;
         _profiles = profiles;
         _settings = settings;
@@ -112,6 +117,11 @@ public sealed class MachineView : UserControl
         Controls.Add(new PageHeader("Machine", _subtitle));
         Build();
         monitor.SourceChanged += SourceChanged;
+        if (access is not null)
+        {
+            access.Changed += AccessChanged;
+        }
+
         VisibleChanged += (_, _) => Follow();
         HandleCreated += (_, _) => Follow();
     }
@@ -268,7 +278,7 @@ public sealed class MachineView : UserControl
         var tabs = choices.Count >= 2 || (Editing && choices.Count > 0);
         // Not read back from Visible: while the page is hidden (a profile chosen in Settings), it reads false whatever
         // was set, and the bar was left without its buttons.
-        var shown = tabs || Editable;
+        var shown = tabs || Editable || _access is not null;
         _bar.Visible = shown;
         if (!shown)
         {
@@ -290,6 +300,15 @@ public sealed class MachineView : UserControl
             _bar.Controls.Add(button);
         }
 
+        _levelButton = null;
+        if (_access is not null)
+        {
+            _levelButton = BarButton(LevelText(), ButtonKind.Neutral);
+            _levelButton.Margin = new Padding(tabs ? PageKit.Px(this, 24) : 0, 0, 8, 8);
+            _levelButton.Click += (_, _) => LevelClicked();
+            _bar.Controls.Add(_levelButton);
+        }
+
         if (!Editable)
         {
             return;
@@ -298,14 +317,14 @@ public sealed class MachineView : UserControl
         if (!Editing)
         {
             var edit = BarButton("EDIT PAGE", ButtonKind.Neutral);
-            edit.Margin = new Padding(tabs ? PageKit.Px(this, 24) : 0, 0, 8, 8);
+            edit.Margin = new Padding(tabs && _levelButton is null ? PageKit.Px(this, 24) : 0, 0, 8, 8);
             edit.Click += (_, _) => StartEditing();
             _bar.Controls.Add(edit);
             return;
         }
 
         var tab = BarButton("+ TAB", ButtonKind.Neutral);
-        tab.Margin = new Padding(tabs ? PageKit.Px(this, 24) : 0, 0, 8, 8);
+        tab.Margin = new Padding(tabs && _levelButton is null ? PageKit.Px(this, 24) : 0, 0, 8, 8);
         tab.Click += (_, _) => NewTab();
         var save = BarButton("SAVE", ButtonKind.Primary);
         save.Click += (_, _) => SaveEdits();
@@ -318,6 +337,53 @@ public sealed class MachineView : UserControl
     {
         AutoSize = true, TouchHeight = 40, Margin = new Padding(0, 0, 8, 8), UseMnemonic = false,
     };
+
+    private string LevelText() => _access is null ? ""
+        : _access.Level == MachineLevels.Lowest ? $"LEVEL: {MachineLevels.Name(MachineLevels.Lowest)} · UNLOCK"
+        : $"LEVEL: {MachineLevels.Name(_access.Level)} · LOCK";
+
+    // USER1: asks for a password; unlocked: back to USER1.
+    private void LevelClicked()
+    {
+        if (_access is null)
+        {
+            return;
+        }
+
+        if (_access.Level > MachineLevels.Lowest)
+        {
+            _access.Lock();
+            _result = "Locked: back to USER1.";
+            _resultOk = true;
+        }
+        else if (_access.Passwords.Levels().Count == 0)
+        {
+            MessageBox.Show(this, "No password is set yet. Set the passwords of the levels in Settings › Machine link (Passwords), as on the HMI.",
+                "Unlock", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        else if (MachineAccessPrompt.Unlock(this, _access, "Enter a password to unlock its level (as on the HMI's Password screen).", _console, _audit))
+        {
+            _result = $"Unlocked: {MachineLevels.Name(_access.Level)}. Locked again after {MachineAccess.IdleLimit.TotalMinutes:0} minutes without an operation.";
+            _resultOk = true;
+        }
+
+        Render();
+    }
+
+    // In edit mode: the level a row needs, when it needs a password.
+    private static string LevelMark(MachineItem item) => item.Level > MachineLevels.Lowest ? $" · {MachineLevels.Name(item.Level)}" : "";
+
+    // A row needing a level above the unlocked one asks for a password first, like the HMI.
+    private bool Allowed(MachineItem item) =>
+        _access is null || MachineAccessPrompt.Require(this, _access, item.Level, item.Name, _console, _audit);
+
+    private void AccessChanged(object? sender, EventArgs e)
+    {
+        if (!IsDisposed && IsHandleCreated)
+        {
+            BeginInvoke(Render);
+        }
+    }
 
     // The alarm strip: the alarm group's buttons (ALARM RESET, BUZZER RESET) and the active alarms, whatever tab is shown.
     // Hidden while editing (the alarm group is then edited on its tab) and for a profile without alarms or such buttons.
@@ -593,7 +659,7 @@ public sealed class MachineView : UserControl
         section.ContextMenuStrip = GroupMenu(group);
         var buttons = items.Where(item => item.Kind is MachineItemKind.Button or MachineItemKind.Switch).Select(item =>
         {
-            var button = new DarkButton($"{item.Name} · {item.Address}", ButtonKind.Neutral, 10f) { AutoSize = true, TouchHeight = 44, UseMnemonic = false };
+            var button = new DarkButton($"{item.Name} · {item.Address}{LevelMark(item)}", ButtonKind.Neutral, 10f) { AutoSize = true, TouchHeight = 44, UseMnemonic = false };
             button.Click += (_, _) => EditRow(item);
             button.ContextMenuStrip = RowMenu(item);
             return button;
@@ -630,7 +696,7 @@ public sealed class MachineView : UserControl
                 var box = new ValueBox(entry: item.Kind is MachineItemKind.Setting or MachineItemKind.Recipe)
                 {
                     Margin = new Padding(0, 4, 12, 4), Ready = true, AlwaysClickable = true, ContextMenuStrip = menu,
-                    Value = $"{item.Kind} · {item.Address}{(item.Type == MachineDataType.Int16 ? "" : " · " + item.Type)}",
+                    Value = $"{item.Kind} · {item.Address}{(item.Type == MachineDataType.Int16 ? "" : " · " + item.Type)}{LevelMark(item)}",
                 };
                 box.Click += (_, _) => EditRow(item);
                 table.Controls.Add(box, 1, row);
@@ -754,6 +820,12 @@ public sealed class MachineView : UserControl
 
     private void StartEditing()
     {
+        // Changing the page is a Machine setting: SYSADMIN, like the HMI's system screens.
+        if (_access is not null && !MachineAccessPrompt.RequireSettings(this, _access, "Changing the page", _console, _audit))
+        {
+            return;
+        }
+
         _draft = [.. _monitor.Profile.Items];
         _draftOf = _monitor.Profile.Id;
         _result = "";
@@ -891,6 +963,11 @@ public sealed class MachineView : UserControl
     // Settings › Machine link uses the copy from then on. Audited as a change of the machine profiles.
     private void SaveEdits()
     {
+        if (_access is not null && !MachineAccessPrompt.RequireSettings(this, _access, "Saving the page", _console, _audit))
+        {
+            return;
+        }
+
         if (_draft is not { } draft || _profiles is not { } store || _settings is not { } settings)
         {
             return;
@@ -970,13 +1047,19 @@ public sealed class MachineView : UserControl
         _actions.Add(button);
         if (item.Kind == MachineItemKind.Button)
         {
-            button.Click += async (_, _) => await SendAsync(MachineCommand.Press(item), item.Confirm ? $"Press {item.Name}?" : null);
+            button.Click += async (_, _) =>
+            {
+                if (Allowed(item))
+                {
+                    await SendAsync(MachineCommand.Press(item), item.Confirm ? $"Press {item.Name}?" : null);
+                }
+            };
             return button;
         }
 
         button.Click += async (_, _) =>
         {
-            if (_last?.Of(item)?.On is { } on)
+            if (_last?.Of(item)?.On is { } on && Allowed(item))
             {
                 var command = MachineCommand.Switch(item, !on);
                 await SendAsync(command, item.Confirm ? $"{command.Text}?" : null);
@@ -1011,6 +1094,11 @@ public sealed class MachineView : UserControl
 
     private async Task ChangeAsync(MachineItem item)
     {
+        if (!Allowed(item))
+        {
+            return;
+        }
+
         var current = _last?.Of(item);
         var range = item.Minimum is null && item.Maximum is null ? ""
             : $" Allowed: {item.Minimum?.ToString(CultureInfo.InvariantCulture) ?? "…"} to {item.Maximum?.ToString(CultureInfo.InvariantCulture) ?? "…"}.";
@@ -1043,6 +1131,11 @@ public sealed class MachineView : UserControl
 
     private async Task ResetAsync(MachineItem item)
     {
+        if (!Allowed(item))
+        {
+            return;
+        }
+
         var (command, problem) = MachineCommand.Set(item, 0);
         if (command is null)
         {
@@ -1198,6 +1291,21 @@ public sealed class MachineView : UserControl
         }
 
         UpdateBar();
+        if (_levelButton is { } level)
+        {
+            var text = LevelText();
+            if (level.Text != text)
+            {
+                level.Text = text;
+            }
+
+            var kind = _access?.Level > MachineLevels.Lowest ? ButtonKind.Primary : ButtonKind.Neutral;
+            if (level.Kind != kind)
+            {
+                level.Kind = kind;
+            }
+        }
+
         var allowed = _monitor.Options.ControlEnabled;
         var ready = allowed && _last is not null && !_sending;
         foreach (var button in _actions)
@@ -1284,6 +1392,11 @@ public sealed class MachineView : UserControl
         if (disposing)
         {
             _monitor.SourceChanged -= SourceChanged;
+            if (_access is not null)
+            {
+                _access.Changed -= AccessChanged;
+            }
+
             _timer.Dispose();
             DisposeSections();
             _closing?.Cancel();

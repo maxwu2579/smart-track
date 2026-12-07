@@ -12,7 +12,7 @@ namespace SmartTrack.ClientCore.Machine;
 public static class MachineProfileExcel
 {
     public static readonly IReadOnlyList<string> Columns =
-        ["Group", "Name", "Kind", "Address", "Type", "Scale", "Decimals", "Unit", "Texts", "Minimum", "Maximum", "Confirm", "Trigger"];
+        ["Group", "Name", "Kind", "Address", "Type", "Scale", "Decimals", "Unit", "Texts", "Minimum", "Maximum", "Confirm", "Trigger", "Level"];
 
     private static readonly XNamespace Main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     private static readonly XNamespace Rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -39,6 +39,8 @@ public static class MachineProfileExcel
         ("Minimum / Maximum", "Allowed range of a Setting, in shown units. Empty: no limit beyond the register."),
         ("Confirm", "Yes: Smart Track asks before doing it (Setting, Reset, Switch, Button, Recipe)."),
         ("Trigger", "For a Setting or a Recipe: an M bit pressed after the value is written (FUKA: Recipe D251, Trigger M231). Empty: none."),
+        ("Level", "The password level needed to operate it, as on the HMI: USER1 (empty: no password), USER2, USER3, SUPERVISOR, ENGINEER, "
+            + "ADMIN, DEVICE, SYSADMIN (or 0..7). The passwords are set in Settings › Machine link."),
     ];
 
     /// <summary>
@@ -63,7 +65,7 @@ public static class MachineProfileExcel
     [
         item.Group, item.Name, item.Kind.ToString(), item.Address, item.IsBit ? "" : item.Type.ToString(),
         item.IsBit ? null : item.Scale, item.IsBit ? null : item.Decimals, item.Unit, item.Texts, item.Minimum, item.Maximum,
-        item.Confirm ? "Yes" : "No", item.Trigger,
+        item.Confirm ? "Yes" : "No", item.Trigger, MachineLevels.Name(item.Level),
     ];
 
     private static List<IReadOnlyList<object?>> HelpRows()
@@ -224,11 +226,18 @@ public static class MachineProfileExcel
             }
 
             var confirm = Cell("Confirm").ToLowerInvariant() is "yes" or "y" or "true" or "1" or "是";
+            if (MachineLevels.Parse(Cell("Level")) is not { } level)
+            {
+                problems.Add($"{line}: Level \"{Cell("Level")}\" is not one of {string.Join(", ", MachineLevels.Names)} (or 0..7).");
+                continue;
+            }
+
             var item = new MachineItem
             {
                 Group = Cell("Group"), Name = Cell("Name"), Kind = kind, Address = Cell("Address").ToUpperInvariant(), Type = type,
                 Scale = Number("Scale") ?? 1, Decimals = (int)Math.Round(Number("Decimals") ?? 0), Unit = Cell("Unit"), Texts = Cell("Texts"),
                 Minimum = Number("Minimum"), Maximum = Number("Maximum"), Confirm = confirm, Trigger = Cell("Trigger").ToUpperInvariant(),
+                Level = level,
             };
             problems.AddRange(MachineProfile.ItemProblems(item).Select(problem => $"{line}: {problem}"));
             items.Add(item);

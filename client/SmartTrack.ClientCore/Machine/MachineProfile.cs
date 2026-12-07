@@ -71,6 +71,12 @@ public sealed record MachineItem
     /// <summary>An M bit pressed (1, held, then 0) after a Setting or a Recipe is written; empty for none.</summary>
     public string Trigger { get; init; } = "";
 
+    /// <summary>
+    /// The password level needed to operate the row (<see cref="MachineLevels"/>: 0 USER1, no password … 7 SYSADMIN), as
+    /// the HMI element's level.
+    /// </summary>
+    public int Level { get; init; }
+
     [JsonIgnore]
     public bool IsBit => Kind is MachineItemKind.Switch or MachineItemKind.Button or MachineItemKind.Alarm or MachineItemKind.Lamp;
 
@@ -137,6 +143,11 @@ public sealed record MachineProfile
         if (item.Group.Length > 64 || item.Group.Any(char.IsControl))
         {
             yield return "the group must be at most 64 visible characters.";
+        }
+
+        if (item.Level is < MachineLevels.Lowest or > MachineLevels.Top)
+        {
+            yield return $"the level must be 0 ({MachineLevels.Names[0]}) to 7 ({MachineLevels.Names[MachineLevels.Top]}).";
         }
 
         if (MachineAddress.Parse(item.Address) is not { } address)
@@ -751,7 +762,18 @@ public static class BuiltInProfiles
             ("Y14", "Inverter run relay"), ("Y15", "Reject cylinder"), ("Y16", "Camera signal"),
         ];
         items.AddRange(outputs.Select(output => Item("Outputs (Y)", output.Name, MachineItemKind.Lamp, output.Address)));
-        return items;
+        // The HMI's password levels (each element's level, or the level of the button leading to its screen): the axis
+        // speeds and distances USER2; Setting, Setting 2 and loading a recipe SUPERVISOR; the total counters' reset and
+        // the axis maximums ADMIN; the system screens and the system counters' reset SYSADMIN. The rest USER1.
+        var levels = new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            ["D260"] = 1, ["D262"] = 1, ["D270"] = 1, ["D272"] = 1, ["D280"] = 1, ["D282"] = 1, ["D266"] = 1, ["D268"] = 1,
+            ["D134"] = 3, ["D168"] = 3, ["D170"] = 3, ["D172"] = 3, ["D174"] = 3,
+            ["D232"] = 3, ["D234"] = 3, ["D238"] = 3, ["D239"] = 3, ["D251"] = 3,
+            ["D140"] = 5, ["D142"] = 5, ["D200"] = 5, ["D202"] = 5, ["D204"] = 5,
+            ["D150"] = 7, ["D152"] = 7, ["D190"] = 7, ["D192"] = 7, ["D355"] = 7, ["D400"] = 7,
+        };
+        return items.Select(item => item.Writes && levels.TryGetValue(item.Address, out var level) ? item with { Level = level } : item).ToList();
     }
 
     private static MachineItem Item(string group, string name, MachineItemKind kind, string address) =>

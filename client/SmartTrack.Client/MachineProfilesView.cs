@@ -41,10 +41,17 @@ public sealed class MachineProfilesView : OperatorView
     private bool _unsaved;
     private bool _dirty;
     private bool _loading;
+    private readonly MachineAccess? _access;
 
-    public MachineProfilesView(MachineMonitor monitor, MachineProfileStore store, ProductionConsole? console = null, AuditReporter? audit = null)
+    // Changing the profiles is a Machine setting: SYSADMIN once SYSADMIN has a password, like the HMI's system screens.
+    private bool Allowed(string what) =>
+        _access is null || MachineAccessPrompt.RequireSettings(this, _access, what, _console, _audit);
+
+    public MachineProfilesView(MachineMonitor monitor, MachineProfileStore store, ProductionConsole? console = null, AuditReporter? audit = null,
+        MachineAccess? access = null)
     {
         _monitor = monitor;
+        _access = access;
         _store = store;
         _console = console;
         _audit = audit;
@@ -78,7 +85,8 @@ public sealed class MachineProfilesView : OperatorView
             + "machine's recipe number, loaded with Load… and when the console's product changes). Address: D100, D100.3 (bit 3), M12, "
             + "X10, Y5 (X and Y octal), SM400, SD210 (X, Y, SM, SD read only). Type for D: Int16, Int32 (two registers), Float. "
             + "Shown value = PLC value × Scale. Texts: 0=Off;1=On. Min / Max limit a Setting. Confirm: ask before writing. Trigger: an M "
-            + "bit pressed after a Setting or Recipe is written. Rows with the same Group form one section. The last empty line adds a row."));
+            + "bit pressed after a Setting or Recipe is written. Level: the password level needed to operate it, as on the HMI (passwords in "
+            + "Settings › Machine link). Rows with the same Group form one section. The last empty line adds a row."));
         rows.Add(_grid);
         var moveUp = Action("Move up", () => { MoveRow(-1); return Task.CompletedTask; });
         var moveDown = Action("Move down", () => { MoveRow(1); return Task.CompletedTask; });
@@ -158,7 +166,8 @@ public sealed class MachineProfilesView : OperatorView
             Text("Group", 90), Text("Name", 150), Choice("Kind", 70, Enum.GetNames<MachineItemKind>()), Text("Address", 60),
             Choice("Type", 60, ["", .. Enum.GetNames<MachineDataType>()]), Text("Scale", 45), Text("Decimals", 45), Text("Unit", 40),
             Text("Texts", 160), Text("Minimum", 50), Text("Maximum", 50),
-            new DataGridViewCheckBoxColumn { Name = "Confirm", HeaderText = "Confirm", FillWeight = 45 }, Text("Trigger", 50));
+            new DataGridViewCheckBoxColumn { Name = "Confirm", HeaderText = "Confirm", FillWeight = 45 }, Text("Trigger", 50),
+            Choice("Level", 70, [.. MachineLevels.Names]));
     }
 
     private void ShowProfile(MachineProfile profile, bool unsaved)
@@ -175,7 +184,7 @@ public sealed class MachineProfilesView : OperatorView
                     item.IsBit ? "" : item.Scale.ToString("R", CultureInfo.InvariantCulture),
                     item.IsBit ? "" : item.Decimals.ToString(CultureInfo.InvariantCulture), item.Unit, item.Texts,
                     item.Minimum?.ToString("R", CultureInfo.InvariantCulture) ?? "", item.Maximum?.ToString("R", CultureInfo.InvariantCulture) ?? "",
-                    item.Confirm, item.Trigger);
+                    item.Confirm, item.Trigger, MachineLevels.Name(item.Level));
             }
 
             _grid.ReadOnly = profile.BuiltIn;
@@ -300,7 +309,7 @@ public sealed class MachineProfilesView : OperatorView
                 Group = Cell("Group"), Name = Cell("Name"), Kind = kind, Address = Cell("Address").ToUpperInvariant(), Type = type,
                 Scale = Number("Scale") ?? 1, Decimals = (int)Math.Round(Number("Decimals") ?? 0), Unit = Cell("Unit"), Texts = Cell("Texts"),
                 Minimum = Number("Minimum"), Maximum = Number("Maximum"), Confirm = row.Cells["Confirm"].Value is true,
-                Trigger = Cell("Trigger").ToUpperInvariant(),
+                Trigger = Cell("Trigger").ToUpperInvariant(), Level = MachineLevels.Parse(Cell("Level")) ?? MachineLevels.Lowest,
             };
             problems.AddRange(MachineProfile.ItemProblems(item).Select(problem => $"{line}: {problem}"));
             items.Add(item);
@@ -403,6 +412,11 @@ public sealed class MachineProfilesView : OperatorView
 
     private void New()
     {
+        if (!Allowed("Making a profile"))
+        {
+            return;
+        }
+
         if (!MayLeave() || AskName("New profile", "") is not { } name)
         {
             return;
@@ -414,6 +428,11 @@ public sealed class MachineProfilesView : OperatorView
 
     private void Copy()
     {
+        if (!Allowed("Copying a profile"))
+        {
+            return;
+        }
+
         if (!MayLeave() || AskName("Copy profile", Unique(_current.Name.Replace(" (built in)", "", StringComparison.Ordinal) + " copy")) is not { } name)
         {
             return;
@@ -425,6 +444,11 @@ public sealed class MachineProfilesView : OperatorView
 
     private void Rename()
     {
+        if (!Allowed("Renaming a profile"))
+        {
+            return;
+        }
+
         if (_current.BuiltIn || AskName("Rename profile", _current.Name) is not { } name)
         {
             return;
@@ -454,6 +478,11 @@ public sealed class MachineProfilesView : OperatorView
 
     private void Delete()
     {
+        if (!Allowed("Deleting a profile"))
+        {
+            return;
+        }
+
         if (_current.BuiltIn)
         {
             return;
@@ -506,6 +535,11 @@ public sealed class MachineProfilesView : OperatorView
 
     private void Save()
     {
+        if (!Allowed("Saving a profile"))
+        {
+            return;
+        }
+
         if (_current.BuiltIn || Items() is not { } items)
         {
             return;
@@ -551,6 +585,11 @@ public sealed class MachineProfilesView : OperatorView
 
     private void Import()
     {
+        if (!Allowed("Importing a profile"))
+        {
+            return;
+        }
+
         using var dialog = new OpenFileDialog
         {
             Title = "Import a machine profile from Excel", Filter = "Excel workbook (*.xlsx)|*.xlsx", CheckFileExists = true,

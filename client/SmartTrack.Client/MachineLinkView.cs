@@ -52,12 +52,22 @@ public sealed class MachineLinkView : OperatorView
     private readonly Button _write = NewButton("Write");
     private readonly Button _press = NewButton("Press");
     private readonly Label _testResult = NewText("", 900, bold: true);
+    private readonly MachineAccess? _access;
+    private readonly Label _passwordState = NewText("", 900, bold: true);
+    private readonly ComboBox _passwordLevel = NewCombo();
+    private readonly TextBox _password = NewBox();
+    private readonly TextBox _passwordAgain = NewBox();
+    private readonly Button _setPassword = NewButton("Set password");
+    private readonly Button _removePassword = NewButton("Remove password");
+    private readonly Button _lock = NewButton("Lock");
+    private readonly Label _passwordResult = NewText("", 900, bold: true);
     private bool _busy;
 
     public MachineLinkView(MachineMonitor monitor, MachineSettingsStore store, MachineProfileStore profiles, ProductionConsole? console = null,
-        AuditReporter? audit = null)
+        AuditReporter? audit = null, MachineAccess? access = null)
     {
         _monitor = monitor;
+        _access = access;
         _store = store;
         _profiles = profiles;
         _console = console;
@@ -100,6 +110,39 @@ public sealed class MachineLinkView : OperatorView
         left.Finish();
 
         var right = new PageColumn();
+        if (access is not null)
+        {
+            var passwords = right.Add(new Section("Passwords (levels as on the HMI)"));
+            passwords.Add(_passwordState);
+            passwords.Add(PageKit.Note("Like the HMI's Password screen: each row of the MACHINE page needs a level (EDIT PAGE shows it); a "
+                + "row above the unlocked level asks for a password. USER1 needs none. One password per level: it unlocks that level and "
+                + "the ones below. Locked again after 30 minutes without an operation, or with LOCK. This page, Machine profiles and EDIT "
+                + "PAGE need SYSADMIN once SYSADMIN has a password: set that one first. Forgotten passwords: delete "
+                + "machine-passwords.json in the client state folder."));
+            for (var level = MachineLevels.Lowest + 1; level <= MachineLevels.Top; level++)
+            {
+                _passwordLevel.Items.Add($"{level} {MachineLevels.Name(level)}");
+            }
+
+            _passwordLevel.DropDownStyle = ComboBoxStyle.DropDownList;
+            _passwordLevel.SelectedIndex = MachineLevels.Top - 1;
+            _password.UseSystemPasswordChar = _passwordAgain.UseSystemPasswordChar = true;
+            _password.MaxLength = _passwordAgain.MaxLength = MachinePasswordStore.MaxLength;
+            passwords.Add(PageKit.Field("Level", _passwordLevel));
+            passwords.Add(PageKit.Field($"New password ({MachinePasswordStore.MinLength} to {MachinePasswordStore.MaxLength} characters)", _password));
+            passwords.Add(PageKit.Field("New password again", _passwordAgain));
+            passwords.Add(PageKit.Buttons(_setPassword, _removePassword, _lock)).WrapContents = false;
+            passwords.Add(_passwordResult);
+            _setPassword.Click += (_, _) => SetPassword(remove: false);
+            _removePassword.Click += (_, _) => SetPassword(remove: true);
+            _lock.Click += (_, _) =>
+            {
+                access.Lock();
+                Password(true, "Locked: back to USER1.");
+            };
+            access.Changed += AccessChanged;
+        }
+
         var steps = right.Add(new Section("How to connect at the machine"));
         steps.Add(PageKit.Note("1. Connect this PC with a network cable to the machine's network (the switch of the PLC and the HMI)."));
         steps.Add(PageKit.Note("2. In MX Component's Communication Setup Utility, add a logical station for the PLC (Ethernet, the PLC's IP address) and test it there."));
@@ -129,10 +172,109 @@ public sealed class MachineLinkView : OperatorView
         ShowOptions(_monitor.Options);
     }
 
-    protected override void OnClosing() => _monitor.SourceChanged -= SourceChanged;
+    protected override void OnClosing()
+    {
+        _monitor.SourceChanged -= SourceChanged;
+        if (_access is not null)
+        {
+            _access.Changed -= AccessChanged;
+        }
+    }
+
+    private void AccessChanged(object? sender, EventArgs e)
+    {
+        if (!IsDisposed && IsHandleCreated)
+        {
+            BeginInvoke(ShowPasswords);
+        }
+    }
+
+    private void ShowPasswords()
+    {
+        if (_access is null || IsDisposed)
+        {
+            return;
+        }
+
+        var set = _access.Passwords.Levels();
+        _passwordState.Text = $"Unlocked now: {MachineLevels.Name(_access.Level)}. Passwords set: "
+            + (set.Count == 0 ? "none (only USER1 rows can be operated)." : string.Join(", ", set.Select(MachineLevels.Name)) + ".")
+            + (_access.SettingsProtected ? "" : " SYSADMIN has no password: these settings are open to everyone.");
+        _passwordState.ForeColor = _access.SettingsProtected ? Theme.GoodText : Theme.WarnText;
+    }
+
+    private void Password(bool ok, string text)
+    {
+        _passwordResult.Text = text;
+        _passwordResult.ForeColor = ok ? Theme.GoodText : Theme.BadText;
+        ShowPasswords();
+    }
+
+    // Setting or removing a password is a Machine setting: SYSADMIN (anyone while SYSADMIN has none).
+    private void SetPassword(bool remove)
+    {
+        if (_access is null)
+        {
+            return;
+        }
+
+        var level = _passwordLevel.SelectedIndex + 1;
+        var name = MachineLevels.Name(level);
+        var typed = _password.Text;
+        if (!remove && typed != _passwordAgain.Text)
+        {
+            Password(false, "The two passwords are not the same.");
+            return;
+        }
+
+        if (!remove && MachinePasswordStore.PasswordProblem(typed) is { } problem)
+        {
+            Password(false, problem);
+            return;
+        }
+
+        if (remove && !_access.Passwords.IsSet(level))
+        {
+            Password(false, $"{name} has no password.");
+            return;
+        }
+
+        if (remove && MessageBox.Show(this, $"Remove the password of {name}? Its rows can then be operated only by a higher level.",
+                "Remove password", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        {
+            return;
+        }
+
+        if (!MachineAccessPrompt.RequireSettings(this, _access, "Changing the passwords", _console, _audit))
+        {
+            return;
+        }
+
+        var wasProtected = _access.SettingsProtected;
+        if (_access.Passwords.Set(level, remove ? null : typed) is { } failed)
+        {
+            Password(false, failed);
+            return;
+        }
+
+        _password.Text = _passwordAgain.Text = "";
+        if (_console?.Factory is { } factory)
+        {
+            _audit?.ReportSettingsChanged(factory.Id, "machine", [remove ? "PasswordRemoved" : "PasswordSet", name]);
+        }
+
+        // The first SYSADMIN password protects these settings at once: unlocked with it, so the setup can go on.
+        if (!remove && level == MachineLevels.Top && !wasProtected)
+        {
+            _access.Unlock(typed);
+        }
+
+        Password(true, remove ? $"The password of {name} was removed." : $"The password of {name} was set.");
+    }
 
     protected override void RenderNow()
     {
+        ShowPasswords();
         FillProfiles((_profile.SelectedItem as ProfileChoice)?.Profile.Id ?? _monitor.Profile.Id);
         _current.Text = $"In use: {_monitor.Source} · {_monitor.Profile.Name}"
             + (_monitor.Options.ControlEnabled ? " · operating the machine allowed" : " · view only");
@@ -262,6 +404,11 @@ public sealed class MachineLinkView : OperatorView
             return;
         }
 
+        if (_access is not null && !MachineAccessPrompt.RequireSettings(this, _access, "Changing the machine link", _console, _audit))
+        {
+            return;
+        }
+
         var previous = _monitor.Options;
         if (options.ControlEnabled && !previous.ControlEnabled && MessageBox.Show(this,
                 "The MACHINE page will be able to operate the machine: its switches, buttons, setting boxes and RESET write to the PLC, "
@@ -329,6 +476,12 @@ public sealed class MachineLinkView : OperatorView
     private async Task WriteAsync(bool press)
     {
         if (MachineAddress.Parse(_address.Text) is not { } address)
+        {
+            return;
+        }
+
+        // Writing any address bypasses the rows' levels: SYSADMIN, like the settings.
+        if (_access is not null && !MachineAccessPrompt.RequireSettings(this, _access, "The write test", _console, _audit))
         {
             return;
         }
