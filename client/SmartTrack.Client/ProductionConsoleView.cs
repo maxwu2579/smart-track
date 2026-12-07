@@ -28,6 +28,8 @@ public sealed class ProductionConsoleView : OperatorView
     private readonly FakeScanApiClient _api;
     private readonly ProductionConsole _console;
     private readonly AuditReporter? _audit;
+    private readonly SmartTrack.ClientCore.Machine.MachineMonitor? _machine;
+    private bool _offeringRecipe;
     private readonly SapApiClient? _sap;
     private long _sapGeneration;
     // SAP code, DN and customer of the selected Product (Leschaco); shown only when the Product code is a SAP code.
@@ -208,9 +210,11 @@ public sealed class ProductionConsoleView : OperatorView
         IOptions<CameraOptions>? cameraOptions = null,
         Microsoft.Extensions.Logging.ILogger<ProductionConsoleView>? logger = null,
         AuditReporter? audit = null,
-        SapApiClient? sap = null)
+        SapApiClient? sap = null,
+        SmartTrack.ClientCore.Machine.MachineMonitor? machine = null)
     {
         _sap = sap;
+        _machine = machine;
         _rejectDriver = rejectDriver;
         _interlock = interlock;
         _api = api;
@@ -855,6 +859,8 @@ public sealed class ProductionConsoleView : OperatorView
                         SayIfRefused(selection);
                         return;
                     }
+
+                    OfferMachineRecipeLater(currentProduct?.Id);
                 }
 
                 if (IsDisposed || Disposing || generation != _scannerLookupGeneration
@@ -1026,6 +1032,7 @@ public sealed class ProductionConsoleView : OperatorView
                 {
                     _logger?.LogInformation("Scanner Product selection outcome: selected.");
                     Say(ConsoleResult.Done($"Product {decision.Product.Code} selected by scanner."));
+                    OfferMachineRecipeLater(currentProduct?.Id);
                 }
                 else
                 {
@@ -1046,6 +1053,84 @@ public sealed class ProductionConsoleView : OperatorView
         }
     }
 
+    // After the operator changed the product: once the current work is done, offer the new product's machine recipe.
+    private void OfferMachineRecipeLater(Guid? before)
+    {
+        if (_machine is null || !_machine.Options.RecipeFollowsProduct || IsDisposed || !IsHandleCreated
+            || _console.Product is not { } product || product.Id == before)
+        {
+            return;
+        }
+
+        BeginInvoke(async () => await OfferMachineRecipeAsync(product));
+    }
+
+    /// <summary>
+    /// Settings › Machine link, "offer to load its machine recipe": reads the product's recipe detail, asks, and loads the
+    /// recipe through the machine profile's Recipe row. Says on the console what happened; audited like the Machine page.
+    /// </summary>
+    private async Task OfferMachineRecipeAsync(ProductResponse product)
+    {
+        if (_machine is not { } machine || _offeringRecipe || IsDisposed || _console.Factory is not { } factory)
+        {
+            return;
+        }
+
+        _offeringRecipe = true;
+        try
+        {
+            var fields = await _api.GetCustomFieldsAsync(factory.Id, CancellationToken.None);
+            if (IsDisposed || _console.Product?.Id != product.Id)
+            {
+                return;
+            }
+
+            if (!fields.IsConfirmed)
+            {
+                Say(ConsoleResult.Refused($"Machine recipe not loaded: the product details could not be read. {fields.Message}"));
+                return;
+            }
+
+            var offer = SmartTrack.ClientCore.Machine.MachineRecipe.For(machine.Options, machine.Profile, product, fields.Value!.Items);
+            if (offer.Command is not { } command)
+            {
+                if (offer.Message is { } message)
+                {
+                    Say(ConsoleResult.Refused(message));
+                }
+                return;
+            }
+
+            var where = machine.IsSimulated ? "the simulated machine (no machine connected)" : "the machine";
+            if (MessageBox.Show(this,
+                    $"Product {product.Code} uses machine recipe {offer.Recipe}.\n\nLoad recipe {offer.Recipe} on {where} now? The machine loads "
+                    + "it from its HMI recipe table and may move its axes to the recipe positions.",
+                    "Machine recipe", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1) != DialogResult.Yes
+                || IsDisposed || _console.Product?.Id != product.Id)
+            {
+                Say(ConsoleResult.Done($"Machine recipe not changed (product {product.Code} uses recipe {offer.Recipe})."));
+                return;
+            }
+
+            Say(ConsoleResult.Done($"Loading machine recipe {offer.Recipe}…"));
+            var result = await machine.SendAsync(command, CancellationToken.None);
+            _audit?.ReportMachineWrite(factory.Id, command.Address, command.Operation, command.Value, result.Ok, machine.IsSimulated);
+            if (!IsDisposed)
+            {
+                Say(result.Ok
+                    ? ConsoleResult.Done($"Machine recipe {offer.Recipe} sent for product {product.Code}. The machine's HMI loads it in a few seconds.")
+                    : ConsoleResult.Refused(result.Message));
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            _offeringRecipe = false;
+        }
+    }
+
     private async Task ProductChosenAsync()
     {
         if (_rendering)
@@ -1054,6 +1139,7 @@ public sealed class ProductionConsoleView : OperatorView
         }
 
         var id = (_productBox.SelectedItem as Choice)?.Id;
+        var before = _console.Product?.Id;
         await GuardedAsync(async token =>
         {
             var result = await _console.SelectProductAsync(id, token);
@@ -1063,6 +1149,7 @@ public sealed class ProductionConsoleView : OperatorView
                 Render();
             }
         });
+        OfferMachineRecipeLater(before);
     }
 
     private async Task RefreshLimitsAsync()

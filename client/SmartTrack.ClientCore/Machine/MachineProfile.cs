@@ -27,6 +27,12 @@ public enum MachineItemKind
 
     /// <summary>A green lamp, on or off (M, X, Y bit or a bit of a D register).</summary>
     Lamp,
+
+    /// <summary>
+    /// The machine's recipe: a number written to a D register, then its <see cref="MachineItem.Trigger"/> pressed (the
+    /// FUKA labeller: D251, then M231). Loaded with "Load…" on the Machine page, and offered when the console's product changes.
+    /// </summary>
+    Recipe,
 }
 
 /// <summary>How a D register's number is stored.</summary>
@@ -62,11 +68,15 @@ public sealed record MachineItem
     public double? Maximum { get; init; }
     public bool Confirm { get; init; }
 
+    /// <summary>An M bit pressed (1, held, then 0) after a Setting or a Recipe is written; empty for none.</summary>
+    public string Trigger { get; init; } = "";
+
     [JsonIgnore]
     public bool IsBit => Kind is MachineItemKind.Switch or MachineItemKind.Button or MachineItemKind.Alarm or MachineItemKind.Lamp;
 
     [JsonIgnore]
-    public bool Writes => Kind is MachineItemKind.Setting or MachineItemKind.Reset or MachineItemKind.Switch or MachineItemKind.Button;
+    public bool Writes => Kind is MachineItemKind.Setting or MachineItemKind.Reset or MachineItemKind.Switch or MachineItemKind.Button
+        or MachineItemKind.Recipe;
 
     /// <summary>The <see cref="Texts"/> as value → text (empty when none or not valid).</summary>
     [JsonIgnore]
@@ -131,21 +141,36 @@ public sealed record MachineProfile
 
         if (MachineAddress.Parse(item.Address) is not { } address)
         {
-            yield return $"\"{item.Address}\" is not an address (D100, D100.3, M12, X10, Y5; X and Y are octal).";
+            yield return $"\"{item.Address}\" is not an address (D100, D100.3, M12, X10, Y5, SM400, SD210; X and Y are octal).";
             yield break;
         }
 
         switch (item.Kind)
         {
-            case MachineItemKind.Value or MachineItemKind.Setting or MachineItemKind.Reset when !address.IsWord:
-                yield return $"a {item.Kind} needs a D register (like D100).";
+            case MachineItemKind.Value when !address.IsWord:
+                yield return "a Value needs a register (like D100 or SD210).";
                 break;
-            case MachineItemKind.Switch or MachineItemKind.Button when address.Kind != 'M':
-                yield return $"a {item.Kind} needs an M bit (like M12): X and Y are not written, a bit of a D register neither.";
+            case MachineItemKind.Setting or MachineItemKind.Reset or MachineItemKind.Recipe when !(address.IsWord && address.Device == "D"):
+                yield return $"a {item.Kind} needs a D register (like D100): it is written, and SD registers are not.";
+                break;
+            case MachineItemKind.Switch or MachineItemKind.Button when address.Device != "M":
+                yield return $"a {item.Kind} needs an M bit (like M12): X, Y and SM are not written, a bit of a register neither.";
                 break;
             case MachineItemKind.Alarm or MachineItemKind.Lamp when address.IsWord:
-                yield return $"an {item.Kind} needs a bit: M12, X10, Y5 or a bit of a register (D100.3).";
+                yield return $"an {item.Kind} needs a bit: M12, X10, Y5, SM400 or a bit of a register (D100.3).";
                 break;
+        }
+
+        if (item.Trigger.Length > 0)
+        {
+            if (item.Kind is not (MachineItemKind.Setting or MachineItemKind.Recipe))
+            {
+                yield return "only a Setting or a Recipe has a trigger.";
+            }
+            else if (MachineAddress.Parse(item.Trigger) is not { Device: "M", Bit: null })
+            {
+                yield return $"the trigger \"{item.Trigger}\" must be an M bit (like M231).";
+            }
         }
 
         if (!item.IsBit)
@@ -210,6 +235,7 @@ public sealed record MachineProfile
             MachineItemKind.Alarm => "Alarms",
             MachineItemKind.Lamp => "Signals",
             MachineItemKind.Switch or MachineItemKind.Button => "Operate",
+            MachineItemKind.Recipe => "Recipe",
             _ => "Values",
         };
 
@@ -253,25 +279,29 @@ public sealed record MachineProfile
 
 /// <summary>
 /// A PLC address of a profile row: D (register, decimal), D100.3 (bit 3 of D100; bit 0..F), M (bit, decimal), X and Y
-/// (bits, octal as on the FX5U). Bit devices are read as the 16-bit block that holds them (M16..M31, X20..X37).
+/// (bits, octal as on the FX5U), SM (special relay) and SD (special register, SD210.3 for a bit), read only. Bit devices
+/// are read as the 16-bit block that holds them (M16..M31, X20..X37).
 /// </summary>
-public sealed partial record MachineAddress(char Kind, int Number, int? Bit)
+public sealed partial record MachineAddress(string Device, int Number, int? Bit)
 {
-    public const int MaxRegister = 32767;
-    public const int MaxRelay = 32767;
+    public const int MaxNumber = 32767;
     public const int MaxIo = 1023;
 
-    public bool IsWord => Kind == 'D' && Bit is null;
+    /// <summary>A whole register (D or SD), not one of its bits.</summary>
+    public bool IsWord => Device is "D" or "SD" && Bit is null;
 
-    public string WordName => "D" + Number.ToString(CultureInfo.InvariantCulture);
+    /// <summary>A register (D or SD), whole or one of its bits.</summary>
+    public bool IsRegister => Device is "D" or "SD";
 
-    public string NextWordName => "D" + (Number + 1).ToString(CultureInfo.InvariantCulture);
+    public string WordName => Device + Number.ToString(CultureInfo.InvariantCulture);
+
+    public string NextWordName => Device + (Number + 1).ToString(CultureInfo.InvariantCulture);
 
     /// <summary>The address as written in the profile (X and Y octal).</summary>
-    public string Text => Kind switch
+    public string Text => Device switch
     {
-        'X' or 'Y' => Kind + Convert.ToString(Number, 8),
-        _ => Kind + Number.ToString(CultureInfo.InvariantCulture) + (Bit is { } bit ? "." + bit.ToString("X", CultureInfo.InvariantCulture) : ""),
+        "X" or "Y" => Device + Convert.ToString(Number, 8),
+        _ => Device + Number.ToString(CultureInfo.InvariantCulture) + (Bit is { } bit ? "." + bit.ToString("X", CultureInfo.InvariantCulture) : ""),
     };
 
     /// <summary>The 16-bit block read for a bit device: its first address.</summary>
@@ -280,12 +310,15 @@ public sealed partial record MachineAddress(char Kind, int Number, int? Bit)
         get
         {
             var start = Number / 16 * 16;
-            return Kind is 'X' or 'Y' ? Kind + Convert.ToString(start, 8) : Kind + start.ToString(CultureInfo.InvariantCulture);
+            return Device is "X" or "Y" ? Device + Convert.ToString(start, 8) : Device + start.ToString(CultureInfo.InvariantCulture);
         }
     }
 
     /// <summary>The bit's position in the word it is read with.</summary>
     public int BitInWord => Bit ?? Number % 16;
+
+    /// <summary>Whether a device name read from the PLC (as in <see cref="MachineProfile.Words"/>) is a register.</summary>
+    public static bool IsRegisterName(string device) => device.StartsWith('D') || device.StartsWith("SD", StringComparison.Ordinal);
 
     public static MachineAddress? Parse(string? text)
     {
@@ -295,10 +328,10 @@ public sealed partial record MachineAddress(char Kind, int Number, int? Bit)
             return null;
         }
 
-        var kind = match.Groups["kind"].Value[0];
+        var device = match.Groups["device"].Value;
         var digits = match.Groups["number"].Value;
         int number;
-        if (kind is 'X' or 'Y')
+        if (device is "X" or "Y")
         {
             if (digits.Any(digit => digit > '7'))
             {
@@ -311,7 +344,7 @@ public sealed partial record MachineAddress(char Kind, int Number, int? Bit)
                 return null;
             }
         }
-        else if (!int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out number) || number > (kind == 'D' ? MaxRegister - 1 : MaxRelay))
+        else if (!int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out number) || number > MaxNumber - 1)
         {
             return null;
         }
@@ -319,7 +352,7 @@ public sealed partial record MachineAddress(char Kind, int Number, int? Bit)
         int? bit = null;
         if (match.Groups["bit"].Success)
         {
-            if (kind != 'D')
+            if (device is not ("D" or "SD"))
             {
                 return null;
             }
@@ -327,10 +360,10 @@ public sealed partial record MachineAddress(char Kind, int Number, int? Bit)
             bit = Convert.ToInt32(match.Groups["bit"].Value, 16);
         }
 
-        return new MachineAddress(kind, number, bit);
+        return new MachineAddress(device, number, bit);
     }
 
-    [GeneratedRegex(@"^(?<kind>[DMXY])(?<number>0|[1-9][0-9]{0,4})(\.(?<bit>[0-9A-F]))?$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?<device>SM|SD|[DMXY])(?<number>0|[1-9][0-9]{0,4})(\.(?<bit>[0-9A-F]))?$", RegexOptions.CultureInvariant)]
     private static partial Regex Pattern();
 }
 
@@ -408,12 +441,14 @@ public sealed record MachineReading(MachineProfile Profile, IReadOnlyList<Machin
 
 /// <summary>
 /// One operation of the Machine page: either a press (<see cref="PressDevice"/>: 1, held, then 0, like the HMI's
-/// momentary button) or the <see cref="Writes"/> in one call. <see cref="Address"/> and <see cref="Operation"/> go to
-/// the audit log; <see cref="Expect"/>, when set, is checked on a read after the write.
+/// momentary button) or the <see cref="Writes"/> in one call, then a press of <see cref="Trigger"/> when set.
+/// <see cref="Address"/> and <see cref="Operation"/> go to the audit log; <see cref="Expect"/>, when set, is checked on
+/// a read after the write.
 /// </summary>
 public sealed record MachineCommand(
     string Text, string Address, string Operation, long? Value, string? PressDevice,
-    IReadOnlyList<(string Device, short Value)> Writes, Func<IReadOnlyDictionary<string, short>, bool>? Expect, IReadOnlyList<string> CheckWords)
+    IReadOnlyList<(string Device, short Value)> Writes, Func<IReadOnlyDictionary<string, short>, bool>? Expect, IReadOnlyList<string> CheckWords,
+    string? Trigger = null)
 {
     /// <summary>A press of an M bit: 1, held, then 0.</summary>
     public static MachineCommand Press(MachineItem item) =>
@@ -435,7 +470,7 @@ public sealed record MachineCommand(
     public static (MachineCommand? Command, string? Problem) Set(MachineItem item, double shown)
     {
         var address = AddressOf(item);
-        if (item.Kind == MachineItemKind.Setting && (shown < item.Minimum || shown > item.Maximum))
+        if (item.Kind is MachineItemKind.Setting or MachineItemKind.Recipe && (shown < item.Minimum || shown > item.Maximum))
         {
             return (null, $"{item.Name} must be between {item.Minimum?.ToString(CultureInfo.InvariantCulture) ?? "…"} and "
                 + $"{item.Maximum?.ToString(CultureInfo.InvariantCulture) ?? "…"}.");
@@ -476,13 +511,18 @@ public sealed record MachineCommand(
             writes.Add((address.NextWordName, data[1]));
         }
 
-        var reset = item.Kind == MachineItemKind.Reset;
         var shownText = shown.ToString("0.######", CultureInfo.InvariantCulture);
         var check = writes.Select(write => write.Item1).ToList();
         var expected = writes.ToList();
-        return (new MachineCommand(reset ? $"Reset {item.Name}" : $"{item.Name} = {shownText}{(item.Unit.Length > 0 ? " " + item.Unit : "")}",
-            address.Text, reset ? "reset" : "set", item.Type == MachineDataType.Float ? null : (long)Math.Round(plc), null, writes,
-            words => expected.All(write => words[write.Item1] == write.Item2), check), null);
+        var (text, operation) = item.Kind switch
+        {
+            MachineItemKind.Reset => ($"Reset {item.Name}", "reset"),
+            MachineItemKind.Recipe => ($"{item.Name}: load {shownText}", "recipe"),
+            _ => ($"{item.Name} = {shownText}{(item.Unit.Length > 0 ? " " + item.Unit : "")}", "set"),
+        };
+        var trigger = item.Trigger.Length > 0 && MachineAddress.Parse(item.Trigger) is { } pressed ? pressed.Text : null;
+        return (new MachineCommand(text, address.Text, operation, item.Type == MachineDataType.Float ? null : (long)Math.Round(plc), null, writes,
+            words => expected.All(write => words[write.Item1] == write.Item2), check, trigger), null);
     }
 
     /// <summary>
@@ -492,7 +532,7 @@ public sealed record MachineCommand(
     public static (MachineCommand? Command, string? Problem) TestWrite(MachineAddress address, long value)
     {
         ArgumentNullException.ThrowIfNull(address);
-        if (address.IsWord)
+        if (address is { IsWord: true, Device: "D" })
         {
             if (value is < short.MinValue or > short.MaxValue)
             {
@@ -504,9 +544,10 @@ public sealed record MachineCommand(
                 words => words[address.WordName] == word, [address.WordName]), null);
         }
 
-        if (address.Kind != 'M')
+        if (address.Device != "M")
         {
-            return (null, "Only D registers and M bits can be written. X and Y are the machine's wiring, and a bit of a register is written through the register.");
+            return (null, "Only D registers and M bits can be written. X and Y are the machine's wiring, SM and SD belong to the PLC's "
+                + "system, and a bit of a register is written through the register.");
         }
 
         if (value is not (0 or 1))
@@ -522,7 +563,7 @@ public sealed record MachineCommand(
     public static (MachineCommand? Command, string? Problem) TestPress(MachineAddress address)
     {
         ArgumentNullException.ThrowIfNull(address);
-        return address.Kind == 'M' && address.Bit is null
+        return address.Device == "M" && address.Bit is null
             ? (new($"{address.Text} (press)", address.Text, "test_press", null, address.Text, [], null, []), null)
             : (null, "Only an M bit can be pressed.");
     }
@@ -566,9 +607,14 @@ public static class BuiltInProfiles
             Item("Operate", "BTJD", MachineItemKind.Switch, "M404") with { Confirm = true },
             Item("Operate", "BTJD FORCED", MachineItemKind.Switch, "M414") with { Confirm = true },
             Item("Operate", "NG function", MachineItemKind.Switch, "M420") with { Confirm = true, Texts = "0=Reject product;1=Stop machine" },
+            // HMI Setting1 "CHECK": Y16 triggers the camera once while M415 is on (PLC step 527).
+            Item("Operate", "CAMERA CHECK", MachineItemKind.Button, "M415") with { Confirm = true },
             Item("Machine", "Running", MachineItemKind.Lamp, "M12"),
             Item("Machine", "Machine OK", MachineItemKind.Lamp, "M11"),
             Item("Machine", "Recipe no.", MachineItemKind.Value, "D250"),
+            // Auto load Recipe (PLC step 1004): D251 differs from D250 and M231 rises, so M230 is set; the HMI's macro then
+            // loads recipe D251 from its own recipe table, moves the axes and sets D250.
+            Item("Machine", "Recipe to load", MachineItemKind.Recipe, "D251") with { Trigger = "M231", Minimum = 1, Confirm = true },
             Item("Machine", "Speed", MachineItemKind.Value, "D12") with { Unit = "PPM" },
             Item("Machine", "Weight", MachineItemKind.Value, "D236") with { Type = MachineDataType.Float, Decimals = 1 },
         };

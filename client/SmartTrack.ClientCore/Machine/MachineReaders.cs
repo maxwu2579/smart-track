@@ -28,6 +28,17 @@ public sealed class MachineOptions
     /// <summary>The machine profile in use (its id); the built-in FUKA profile when empty or not found.</summary>
     public string ProfileId { get; set; } = "";
 
+    public const string DefaultRecipeDetail = "MachineRecipe";
+
+    /// <summary>
+    /// Whether a product change on the console offers to load the machine recipe: the number in the product's detail
+    /// <see cref="RecipeDetail"/>, written to the profile's Recipe row. Needs <see cref="ControlEnabled"/>.
+    /// </summary>
+    public bool RecipeFollowsProduct { get; set; }
+
+    /// <summary>The product detail (PROFILES page) that holds each product's machine recipe number.</summary>
+    public string RecipeDetail { get; set; } = DefaultRecipeDetail;
+
     public bool UsesMxComponent => string.Equals(Source, MxComponent, StringComparison.OrdinalIgnoreCase);
 }
 
@@ -159,6 +170,19 @@ public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time
             else
             {
                 await reader.WriteAsync(command.Writes, cancellationToken).ConfigureAwait(false);
+                // A trigger after the value (the HMI's "write, then apply"), held like a press; its 0 always follows.
+                if (command.Trigger is { } trigger)
+                {
+                    try
+                    {
+                        await reader.WriteAsync([(trigger, 1)], cancellationToken).ConfigureAwait(false);
+                        await Task.Delay(PressTime, _time, cancellationToken).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        await reader.WriteAsync([(trigger, 0)], CancellationToken.None).ConfigureAwait(false);
+                    }
+                }
             }
 
             if (command.Expect is { } expect && command.CheckWords.Count > 0)
@@ -488,7 +512,7 @@ public sealed class MxComponentMachineReader(int logicalStationNumber) : IMachin
             cancellationToken.ThrowIfCancellationRequested();
             var control = Open();
             var words = new Dictionary<string, short>(StringComparer.Ordinal);
-            var registers = devices.Where(device => device.StartsWith('D')).Distinct(StringComparer.Ordinal).ToList();
+            var registers = devices.Where(MachineAddress.IsRegisterName).Distinct(StringComparer.Ordinal).ToList();
             // Random reads in parts of at most 64 words: well inside what one request may carry.
             foreach (var part in registers.Chunk(64))
             {
@@ -500,7 +524,7 @@ public sealed class MxComponentMachineReader(int logicalStationNumber) : IMachin
                 }
             }
 
-            foreach (var device in devices.Where(device => !device.StartsWith('D')).Distinct(StringComparer.Ordinal))
+            foreach (var device in devices.Where(device => !MachineAddress.IsRegisterName(device)).Distinct(StringComparer.Ordinal))
             {
                 var data = new short[1];
                 Check(control.ReadBlock(device, 1, data, out var code), code, device);
@@ -535,8 +559,8 @@ public sealed class MxComponentMachineReader(int logicalStationNumber) : IMachin
             throw new MachineReadException(hresult != 0
                 ? $"MX Component failed while {(writing ? "writing" : "reading")} {device} (HRESULT 0x{hresult:X8})."
                 : code is 0x01802001 or 0x01802002
-                    ? $"The PLC has no address {device} (or the 16 bits read with it). Check the machine profile: an FX5U has M0 to M7679, "
-                      + $"its special relays such as M8000 are not M (MX Component code 0x{code:X8})."
+                    ? $"The PLC has no address {device} (or the 16 bits read with it). Check the machine profile: an FX5U has M0 to M7679; "
+                      + $"its special relays are SM (SM400 always on, SM8000 for FX3 programs) (MX Component code 0x{code:X8})."
                     : $"The PLC did not answer the {(writing ? "write" : "read")} of {device} (MX Component code 0x{code:X8}).");
         }
     }

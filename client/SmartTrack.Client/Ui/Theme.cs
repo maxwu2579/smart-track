@@ -121,6 +121,14 @@ internal static class Theme
         _ => Hex(0x64748B),
     };
 
+    /// <summary>
+    /// A grid painted off screen and shown at once: drawn straight to the screen, cell by cell, a full grid on a 4K screen
+    /// took over half a second to appear. DataGridView keeps the switch protected.
+    /// </summary>
+    public static void DoubleBuffer(DataGridView grid) =>
+        typeof(DataGridView).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            ?.SetValue(grid, true);
+
     /// <summary>Native scroll bars (and list headers) in the Windows dark style, where Windows offers it.</summary>
     public static void DarkScrollBars(Control control)
     {

@@ -1,3 +1,4 @@
+using SmartTrack.ClientCore.Api;
 using SmartTrack.ClientCore.Machine;
 using Xunit;
 
@@ -64,6 +65,9 @@ public sealed class MachineProfileTests
     [InlineData("X18", false)]
     [InlineData("M12.3", false)]
     [InlineData("D", false)]
+    [InlineData("SM400", true)]
+    [InlineData("SD210.3", true)]
+    [InlineData("SM400.1", false)]
     [InlineData("W10", false)]
     public void Addresses_are_checked(string text, bool valid) => Assert.Equal(valid, MachineAddress.Parse(text) is not null);
 
@@ -214,5 +218,83 @@ public sealed class MachineCommandTests
 
         Assert.True(result.Ok, result.Message);
         Assert.Equal("5.0", (await monitor.ReadAsync(CancellationToken.None)).Of(timer)!.Text);
+    }
+}
+
+public sealed class MachineRecipeTests
+{
+    private static readonly ProductResponse Product = new() { Id = Guid.NewGuid(), FactoryId = Guid.NewGuid(), Code = "P-01", Name = "Product 1" };
+
+    private static CustomFieldResponse Detail(string name, string value, DateTimeOffset? created = null) => new()
+    {
+        Id = Guid.NewGuid(), FactoryId = Product.FactoryId, Scope = "PRODUCT", TargetId = Product.Id, Name = name, Value = value,
+        Enabled = true, VersionNumber = 1, CreatedAt = created ?? DateTimeOffset.UnixEpoch,
+    };
+
+    private static MachineOptions Options(bool follows = true, bool control = true) =>
+        new() { RecipeFollowsProduct = follows, ControlEnabled = control };
+
+    [Fact]
+    public void The_product_detail_becomes_D251_then_a_press_of_M231()
+    {
+        var offer = MachineRecipe.For(Options(), BuiltInProfiles.Fuka, Product, [Detail("machinerecipe", "3")]);
+
+        Assert.Equal(3, offer.Recipe);
+        Assert.Equal([("D251", (short)3)], offer.Command!.Writes);
+        Assert.Equal("M231", offer.Command.Trigger);
+        Assert.Equal("recipe", offer.Command.Operation);
+    }
+
+    [Fact]
+    public void Nothing_is_offered_when_off_and_a_reason_is_given_otherwise()
+    {
+        Assert.Null(MachineRecipe.For(Options(follows: false), BuiltInProfiles.Fuka, Product, [Detail("MachineRecipe", "3")]).Message);
+        Assert.Null(MachineRecipe.For(Options(control: false), BuiltInProfiles.Fuka, Product, [Detail("MachineRecipe", "3")]).Command);
+        Assert.NotNull(MachineRecipe.For(Options(), BuiltInProfiles.Fuka, Product, []).Message);
+        Assert.NotNull(MachineRecipe.For(Options(), BuiltInProfiles.Fuka, Product, [Detail("MachineRecipe", "three")]).Message);
+        Assert.NotNull(MachineRecipe.For(Options(), BuiltInProfiles.Fuka, Product, [Detail("MachineRecipe", "0")]).Message); // below Minimum 1
+        Assert.NotNull(MachineRecipe.For(Options(), new MachineProfile { Name = "No recipe" }, Product, [Detail("MachineRecipe", "3")]).Message);
+    }
+
+    [Fact]
+    public async Task A_recipe_is_written_then_its_trigger_pressed()
+    {
+        var reader = new RecordingReader();
+        using var monitor = new MachineMonitor(reader, TimeProvider.System, Options(), BuiltInProfiles.Fuka);
+        var offer = MachineRecipe.For(Options(), BuiltInProfiles.Fuka, Product, [Detail("MachineRecipe", "7")]);
+
+        var result = await monitor.SendAsync(offer.Command!, CancellationToken.None);
+
+        Assert.True(result.Ok, result.Message);
+        Assert.Equal(["D251=7", "M231=1", "M231=0"], reader.Writes);
+    }
+
+    private sealed class RecordingReader : IMachineWordReader
+    {
+        private readonly Dictionary<string, short> _words = new(StringComparer.Ordinal);
+
+        public List<string> Writes { get; } = [];
+
+        public string Source => "test";
+
+        public bool IsSimulated => true;
+
+        public Task<IReadOnlyDictionary<string, short>> ReadAsync(IReadOnlyList<string> devices, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyDictionary<string, short>>(devices.ToDictionary(device => device, device => _words.GetValueOrDefault(device)));
+
+        public Task WriteAsync(IReadOnlyList<(string Device, short Value)> values, CancellationToken cancellationToken)
+        {
+            foreach (var (device, value) in values)
+            {
+                Writes.Add($"{device}={value}");
+                _words[device] = value;
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public void Dispose()
+        {
+        }
     }
 }

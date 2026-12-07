@@ -12,7 +12,7 @@ namespace SmartTrack.ClientCore.Machine;
 public static class MachineProfileExcel
 {
     public static readonly IReadOnlyList<string> Columns =
-        ["Group", "Name", "Kind", "Address", "Type", "Scale", "Decimals", "Unit", "Texts", "Minimum", "Maximum", "Confirm"];
+        ["Group", "Name", "Kind", "Address", "Type", "Scale", "Decimals", "Unit", "Texts", "Minimum", "Maximum", "Confirm", "Trigger"];
 
     private static readonly XNamespace Main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     private static readonly XNamespace Rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -23,15 +23,18 @@ public static class MachineProfileExcel
         ("Group", "Section title on the MACHINE page (rows with the same group are shown together). Empty: a section by kind."),
         ("Name", "What the operator sees, like the HMI's caption."),
         ("Kind", "Value = a number shown (D). Setting = a number shown and changed with Change… (D). Reset = a number with a Reset button that writes 0 (D). "
-            + "Switch = on/off (M). Button = a press: 1, held 0.3 s, then 0 (M). Alarm = red lamp listed only while on. Lamp = green lamp."),
-        ("Address", "D100 register; D100.3 bit 3 of D100 (bits 0..F, for Alarm and Lamp); M12 relay; X10 / Y5 input / output, octal as on the FX5U (read only)."),
+            + "Switch = on/off (M). Button = a press: 1, held 0.3 s, then 0 (M). Alarm = red lamp listed only while on. Lamp = green lamp. "
+            + "Recipe = the machine's recipe number (D), written with Load… and offered when the console's product changes; set its Trigger."),
+        ("Address", "D100 register; D100.3 bit 3 of D100 (bits 0..F, for Alarm and Lamp); M12 relay; X10 / Y5 input / output, octal as on the FX5U; "
+            + "SM400 special relay, SD210 special register (X, Y, SM and SD are read only)."),
         ("Type", "For D registers: Int16 (one register), Int32 (two registers, low first), Float (two registers, real number)."),
         ("Scale", "Shown value = PLC value × scale (1 when empty). Example: 0.1 for a timer counted in 0.1 s."),
         ("Decimals", "Decimals shown (0..6)."),
         ("Unit", "Shown after the value, like s, mm, PPM."),
         ("Texts", "Names for values: 0=Off;1=On or 0=Reject product;1=Stop machine. For a Value or a Switch."),
         ("Minimum / Maximum", "Allowed range of a Setting, in shown units. Empty: no limit beyond the register."),
-        ("Confirm", "Yes: Smart Track asks before doing it (Setting, Reset, Switch, Button)."),
+        ("Confirm", "Yes: Smart Track asks before doing it (Setting, Reset, Switch, Button, Recipe)."),
+        ("Trigger", "For a Setting or a Recipe: an M bit pressed after the value is written (FUKA: Recipe D251, Trigger M231). Empty: none."),
     ];
 
     /// <summary>Writes <paramref name="profile"/> to <paramref name="path"/> (overwritten).</summary>
@@ -43,7 +46,7 @@ public static class MachineProfileExcel
         {
             item.Group, item.Name, item.Kind.ToString(), item.Address, item.IsBit ? "" : item.Type.ToString(),
             item.IsBit ? null : item.Scale, item.IsBit ? null : item.Decimals, item.Unit, item.Texts, item.Minimum, item.Maximum,
-            item.Confirm ? "Yes" : "No",
+            item.Confirm ? "Yes" : "No", item.Trigger,
         }));
         var help = new List<IReadOnlyList<object?>> { new object?[] { "Column", "Meaning" } };
         help.AddRange(Help.Select(line => (IReadOnlyList<object?>)new object?[] { line.Column, line.Text }));
@@ -87,7 +90,7 @@ public static class MachineProfileExcel
                 new XElement(Main + "cellXfs", new XAttribute("count", 2), Xf(0, 0), Xf(1, 0, applyFont: true)),
                 new XElement(Main + "cellStyles", new XAttribute("count", 1),
                     new XElement(Main + "cellStyle", new XAttribute("name", "Normal"), new XAttribute("xfId", 0), new XAttribute("builtinId", 0))))));
-            Part(zip, "xl/worksheets/sheet1.xml", Sheet(rows, [18, 28, 10, 10, 9, 9, 9, 8, 40, 10, 10, 9]));
+            Part(zip, "xl/worksheets/sheet1.xml", Sheet(rows, [18, 28, 10, 10, 9, 9, 9, 8, 40, 10, 10, 9, 10]));
             Part(zip, "xl/worksheets/sheet2.xml", Sheet(help, [20, 120]));
         }
 
@@ -171,7 +174,7 @@ public static class MachineProfileExcel
             {
                 Group = Cell("Group"), Name = Cell("Name"), Kind = kind, Address = Cell("Address").ToUpperInvariant(), Type = type,
                 Scale = Number("Scale") ?? 1, Decimals = (int)Math.Round(Number("Decimals") ?? 0), Unit = Cell("Unit"), Texts = Cell("Texts"),
-                Minimum = Number("Minimum"), Maximum = Number("Maximum"), Confirm = confirm,
+                Minimum = Number("Minimum"), Maximum = Number("Maximum"), Confirm = confirm, Trigger = Cell("Trigger").ToUpperInvariant(),
             };
             problems.AddRange(MachineProfile.ItemProblems(item).Select(problem => $"{line}: {problem}"));
             items.Add(item);

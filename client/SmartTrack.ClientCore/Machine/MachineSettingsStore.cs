@@ -12,7 +12,8 @@ public sealed class MachineSettingsStore(string directory)
     public const string FileName = "machine-settings.json";
     public const int MaxLogicalStation = 1023;
 
-    private sealed record Stored(int Format, string Source, int LogicalStationNumber, bool ControlEnabled = false, string? ProfileId = null);
+    private sealed record Stored(int Format, string Source, int LogicalStationNumber, bool ControlEnabled = false, string? ProfileId = null,
+        bool RecipeFollowsProduct = false, string? RecipeDetail = null);
 
     public string FilePath { get; } = Path.Combine(directory, FileName);
 
@@ -28,6 +29,8 @@ public sealed class MachineSettingsStore(string directory)
                 {
                     Source = stored.Source, LogicalStationNumber = stored.LogicalStationNumber, RefreshMilliseconds = startup.RefreshMilliseconds,
                     ControlEnabled = stored.ControlEnabled, ProfileId = stored.ProfileId ?? "",
+                    RecipeFollowsProduct = stored.RecipeFollowsProduct,
+                    RecipeDetail = stored.RecipeDetail is { Length: > 0 } detail ? detail : MachineOptions.DefaultRecipeDetail,
                 };
             }
         }
@@ -50,7 +53,8 @@ public sealed class MachineSettingsStore(string directory)
         try
         {
             Directory.CreateDirectory(directory);
-            File.WriteAllText(temporary, JsonSerializer.Serialize(new Stored(1, options.Source, options.LogicalStationNumber, options.ControlEnabled, options.ProfileId),
+            File.WriteAllText(temporary, JsonSerializer.Serialize(new Stored(1, options.Source, options.LogicalStationNumber, options.ControlEnabled, options.ProfileId,
+                options.RecipeFollowsProduct, options.RecipeDetail),
                 new JsonSerializerOptions { WriteIndented = true }));
             File.Move(temporary, FilePath, overwrite: true);
             return null;

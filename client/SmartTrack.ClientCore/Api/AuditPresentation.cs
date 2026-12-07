@@ -118,6 +118,7 @@ public static class AuditPresentation
                     "reset" => "reset to 0",
                     "test_write" => "written " + (Number("value") ?? "?") + " (write test)",
                     "test_press" => "pressed (write test)",
+                    "recipe" => "loaded recipe " + (Number("value") ?? "?"),
                     var other => other ?? "",
                 };
                 return $"{Text("address")} {operation} · {(Text("result") == "done" ? "done" : "failed")}"

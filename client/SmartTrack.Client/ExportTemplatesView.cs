@@ -94,6 +94,7 @@ public sealed class ExportTemplatesView : OperatorView
         Add("Available columns (check, then Add; a source may be added more than once)", _sources);
         _editor.Add(Action("Add checked columns", (_, _) => AddChecked()));
         _editor.Add(PageKit.Buttons(_fieldKind, _fieldName, Action("Add field by name", (_, _) => AddField())));
+        Theme.DoubleBuffer(_columns);
         _columns.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Source", ReadOnly = true });
         _columns.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Header" });
         Add("Selected columns (edit headers below)", _columns);

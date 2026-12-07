@@ -74,10 +74,11 @@ public sealed class MachineProfilesView : OperatorView
 
         var rows = column.Add(new Section("Rows"));
         rows.Add(PageKit.Note("One row per thing on the MACHINE page. Kind: Value (shows a D register), Setting (shows it and changes it), "
-            + "Reset (shows it, writes 0), Switch (M on/off), Button (M press), Alarm (red, only while on), Lamp (green). Address: D100, "
-            + "D100.3 (bit 3), M12, X10, Y5 (X and Y octal, read only). Type for D: Int16, Int32 (two registers), Float. "
-            + "Shown value = PLC value × Scale. Texts: 0=Off;1=On. Min / Max limit a Setting. Confirm: ask before writing. "
-            + "Rows with the same Group form one section. The last empty line adds a row."));
+            + "Reset (shows it, writes 0), Switch (M on/off), Button (M press), Alarm (red, only while on), Lamp (green), Recipe (the "
+            + "machine's recipe number, loaded with Load… and when the console's product changes). Address: D100, D100.3 (bit 3), M12, "
+            + "X10, Y5 (X and Y octal), SM400, SD210 (X, Y, SM, SD read only). Type for D: Int16, Int32 (two registers), Float. "
+            + "Shown value = PLC value × Scale. Texts: 0=Off;1=On. Min / Max limit a Setting. Confirm: ask before writing. Trigger: an M "
+            + "bit pressed after a Setting or Recipe is written. Rows with the same Group form one section. The last empty line adds a row."));
         rows.Add(_grid);
         var moveUp = Action("Move up", () => { MoveRow(-1); return Task.CompletedTask; });
         var moveDown = Action("Move down", () => { MoveRow(1); return Task.CompletedTask; });
@@ -128,6 +129,7 @@ public sealed class MachineProfilesView : OperatorView
 
     private void StyleGrid()
     {
+        Theme.DoubleBuffer(_grid);
         _grid.BackgroundColor = Theme.Well;
         _grid.GridColor = Theme.Line;
         _grid.EnableHeadersVisualStyles = false;
@@ -156,7 +158,7 @@ public sealed class MachineProfilesView : OperatorView
             Text("Group", 90), Text("Name", 150), Choice("Kind", 70, Enum.GetNames<MachineItemKind>()), Text("Address", 60),
             Choice("Type", 60, ["", .. Enum.GetNames<MachineDataType>()]), Text("Scale", 45), Text("Decimals", 45), Text("Unit", 40),
             Text("Texts", 160), Text("Minimum", 50), Text("Maximum", 50),
-            new DataGridViewCheckBoxColumn { Name = "Confirm", HeaderText = "Confirm", FillWeight = 45 });
+            new DataGridViewCheckBoxColumn { Name = "Confirm", HeaderText = "Confirm", FillWeight = 45 }, Text("Trigger", 50));
     }
 
     private void ShowProfile(MachineProfile profile, bool unsaved)
@@ -173,7 +175,7 @@ public sealed class MachineProfilesView : OperatorView
                     item.IsBit ? "" : item.Scale.ToString("R", CultureInfo.InvariantCulture),
                     item.IsBit ? "" : item.Decimals.ToString(CultureInfo.InvariantCulture), item.Unit, item.Texts,
                     item.Minimum?.ToString("R", CultureInfo.InvariantCulture) ?? "", item.Maximum?.ToString("R", CultureInfo.InvariantCulture) ?? "",
-                    item.Confirm);
+                    item.Confirm, item.Trigger);
             }
 
             _grid.ReadOnly = profile.BuiltIn;
@@ -298,6 +300,7 @@ public sealed class MachineProfilesView : OperatorView
                 Group = Cell("Group"), Name = Cell("Name"), Kind = kind, Address = Cell("Address").ToUpperInvariant(), Type = type,
                 Scale = Number("Scale") ?? 1, Decimals = (int)Math.Round(Number("Decimals") ?? 0), Unit = Cell("Unit"), Texts = Cell("Texts"),
                 Minimum = Number("Minimum"), Maximum = Number("Maximum"), Confirm = row.Cells["Confirm"].Value is true,
+                Trigger = Cell("Trigger").ToUpperInvariant(),
             };
             problems.AddRange(MachineProfile.ItemProblems(item).Select(problem => $"{line}: {problem}"));
             items.Add(item);

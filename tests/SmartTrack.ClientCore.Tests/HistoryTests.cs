@@ -614,8 +614,8 @@ public class HistoryTests
         Assert.Equal(HistoryPresentation.CoreHeaders.Count, HistoryColumnLayout.CoreDesignWidths.Count);
         Assert.All(HistoryColumnLayout.CoreDesignWidths, width => Assert.True(width > 0));
         int Width(string header) => HistoryColumnLayout.CoreDesignWidths[HistoryPresentation.CoreHeaders.ToList().IndexOf(header)];
-        // "2026-10-16 01:33:55.437" and "Recorded (UTC)" at the 9 pt design font need about 150 px.
-        Assert.True(Width("Recorded (UTC)") >= 150 && Width("Captured (UTC)") >= 150);
+        // "2026-10-16 01:33:55.437" and "Recorded (UTC+08:00)" at the 9 pt design font need about 150 px.
+        Assert.True(Width("Recorded (UTC+08:00)") >= 150 && Width("Captured (UTC+08:00)") >= 150);
         Assert.True(Width("Camera Score") >= 90 && Width("Score Threshold") >= 100);
         Assert.True(HistoryColumnLayout.FieldDesignWidth >= 120);  // "CAMERA: Brand", "FIXED: Line"
     }
@@ -633,7 +633,7 @@ public class HistoryTests
     // --- presentation ---------------------------------------------------------------------------
 
     [Fact]
-    public void Rows_show_recorded_values_utc_times_labelled_sources_and_explicit_missing_values()
+    public void Rows_show_recorded_values_site_times_labelled_sources_and_explicit_missing_values()
     {
         var page = Confirmed(Page(false, Scan(1, "2026-03-04T13:06:07.987654+08:00"))).Value!;
         var scan = page.Items[0];
@@ -641,8 +641,9 @@ public class HistoryTests
         var cells = HistoryPresentation.Cells(scan);
 
         Assert.Equal(["CAMERA: SAP", "CAMERA: Brand", "FIXED: Line"], page.Columns.Select(HistoryPresentation.Header));
-        Assert.Equal("2026-03-04 05:06:07.987", cells[0]);
-        Assert.Equal(["Recorded (UTC)", "Captured (UTC)"], HistoryPresentation.CoreHeaders.Take(2));
+        // Shown in site time (Singapore), like the Excel export: 13:06 at +08:00 stays 13:06.
+        Assert.Equal("2026-03-04 13:06:07.987", cells[0]);
+        Assert.Equal(["Recorded (UTC+08:00)", "Captured (UTC+08:00)"], HistoryPresentation.CoreHeaders.Take(2));
         Assert.Equal(["00114503", "85.50", "12", "30.50"], new[] { cells[5], cells[6], cells[7], cells[8] });
         Assert.Equal(["RED", "DUPLICATE; LOW_SCORE", "DISPATCH_FAILED"], new[] { cells[10], cells[11], cells[12] });
         Assert.Equal("Operator", HistoryPresentation.CoreHeaders[13]);

@@ -16,7 +16,10 @@ public enum HistoryRowColour
 /// </summary>
 public static class HistoryPresentation
 {
-    /// <summary>P-22: UTC, <c>yyyy-MM-dd HH:mm:ss.fff</c>. Display only; the cursor keeps microseconds.</summary>
+    /// <summary>
+    /// Site time (Singapore, <see cref="SiteTime.Label"/>), <c>yyyy-MM-dd HH:mm:ss.fff</c>, like the Excel export. Display
+    /// only; the cursor keeps microseconds and the backend keeps UTC.
+    /// </summary>
     public const string TimeFormat = "yyyy-MM-dd HH:mm:ss.fff";
 
     /// <summary>Shown where a scan recorded no value for a column. Never a guessed or current value.</summary>
@@ -24,14 +27,13 @@ public static class HistoryPresentation
 
     public static readonly IReadOnlyList<string> CoreHeaders =
     [
-        "Recorded (UTC)", "Captured (UTC)", "Factory", "Product", "Batch", "Barcode", "Camera Score", "Camera Count",
+        "Recorded (" + SiteTime.Label + ")", "Captured (" + SiteTime.Label + ")", "Factory", "Product", "Batch", "Barcode", "Camera Score", "Camera Count",
         "Score Threshold", "Expected Count", "Result", "Reasons", "Reject Request Status", "Operator",
         // The scan-time SAP snapshot (Leschaco); "—" for a Product whose code is not a SAP code.
         "SAP", "DN", "Customer", "Carton extra",
     ];
 
-    public static string Time(DateTimeOffset value) =>
-        value.UtcDateTime.ToString(TimeFormat, CultureInfo.InvariantCulture);
+    public static string Time(DateTimeOffset value) => SiteTime.Text(value, TimeFormat);
 
     /// <summary>
     /// A per-field column header. Always labelled by its source (D8), the same labels as the
@@ -126,7 +128,7 @@ public static class HistoryPresentation
         }
 
         static string Bound(DateTimeOffset? value) =>
-            value is { } v ? v.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC" : "(none)";
+            value is { } v ? SiteTime.Text(v, "yyyy-MM-dd HH:mm:ss") + " " + SiteTime.Label : "(none)";
 
         var parts = new[]
         {

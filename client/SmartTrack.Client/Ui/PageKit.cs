@@ -533,6 +533,7 @@ internal sealed class PageColumn : TableLayoutPanel
 {
     private bool _finished;
     private bool _suspended;
+    private bool _resetting;
 
     public PageColumn(bool scroll = true)
     {
@@ -574,7 +575,12 @@ internal sealed class PageColumn : TableLayoutPanel
         return control;
     }
 
-    /// <summary>Ends the column: the space left over goes to an empty auto-sized row (so it still scrolls).</summary>
+    /// <summary>
+    /// Ends the column: the space left over goes to an empty auto-sized row (so it still scrolls). A column not yet in
+    /// the window is laid out when it gets there (OnHandleCreated), at its real width: laid out here, at the default
+    /// width of a new control, every label wrapped into a tall narrow column, which cost time and left the scroll area
+    /// thousands of pixels too tall.
+    /// </summary>
     public void Finish()
     {
         if (!_finished)
@@ -584,14 +590,90 @@ internal sealed class PageColumn : TableLayoutPanel
             RowCount++;
         }
 
-        Resume();
+        if (IsHandleCreated)
+        {
+            Resume();
+        }
     }
 
-    // A column whose page did not call Finish() is laid out all the same once it gets its window.
+    /// <summary>
+    /// A table never gives back scroll space: its last row takes whatever the scroll area has left. Once a layout at a
+    /// narrow width (the first one, or a narrower window) had made the sections tall, the area stayed that tall and the
+    /// page scrolled on into empty space (Diagnostics: 15,000 px for 1,400 px of sections). When the area is clearly
+    /// taller than both the sections and the window, it is reset and the column laid out again at its present width.
+    /// </summary>
+    protected override void OnLayout(LayoutEventArgs levent)
+    {
+        base.OnLayout(levent);
+        if (_resetting || _suspended || !AutoScroll || !IsHandleCreated)
+        {
+            return;
+        }
+
+        // Where the sections end: every row but the empty last one (the scroll position can be off while this happens).
+        var heights = GetRowHeights();
+        var sections = 0;
+        for (var row = 0; row < heights.Length - (_finished ? 1 : 0); row++)
+        {
+            sections += heights[row];
+        }
+
+        var wanted = Math.Max(sections + Padding.Vertical, ClientSize.Height);
+        var tooTall = DisplayRectangle.Height > wanted + PageKit.Px(this, 24);
+        // Laid out before its vertical scroll bar appeared, the sections stay that much too wide: a horizontal bar.
+        var tooWide = DisplayRectangle.Width > ClientSize.Width;
+        if (!tooTall && !tooWide)
+        {
+            return;
+        }
+
+        // Not inside this layout: there turning the scrolling off and on again changes nothing.
+        _resetting = true;
+        BeginInvoke(new Action(() => ResetScrollArea(tooTall)));
+    }
+
+    private void ResetScrollArea(bool height)
+    {
+        try
+        {
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            var scrolled = -AutoScrollPosition.Y;
+            if (height)
+            {
+                AutoScroll = false;
+                AutoScroll = true;
+                PerformLayout();
+            }
+
+            // Laid out without its vertical scroll bar, the sections came out that much too wide and a horizontal bar
+            // appeared; a changed minimum scroll size makes the column fit them to the width beside the bar.
+            for (var round = 0; round < 4 && DisplayRectangle.Width > ClientSize.Width; round++)
+            {
+                AutoScrollMinSize = new Size(0, AutoScrollMinSize.Height == 1 ? 2 : 1);
+                PerformLayout();
+            }
+
+            AutoScrollPosition = new Point(0, Math.Min(scrolled, Math.Max(0, DisplayRectangle.Height - ClientSize.Height)));
+        }
+        finally
+        {
+            _resetting = false;
+        }
+    }
+
+    // Laid out once it is in the window, just after its window is made (before it is painted): by then the page has
+    // docked it at its real width.
     protected override void OnHandleCreated(EventArgs e)
     {
-        Resume();
         base.OnHandleCreated(e);
+        if (_suspended)
+        {
+            BeginInvoke(new Action(Resume));
+        }
     }
 
     private void Resume()

@@ -315,8 +315,9 @@ def test_history_format_matches_manual_export_with_local_times_and_sap_snapshot(
     expected_row[:2] = [(moment + timedelta(minutes=offset)).strftime(history_export.TIME_FORMAT)[:-3]] * 2
     expected_row[sap_index:sap_index] = ["113322", "S26082000008", "HIGH N LUBRICANT SDN BHD", "6892629"]
     assert exported == [expected_headers, expected_row]
-    assert manual_headers[:2] == ("Recorded (UTC)", "Captured (UTC)")
-    assert manual_row[:2] == ("2026-11-10 08:00:00.123",) * 2
+    # The manual Excel export is in Singapore time (UTC+08:00): 08:00 UTC shows as 16:00.
+    assert manual_headers[:2] == ("Recorded (UTC+08:00)", "Captured (UTC+08:00)")
+    assert manual_row[:2] == ("2026-11-10 16:00:00.123",) * 2
     assert path.read_bytes().startswith(b"\xef\xbb\xbf")
     assert b"\r\n" in path.read_bytes()
     state = sap_export.status(database, factory.id)

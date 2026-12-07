@@ -36,6 +36,8 @@ public sealed class MachineView : UserControl
     private readonly List<Action<MachineReading?>> _renderers = [];
     private readonly List<DarkButton> _actions = [];
     private Control? _content;
+    // The page's tables, innermost first: paused while a reading is shown (see Render).
+    private List<Control> _tables = [];
     private CancellationTokenSource? _closing = new();
     private MachineReading? _last;
     private string _error = "";
@@ -130,6 +132,7 @@ public sealed class MachineView : UserControl
         left.Finish();
         right.Finish();
         _content = new PageSplit(left, right, 520);
+        _tables = Tables(_content).ToList();
         Controls.Add(_content);
         _content.BringToFront();
         _banner.Visible = _monitor.IsSimulated;
@@ -148,7 +151,7 @@ public sealed class MachineView : UserControl
             section.Add(panel);
         }
 
-        var values = items.Where(item => item.Kind is MachineItemKind.Value or MachineItemKind.Setting or MachineItemKind.Reset).ToList();
+        var values = items.Where(item => item.Kind is MachineItemKind.Value or MachineItemKind.Setting or MachineItemKind.Reset or MachineItemKind.Recipe).ToList();
         if (values.Count > 0)
         {
             var table = new TableLayoutPanel
@@ -177,8 +180,8 @@ public sealed class MachineView : UserControl
                 _renderers.Add(reading => Set(value, reading?.Of(item)?.Text ?? "—"));
                 if (item.Kind != MachineItemKind.Value)
                 {
-                    var button = Small(item.Kind == MachineItemKind.Setting ? "Change…" : "Reset");
-                    button.Click += async (_, _) => await (item.Kind == MachineItemKind.Setting ? ChangeAsync(item) : ResetAsync(item));
+                    var button = Small(item.Kind switch { MachineItemKind.Setting => "Change…", MachineItemKind.Recipe => "Load…", _ => "Reset" });
+                    button.Click += async (_, _) => await (item.Kind == MachineItemKind.Reset ? ResetAsync(item) : ChangeAsync(item));
                     table.Controls.Add(button, 2, row);
                 }
             }
@@ -266,9 +269,12 @@ public sealed class MachineView : UserControl
         var current = _last?.Of(item);
         var range = item.Minimum is null && item.Maximum is null ? ""
             : $" Allowed: {item.Minimum?.ToString(CultureInfo.InvariantCulture) ?? "…"} to {item.Maximum?.ToString(CultureInfo.InvariantCulture) ?? "…"}.";
-        var typed = NumberDialog.Ask(this, $"Change {item.Name}",
-            $"New value for {item.Name}{(item.Unit.Length > 0 ? $" ({item.Unit})" : "")}. Now: {current?.Text ?? "—"}.{range}",
-            current?.Number?.ToString("0.######", CultureInfo.InvariantCulture) ?? "");
+        var recipe = item.Kind == MachineItemKind.Recipe;
+        var typed = NumberDialog.Ask(this, recipe ? $"Load a recipe ({item.Name})" : $"Change {item.Name}",
+            recipe
+                ? $"Recipe number to load. The machine loads it from its HMI recipe table and may move its axes to the recipe positions.{range}"
+                : $"New value for {item.Name}{(item.Unit.Length > 0 ? $" ({item.Unit})" : "")}. Now: {current?.Text ?? "—"}.{range}",
+            current?.Number?.ToString("0.######", CultureInfo.InvariantCulture) ?? "", recipe ? "Load the recipe" : "Write to the PLC");
         if (typed is null)
         {
             return;
@@ -424,9 +430,26 @@ public sealed class MachineView : UserControl
             return;
         }
 
-        foreach (var render in _renderers)
+        // Each value whose text changes would lay out its section and the whole column again: on a 4K screen hundreds
+        // of milliseconds per reading. Paused, each table lays out once, innermost first.
+        foreach (var table in _tables)
         {
-            render(_last);
+            table.SuspendLayout();
+        }
+
+        try
+        {
+            foreach (var render in _renderers)
+            {
+                render(_last);
+            }
+        }
+        finally
+        {
+            foreach (var table in _tables)
+            {
+                table.ResumeLayout(true);
+            }
         }
 
         var allowed = _monitor.Options.ControlEnabled;
@@ -465,6 +488,23 @@ public sealed class MachineView : UserControl
                 : _monitor.IsSimulated ? "Simulated data: the buttons change only the invented values. Each operation is recorded in the Audit log."
                 : "The buttons write to the machine's PLC, like the HMI. Each operation is recorded in the Audit log.",
                 allowed && !_monitor.IsSimulated && _last is not null ? Theme.WarnText : Theme.Ink2);
+        }
+    }
+
+    // The containers under a control, the deepest first.
+    private static IEnumerable<Control> Tables(Control root)
+    {
+        foreach (Control child in root.Controls)
+        {
+            foreach (var inner in Tables(child))
+            {
+                yield return inner;
+            }
+        }
+
+        if (root is TableLayoutPanel or FlowLayoutPanel)
+        {
+            yield return root;
         }
     }
 

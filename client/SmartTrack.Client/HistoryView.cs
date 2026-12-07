@@ -58,9 +58,9 @@ public sealed class HistoryView : OperatorView
     private readonly ComboBox _pageSizeBox = NewCombo();
     // A picker with its own tick box holds no date natively while unticked and shows the
     // computer's local "now" instead of the value set. So each bound has a separate tick box, and
-    // its picker always holds the UTC value it shows; it is used only while ticked.
-    private readonly CheckBox _fromEnabled = NewBoundBox("Recorded from (UTC)");
-    private readonly CheckBox _toEnabled = NewBoundBox("to (UTC)");
+    // its picker always holds the site time (Singapore, UTC+08:00) it shows; it is used only while ticked.
+    private readonly CheckBox _fromEnabled = NewBoundBox("Recorded from (" + SiteTime.Label + ")");
+    private readonly CheckBox _toEnabled = NewBoundBox("to (" + SiteTime.Label + ")");
     private readonly DateTimePicker _fromPicker = NewUtcPicker();
     private readonly DateTimePicker _toPicker = NewUtcPicker();
     private readonly TextBox _barcodeBox = NewBox();
@@ -105,8 +105,8 @@ public sealed class HistoryView : OperatorView
         _reasonBox.Items.AddRange(["(any reason)", "DUPLICATE", "LOW_SCORE", "COUNT_TOO_SHORT"]);
         _pageSizeBox.Items.AddRange([.. PageSizes.Select(size => (object)size.ToString(CultureInfo.InvariantCulture))]);
         _resultBox.SelectedIndex = _reasonBox.SelectedIndex = 0;
-        // UTC, not the computer's local time (a picker starts at local "now" otherwise).
-        (_fromPicker.Value, _toPicker.Value) = HistoryQuery.DefaultUtcPickerRange(TimeProvider.System.GetUtcNow());
+        // Today in site time, not the computer's local time (a picker starts at local "now" otherwise).
+        (_fromPicker.Value, _toPicker.Value) = SiteTime.TodayPickerRange(TimeProvider.System.GetUtcNow());
         _fromEnabled.CheckedChanged += (_, _) => _fromPicker.Enabled = _fromEnabled.Checked;
         _toEnabled.CheckedChanged += (_, _) => _toPicker.Enabled = _toEnabled.Checked;
         _pageSizeBox.SelectedIndex = Array.IndexOf(PageSizes, HistoryQuery.DefaultPageSize);
@@ -298,9 +298,9 @@ public sealed class HistoryView : OperatorView
     private static CheckBox NewBoundBox(string caption) =>
         new() { Text = caption, AutoSize = true, Checked = false, Margin = new Padding(3, 6, 3, 3) };
 
-    /// <summary>The picker's wall time is UTC (P-22); unticked means no bound, whatever the picker holds.</summary>
+    /// <summary>The picker's wall time is site time (UTC+08:00); unticked means no bound, whatever the picker holds.</summary>
     private static DateTimeOffset? Utc(CheckBox enabled, DateTimePicker picker) =>
-        HistoryQuery.UtcBound(enabled.Checked, picker.Value);
+        SiteTime.Bound(enabled.Checked, picker.Value);
 
     private HistoryQuery QueryFromFilters() => new()
     {
@@ -560,7 +560,7 @@ public sealed class HistoryView : OperatorView
 
     private sealed record TemplateChoice(Guid? Id, string Name, string Format, int Offset = 0, int Version = 0)
     {
-        public string Description => Id is null ? "Standard (UTC, xlsx)"
+        public string Description => Id is null ? "Standard (" + SiteTime.Label + ", xlsx)"
             : $"{Name} (v{Version}, UTC{(Offset >= 0 ? '+' : '-')}{Math.Abs(Offset) / 60:00}:{Math.Abs(Offset) % 60:00}, {Format})";
         public override string ToString() => Name;
     }

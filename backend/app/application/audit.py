@@ -34,7 +34,7 @@ _TOKEN_LIKE = re.compile(r"(?<![A-Za-z0-9_-])(?:stv2s_)?[A-Za-z0-9_-]{43}(?![A-Z
 # The comma-separated names of the settings that changed, never their values.
 _FIELD_NAMES = re.compile(r"[A-Za-z][A-Za-z0-9_.]{0,63}(?:,[A-Za-z][A-Za-z0-9_.]{0,63})*")
 _SETTING_AREAS = frozenset({"camera", "plc", "plc_engineering", "image_preview", "machine"})
-# A PLC address of a machine profile row (client MachineAddress.Text): D100, D100.3, M12, X10, Y5.
+# A PLC address the client may write (client MachineAddress.Text): D100, D100.3, M12, X10, Y5. SM and SD are read only.
 _MACHINE_ADDRESS = re.compile(r"^(?:D(?:0|[1-9][0-9]{0,4})(?:\.[0-9A-F])?|M(?:0|[1-9][0-9]{0,4})|[XY](?:0|[1-7][0-7]{0,3}))$")
 # 0.11.14's fixed operations of the FUKA page (still accepted; 0.11.15 reports machine_write instead).
 _MACHINE_COMMANDS = frozenset(
@@ -70,7 +70,7 @@ _SCHEMAS: dict[str, dict[str, Callable[[object], bool]]] = {
     },
     "machine_write": {
         "address": lambda value: isinstance(value, str) and _MACHINE_ADDRESS.fullmatch(value) is not None,
-        "operation": lambda value: value in ("press", "on", "off", "set", "reset", "test_write", "test_press"),
+        "operation": lambda value: value in ("press", "on", "off", "set", "reset", "recipe", "test_write", "test_press"),
         "value": lambda value: type(value) is int and -(2**31) <= value < 2**31,
         "result": lambda value: value in ("done", "failed"),
         "simulated": lambda value: type(value) is bool,

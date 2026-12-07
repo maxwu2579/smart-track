@@ -40,6 +40,12 @@ public sealed class MachineLinkView : OperatorView
     private readonly Label _result = NewText("", 900, bold: true);
     private readonly Button _test = NewButton("Test connection");
     private readonly Button _save = NewButton("Save and use");
+    private readonly CheckBox _recipeFollows = new()
+    {
+        AutoSize = true, ForeColor = Theme.Ink, Font = Theme.Body(10.5f, FontStyle.Bold), Margin = new Padding(0, 6, 0, 2),
+        Text = "When the product changes on the CONSOLE, offer to load its machine recipe", UseMnemonic = false,
+    };
+    private readonly TextBox _recipeDetail = NewBox();
     private readonly TextBox _address = NewBox();
     private readonly TextBox _value = NewBox();
     private readonly Button _read = NewButton("Read");
@@ -74,6 +80,11 @@ public sealed class MachineLinkView : OperatorView
         link.Add(_control);
         link.Add(PageKit.Note("Off: the MACHINE page only shows the machine. On: its switches, buttons, Change… and Reset write to the "
             + "PLC, like the HMI, and so does the write test below. Each write is recorded in the Audit log."));
+        link.Add(_recipeFollows);
+        link.Add(PageKit.Field("Product detail with the recipe number (PROFILES page)", _recipeDetail));
+        link.Add(PageKit.Note("Give each product a detail with this name on the PROFILES page, holding its machine recipe number (like 3). "
+            + "When the operator changes the product, Smart Track asks, then writes the number to the profile's Recipe row (FUKA: D251, "
+            + "then M231) and the machine loads that recipe from its HMI. Needs operating allowed."));
         link.Add(PageKit.Buttons(_test, _save)).WrapContents = false;
         link.Add(_result);
         link.Add(PageKit.Note("Test connection only reads."));
@@ -104,6 +115,8 @@ public sealed class MachineLinkView : OperatorView
 
         _source.SelectedIndexChanged += (_, _) => UpdateActions();
         _control.CheckedChanged += (_, _) => UpdateActions();
+        _recipeFollows.CheckedChanged += (_, _) => UpdateActions();
+        _recipeDetail.TextChanged += (_, _) => UpdateActions();
         _station.TextChanged += (_, _) => UpdateActions();
         _profile.SelectedIndexChanged += (_, _) => UpdateActions();
         _address.TextChanged += (_, _) => UpdateActions();
@@ -160,6 +173,8 @@ public sealed class MachineLinkView : OperatorView
         _source.SelectedIndex = options.UsesMxComponent ? 1 : 0;
         _station.Text = options.UsesMxComponent ? options.LogicalStationNumber.ToString(CultureInfo.InvariantCulture) : "";
         _control.Checked = options.ControlEnabled;
+        _recipeFollows.Checked = options.RecipeFollowsProduct;
+        _recipeDetail.Text = options.RecipeDetail;
         FillProfiles(_monitor.Profile.Id);
         RenderNow();
     }
@@ -193,22 +208,33 @@ public sealed class MachineLinkView : OperatorView
             return null;
         }
 
+        var detail = _recipeDetail.Text.Trim();
+        if (ProductDetails.TitleError(detail, []) is { } detailProblem)
+        {
+            if (show)
+            {
+                Say(false, "Product detail name: " + detailProblem);
+            }
+            return null;
+        }
+
         return (new MachineOptions
         {
             Source = source, LogicalStationNumber = station, RefreshMilliseconds = _monitor.Options.RefreshMilliseconds,
-            ControlEnabled = _control.Checked, ProfileId = profile.Id,
+            ControlEnabled = _control.Checked, ProfileId = profile.Id, RecipeFollowsProduct = _recipeFollows.Checked, RecipeDetail = detail,
         }, profile);
     }
 
     private void UpdateActions()
     {
         _station.Enabled = !_busy && _source.SelectedIndex == 1;
-        _source.Enabled = _profile.Enabled = _control.Enabled = !_busy;
+        _source.Enabled = _profile.Enabled = _control.Enabled = _recipeFollows.Enabled = !_busy;
+        _recipeDetail.Enabled = !_busy && _recipeFollows.Checked;
         _test.Enabled = _save.Enabled = !_busy && Typed(show: false) is not null;
         var address = MachineAddress.Parse(_address.Text);
         _read.Enabled = !_busy && address is not null;
         _write.Enabled = !_busy && address is not null && _monitor.Options.ControlEnabled;
-        _press.Enabled = !_busy && address is { Kind: 'M' } && _monitor.Options.ControlEnabled;
+        _press.Enabled = !_busy && address is { Device: "M", Bit: null } && _monitor.Options.ControlEnabled;
     }
 
     private async Task TestAsync()
@@ -259,6 +285,8 @@ public sealed class MachineLinkView : OperatorView
         if (previous.LogicalStationNumber != options.LogicalStationNumber) fields.Add("LogicalStationNumber");
         if (previous.ControlEnabled != options.ControlEnabled) fields.Add("ControlEnabled");
         if (previousProfile != profile.Id) fields.Add("ProfileId");
+        if (previous.RecipeFollowsProduct != options.RecipeFollowsProduct) fields.Add("RecipeFollowsProduct");
+        if (previous.RecipeDetail != options.RecipeDetail) fields.Add("RecipeDetail");
         if (fields.Count > 0 && _console?.Factory is { } factory)
         {
             _audit?.ReportSettingsChanged(factory.Id, "machine", fields);
@@ -267,7 +295,11 @@ public sealed class MachineLinkView : OperatorView
         var where = options.UsesMxComponent
             ? $"The MACHINE page now reads the PLC through logical station {options.LogicalStationNumber}"
             : "The MACHINE page shows simulated values";
-        Say(true, $"Saved. {where} with \"{profile.Name}\"; {(options.ControlEnabled ? "its buttons can operate the machine." : "it only shows the machine.")}");
+        var recipe = !options.RecipeFollowsProduct ? ""
+            : !profile.Items.Any(item => item.Kind == MachineItemKind.Recipe) ? " The profile has no Recipe row, so product changes load no recipe."
+            : !options.ControlEnabled ? " Product changes load no recipe while operating is off."
+            : $" Product changes offer the recipe in the product detail {options.RecipeDetail}.";
+        Say(true, $"Saved. {where} with \"{profile.Name}\"; {(options.ControlEnabled ? "its buttons can operate the machine." : "it only shows the machine.")}{recipe}");
     }
 
     // --- read / write test (uses the saved connection) -------------------------------------------------------------

@@ -104,7 +104,7 @@ public sealed class AuditReporter : IDisposable
         catch (Exception) { Warn(action, null); }
     }
 
-    private static readonly HashSet<string> MachineOperations = new(StringComparer.Ordinal) { "press", "on", "off", "set", "reset", "test_write", "test_press" };
+    private static readonly HashSet<string> MachineOperations = new(StringComparer.Ordinal) { "press", "on", "off", "set", "reset", "recipe", "test_write", "test_press" };
 
     /// <summary>
     /// One write of the Machine page or the write test: the PLC address, the operation, the number written when there

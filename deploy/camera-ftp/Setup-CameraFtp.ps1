@@ -249,7 +249,7 @@ if ($null -ne $password) {
 } else {
     Say '  FTP password    : （沿用原来的密码）'
 }
-Say "  File type       : JPG（不要用 .mv2）"
+Say "  File type       : PNG（不要用 .mv2）"
 Say "  Output folder   : 留空（图片直接放进 $Root）"
 Say "  Filename        : nova_im_{{ImageNumber}}"
 Say ''

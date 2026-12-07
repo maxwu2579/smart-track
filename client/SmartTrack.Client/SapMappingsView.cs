@@ -48,7 +48,7 @@ public sealed class SapMappingsView : OperatorView
         _console = console;
         BackColor = Theme.Bg;
         ForeColor = Theme.Ink;
-        _list = NewList(("SAP", 90), ("DN number", 170), ("Customer", 330), ("Source", 80), ("File", 210), ("Updated (UTC)", 165));
+        _list = NewList(("SAP", 90), ("DN number", 170), ("Customer", 330), ("Source", 80), ("File", 210), ("Updated (" + SiteTime.Label + ")", 165));
         _list.Dock = DockStyle.None;
         _list.Width = 1050;
         _list.Height = 380;

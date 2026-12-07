@@ -255,8 +255,10 @@ def test_the_http_export_is_an_xlsx_attachment_with_the_rows(database: Database,
     assert [(r["Barcode"], r["Camera Score"], r["Score Threshold"], r["CAMERA: SAP"]) for r in rows] == [
         ("00114503", "85.50", "60.50", "00114503")
     ]
-    assert rows[0]["Recorded (UTC)"][:4] == str(datetime.now(UTC).year) and len(rows[0]["Recorded (UTC)"]) == 23
-    assert rows[0]["Captured (UTC)"] == "2026-01-02 03:04:05.123"
+    # The Excel shows Singapore time (UTC+08:00): captured 03:04:05.123 UTC is 11:04:05.123 there.
+    recorded = rows[0]["Recorded (UTC+08:00)"]
+    assert recorded[:4] == str(datetime.now(history_export.EXCEL_ZONE).year) and len(recorded) == 23
+    assert rows[0]["Captured (UTC+08:00)"] == "2026-01-02 11:04:05.123"
     about = {r[0]: r[1] for r in load_workbook(io.BytesIO(response.content), read_only=True)["Export"].iter_rows(values_only=True)}
     assert about["Rows"] == 1 and about["Row limit"] == 100_000 and about["Barcode (exact)"] == "00114503"
 
@@ -372,7 +374,7 @@ def test_volume_100_000_rows_export_with_bounded_memory_and_the_next_row_is_refu
     assert first[index["Camera Score"]] == "85.50" and first[index["Score Threshold"]] == "60.50"
     assert first[index["CAMERA: SAP"]] == "00114503" and first[index["FIXED: Line"]] == "A"
     assert last[index["Barcode"]] == "0000000001"
-    assert last[index["Recorded (UTC)"]] == "2026-01-01 00:00:01.000"
+    assert last[index["Recorded (UTC+08:00)"]] == "2026-01-01 08:00:01.000"
     # Three times the rows, not three times the memory (the spooled file moves to disk above 8 MiB).
     assert peaks[30_000] < 1.5 * peaks[10_000] + 2 * 1_048_576, peaks
     assert peaks[30_000] < 64 * 1_048_576, peaks
@@ -409,10 +411,10 @@ def test_the_time_range_filter_bounds_the_export_in_utc(database: Database) -> N
     _, rows = exported(database, recorded_from=datetime(2026, 5, 2, tzinfo=UTC), recorded_to=datetime(2026, 5, 3, tzinfo=UTC))
 
     assert [r["Barcode"] for r in rows] == ["SYN-T-B"]
-    assert rows[0]["Recorded (UTC)"] == "2026-05-02 00:00:00.000"
+    assert rows[0]["Recorded (UTC+08:00)"] == "2026-05-02 08:00:00.000"
     _, earlier = exported(database, recorded_to=datetime(2026, 5, 2, 8, tzinfo=UTC) - timedelta(hours=8))
     assert [r["Barcode"] for r in earlier] == ["SYN-T-A"]
-    assert earlier[0]["Recorded (UTC)"] == "2026-05-01 23:59:59.999"
+    assert earlier[0]["Recorded (UTC+08:00)"] == "2026-05-02 07:59:59.999"
 
 
 

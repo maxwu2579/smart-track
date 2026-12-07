@@ -510,7 +510,7 @@ public sealed class HistoryExportTests : IDisposable
         Assert.Contains("Product P-A - Synthetic A", text, StringComparison.Ordinal);
         Assert.Contains("Result RED", text, StringComparison.Ordinal);
         Assert.Contains("Reason LOW_SCORE", text, StringComparison.Ordinal);
-        Assert.Contains("Recorded from 2026-10-16 00:00:00 UTC to 2026-10-17 00:00:00 UTC (exclusive)", text, StringComparison.Ordinal);
+        Assert.Contains("Recorded from 2026-10-16 08:00:00 UTC+08:00 to 2026-10-17 08:00:00 UTC+08:00 (exclusive)", text, StringComparison.Ordinal);
         Assert.Contains($"Barcode exactly \"{Secret}\"", text, StringComparison.Ordinal);
         Assert.Contains("not only the rows shown", text, StringComparison.Ordinal);
         Assert.Contains("100,000", text, StringComparison.Ordinal);
