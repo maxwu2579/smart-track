@@ -213,63 +213,19 @@ public sealed class MachineLinkView : OperatorView
     // Setting or removing a password is a Machine setting: SYSADMIN (anyone while SYSADMIN has none).
     private void SetPassword(bool remove)
     {
-        if (_access is null)
+        if (_access is null
+            || MachineAccessPrompt.ChangePassword(this, _access, _passwordLevel.SelectedIndex + 1, _password.Text, _passwordAgain.Text, remove,
+                _console, _audit) is not var (ok, message))
         {
             return;
         }
 
-        var level = _passwordLevel.SelectedIndex + 1;
-        var name = MachineLevels.Name(level);
-        var typed = _password.Text;
-        if (!remove && typed != _passwordAgain.Text)
+        if (ok)
         {
-            Password(false, "The two passwords are not the same.");
-            return;
+            _password.Text = _passwordAgain.Text = "";
         }
 
-        if (!remove && MachinePasswordStore.PasswordProblem(typed) is { } problem)
-        {
-            Password(false, problem);
-            return;
-        }
-
-        if (remove && !_access.Passwords.IsSet(level))
-        {
-            Password(false, $"{name} has no password.");
-            return;
-        }
-
-        if (remove && MessageBox.Show(this, $"Remove the password of {name}? Its rows can then be operated only by a higher level.",
-                "Remove password", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
-        {
-            return;
-        }
-
-        if (!MachineAccessPrompt.RequireSettings(this, _access, "Changing the passwords", _console, _audit))
-        {
-            return;
-        }
-
-        var wasProtected = _access.SettingsProtected;
-        if (_access.Passwords.Set(level, remove ? null : typed) is { } failed)
-        {
-            Password(false, failed);
-            return;
-        }
-
-        _password.Text = _passwordAgain.Text = "";
-        if (_console?.Factory is { } factory)
-        {
-            _audit?.ReportSettingsChanged(factory.Id, "machine", [remove ? "PasswordRemoved" : "PasswordSet", name]);
-        }
-
-        // The first SYSADMIN password protects these settings at once: unlocked with it, so the setup can go on.
-        if (!remove && level == MachineLevels.Top && !wasProtected)
-        {
-            _access.Unlock(typed);
-        }
-
-        Password(true, remove ? $"The password of {name} was removed." : $"The password of {name} was set.");
+        Password(ok, message);
     }
 
     protected override void RenderNow()

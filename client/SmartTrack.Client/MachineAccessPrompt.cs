@@ -72,6 +72,60 @@ internal static class MachineAccessPrompt
         }
     }
 
+    /// <summary>
+    /// Sets (or with <paramref name="remove"/> removes) the password of a level, after SYSADMIN (anyone while SYSADMIN
+    /// has no password). Null when cancelled, else whether it was done and what to tell the operator.
+    /// </summary>
+    public static (bool Ok, string Message)? ChangePassword(IWin32Window owner, MachineAccess access, int level, string typed, string again,
+        bool remove, ProductionConsole? console, AuditReporter? audit)
+    {
+        var name = MachineLevels.Name(level);
+        if (!remove && typed != again)
+        {
+            return (false, "The two passwords are not the same.");
+        }
+
+        if (!remove && MachinePasswordStore.PasswordProblem(typed) is { } problem)
+        {
+            return (false, problem);
+        }
+
+        if (remove && !access.Passwords.IsSet(level))
+        {
+            return (false, $"{name} has no password.");
+        }
+
+        if (remove && MessageBox.Show(owner, $"Remove the password of {name}? Its rows can then be operated only by a higher level.",
+                "Remove password", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        {
+            return null;
+        }
+
+        if (!RequireSettings(owner, access, "Changing the passwords", console, audit))
+        {
+            return null;
+        }
+
+        var wasProtected = access.SettingsProtected;
+        if (access.Passwords.Set(level, remove ? null : typed) is { } failed)
+        {
+            return (false, failed);
+        }
+
+        if (console?.Factory is { } factory)
+        {
+            audit?.ReportSettingsChanged(factory.Id, "machine", [remove ? "PasswordRemoved" : "PasswordSet", name]);
+        }
+
+        // The first SYSADMIN password protects the settings at once: unlocked with it, so the setup can go on.
+        if (!remove && level == MachineLevels.Top && !wasProtected)
+        {
+            access.Unlock(typed);
+        }
+
+        return (true, remove ? $"The password of {name} was removed." : $"The password of {name} was set.");
+    }
+
     /// <summary>A password typed in a masked box, or null when cancelled.</summary>
     public static string? Ask(IWin32Window owner, string title, string message, string problem = "", string okText = "Unlock")
     {

@@ -339,10 +339,9 @@ public sealed class MachineView : UserControl
     };
 
     private string LevelText() => _access is null ? ""
-        : _access.Level == MachineLevels.Lowest ? $"LEVEL: {MachineLevels.Name(MachineLevels.Lowest)} · UNLOCK"
-        : $"LEVEL: {MachineLevels.Name(_access.Level)} · LOCK";
+        : $"PASSWORD · {MachineLevels.Name(_access.Level)}";
 
-    // USER1: asks for a password; unlocked: back to USER1.
+    // The Password screen, like the HMI's: the level now, ENTER / CHANGE PASSWORD, LOW SECURITY, what each level unlocks.
     private void LevelClicked()
     {
         if (_access is null)
@@ -350,23 +349,7 @@ public sealed class MachineView : UserControl
             return;
         }
 
-        if (_access.Level > MachineLevels.Lowest)
-        {
-            _access.Lock();
-            _result = "Locked: back to USER1.";
-            _resultOk = true;
-        }
-        else if (_access.Passwords.Levels().Count == 0)
-        {
-            MessageBox.Show(this, "No password is set yet. Set the passwords of the levels in Settings › Machine link (Passwords), as on the HMI.",
-                "Unlock", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-        else if (MachineAccessPrompt.Unlock(this, _access, "Enter a password to unlock its level (as on the HMI's Password screen).", _console, _audit))
-        {
-            _result = $"Unlocked: {MachineLevels.Name(_access.Level)}. Locked again after {MachineAccess.IdleLimit.TotalMinutes:0} minutes without an operation.";
-            _resultOk = true;
-        }
-
+        MachinePasswordScreen.Show(this, _access, Shown, _console, _audit);
         Render();
     }
 
