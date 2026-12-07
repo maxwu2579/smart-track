@@ -38,6 +38,22 @@ public sealed class MachineView : UserControl
     private Control? _content;
     // The page's tables, innermost first: paused while a reading is shown (see Render).
     private List<Control> _tables = [];
+    // One section per group of the profile, built once; the group bar only moves them between the two columns.
+    private readonly Dictionary<string, Section> _sections = new(StringComparer.Ordinal);
+    private readonly MachinePageChoiceStore? _choices;
+    // The group bar: All and every group but the alarm groups, which are always shown on the right.
+    private readonly FlowLayoutPanel _bar = new()
+    {
+        Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, BackColor = Theme.Bg,
+        Padding = new Padding(16, 8, 12, 0),
+    };
+    private readonly List<(string Group, DarkButton Button, IReadOnlyList<MachineItem> Alarms)> _barButtons = [];
+    private PageColumn? _left;
+    private PageColumn? _right;
+    private Section? _noValues;
+    private Section? _noAlarms;
+    private Label? _noAlarmsNote;
+    private string _choice = MachinePageLayout.All;
     private CancellationTokenSource? _closing = new();
     private MachineReading? _last;
     private string _error = "";
@@ -46,9 +62,11 @@ public sealed class MachineView : UserControl
     private bool _reading;
     private bool _sending;
 
-    public MachineView(MachineMonitor monitor, IOptions<MachineOptions> options, ProductionConsole? console = null, AuditReporter? audit = null)
+    public MachineView(MachineMonitor monitor, IOptions<MachineOptions> options, ProductionConsole? console = null, AuditReporter? audit = null,
+        MachinePageChoiceStore? choices = null)
     {
         _monitor = monitor;
+        _choices = choices;
         _console = console;
         _audit = audit;
         BackColor = Theme.Bg;
@@ -56,6 +74,7 @@ public sealed class MachineView : UserControl
         _timer = new System.Windows.Forms.Timer { Interval = Math.Clamp(options.Value.RefreshMilliseconds, 250, 10_000) };
         _timer.Tick += async (_, _) => await RefreshAsync();
 
+        Controls.Add(_bar);
         Controls.Add(_status);
         Controls.Add(_banner);
         Controls.Add(new PageHeader("Machine", _subtitle));
@@ -103,6 +122,7 @@ public sealed class MachineView : UserControl
         SuspendLayout();
         _renderers.Clear();
         _actions.Clear();
+        DisposeSections();
         if (_content is not null)
         {
             Controls.Remove(_content);
@@ -110,34 +130,141 @@ public sealed class MachineView : UserControl
         }
 
         var profile = _monitor.Profile;
-        var left = new PageColumn();
-        var right = new PageColumn();
-        var groups = profile.Groups();
-        static bool LampsOnly(IReadOnlyList<MachineItem> items) => items.All(item => item.Kind is MachineItemKind.Alarm or MachineItemKind.Lamp);
-        foreach (var (name, items) in groups)
+        foreach (var (name, items) in profile.Groups())
         {
-            AddGroup((LampsOnly(items) ? right : left).Add(new Section(name)), items);
+            var section = new Section(name);
+            AddGroup(section, items);
+            _sections[name] = section;
         }
 
-        if (!groups.Any(group => !LampsOnly(group.Items)))
-        {
-            left.Add(new Section("Values")).Add(PageKit.Note("This profile has no values, switches or buttons. Add them in Settings › Machine link."));
-        }
-
-        if (!groups.Any(group => LampsOnly(group.Items)))
-        {
-            right.Add(new Section("Alarms and signals")).Add(PageKit.Note("This profile lists no alarms or lamps."));
-        }
-
-        left.Finish();
-        right.Finish();
-        _content = new PageSplit(left, right, 520);
-        _tables = Tables(_content).ToList();
+        _noValues = new Section("Values");
+        _noValues.Add(PageKit.Note("This profile has no values, switches or buttons. Add them in Settings › Machine profiles."));
+        _noAlarms = new Section("Alarms");
+        _noAlarmsNote = _noAlarms.Add(PageKit.Note("This profile lists no alarms."));
+        _left = new PageColumn();
+        _right = new PageColumn();
+        _content = new PageSplit(_left, _right, 520);
+        // Every table, shown or not, innermost first; the columns and the split last.
+        _tables = [.. _sections.Values.Concat([_noValues, _noAlarms]).SelectMany(Tables), .. Tables(_content)];
+        BuildBar(profile);
+        _choice = MachinePageLayout.Normalize(profile, _choices?.Load(profile.Id));
+        Arrange();
         Controls.Add(_content);
+        // Docked below the header, the banner, the status line and the group bar.
+        _bar.BringToFront();
         _content.BringToFront();
         _banner.Visible = _monitor.IsSimulated;
         Render();
         ResumeLayout(true);
+    }
+
+    // The group bar: All, then each group the profile shows apart from its alarm groups. Hidden with fewer than two.
+    private void BuildBar(MachineProfile profile)
+    {
+        foreach (var (_, button, _) in _barButtons)
+        {
+            button.Dispose();
+        }
+
+        _barButtons.Clear();
+        _bar.Controls.Clear();
+        var choices = MachinePageLayout.Choices(profile);
+        _bar.Visible = choices.Count >= 2;
+        if (!_bar.Visible)
+        {
+            return;
+        }
+
+        var groups = profile.Groups().ToDictionary(group => group.Group, group => group.Items, StringComparer.Ordinal);
+        foreach (var group in choices.Prepend(MachinePageLayout.All))
+        {
+            var button = new DarkButton(group.Length == 0 ? "All" : group, ButtonKind.Neutral, 10f)
+            {
+                AutoSize = true, TouchHeight = 40, Margin = new Padding(0, 0, 8, 8), UseMnemonic = false,
+            };
+            button.Click += (_, _) => Choose(group);
+            var alarms = group.Length == 0 ? [] : groups[group].Where(item => item.Kind == MachineItemKind.Alarm).ToList();
+            _barButtons.Add((group, button, alarms));
+            _bar.Controls.Add(button);
+        }
+    }
+
+    private void Choose(string group)
+    {
+        if (group == _choice)
+        {
+            return;
+        }
+
+        _choice = group;
+        _choices?.Save(_monitor.Profile.Id, group);
+        SuspendLayout();
+        Arrange();
+        ResumeLayout(true);
+    }
+
+    // The sections of the chosen group (or all of them) into the two columns; the alarm groups always on the right.
+    private void Arrange()
+    {
+        if (_left is null || _right is null || _noValues is null || _noAlarms is null || _noAlarmsNote is null)
+        {
+            return;
+        }
+
+        var (left, right) = MachinePageLayout.Arrange(_monitor.Profile, _choice);
+        _left.Clear();
+        _right.Clear();
+        foreach (var group in left)
+        {
+            _left.Add(_sections[group]);
+        }
+
+        if (left.Count == 0)
+        {
+            _left.Add(_noValues);
+        }
+
+        foreach (var group in right)
+        {
+            _right.Add(_sections[group]);
+        }
+
+        if (right.Count == 0)
+        {
+            _noAlarmsNote.Text = _choice == MachinePageLayout.All ? "This profile lists no alarms or lamps." : "This profile lists no alarms.";
+            _right.Add(_noAlarms);
+        }
+
+        _left.Finish();
+        _right.Finish();
+        UpdateBar();
+    }
+
+    // The chosen group stands out; a group with an active alarm is red, chosen or not.
+    private void UpdateBar()
+    {
+        foreach (var (group, button, alarms) in _barButtons)
+        {
+            var alarm = _last is { } reading && alarms.Any(item => reading.Of(item)?.On == true);
+            var kind = alarm ? ButtonKind.Stop : group == _choice ? ButtonKind.Primary : ButtonKind.Neutral;
+            if (button.Kind != kind)
+            {
+                button.Kind = kind;
+            }
+        }
+    }
+
+    // The sections not in a column are not disposed with the page: done here.
+    private void DisposeSections()
+    {
+        foreach (var section in _sections.Values.Concat(new[] { _noValues, _noAlarms }.OfType<Section>()))
+        {
+            section.Dispose();
+        }
+
+        _sections.Clear();
+        _noValues = _noAlarms = null;
+        _noAlarmsNote = null;
     }
 
     private void AddGroup(Section section, IReadOnlyList<MachineItem> items)
@@ -452,6 +579,7 @@ public sealed class MachineView : UserControl
             }
         }
 
+        UpdateBar();
         var allowed = _monitor.Options.ControlEnabled;
         var ready = allowed && _last is not null && !_sending;
         foreach (var button in _actions)
@@ -527,6 +655,7 @@ public sealed class MachineView : UserControl
         {
             _monitor.SourceChanged -= SourceChanged;
             _timer.Dispose();
+            DisposeSections();
             _closing?.Cancel();
             _closing?.Dispose();
             _closing = null;

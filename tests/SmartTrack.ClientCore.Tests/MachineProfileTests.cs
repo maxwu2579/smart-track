@@ -298,3 +298,67 @@ public sealed class MachineRecipeTests
         }
     }
 }
+
+public sealed class MachinePageLayoutTests
+{
+    [Fact]
+    public void All_keeps_values_left_and_alarms_and_lamps_right()
+    {
+        var (left, right) = MachinePageLayout.Arrange(BuiltInProfiles.Fuka, MachinePageLayout.All);
+
+        Assert.Contains("Operate", left);
+        Assert.DoesNotContain("Alarms", left);
+        Assert.Equal(["Alarms", "Inputs (X)", "Outputs (Y)"], right);
+    }
+
+    [Fact]
+    public void One_group_is_shown_alone_with_the_alarms_always_beside_it()
+    {
+        Assert.DoesNotContain("Alarms", MachinePageLayout.Choices(BuiltInProfiles.Fuka));
+        Assert.Contains("Inputs (X)", MachinePageLayout.Choices(BuiltInProfiles.Fuka));
+
+        var (left, right) = MachinePageLayout.Arrange(BuiltInProfiles.Fuka, "Inputs (X)");
+
+        Assert.Equal(["Inputs (X)"], left);
+        Assert.Equal(["Alarms"], right);
+    }
+
+    [Fact]
+    public void A_choice_that_is_no_longer_a_group_shows_all()
+    {
+        Assert.Equal(MachinePageLayout.All, MachinePageLayout.Normalize(BuiltInProfiles.Fuka, "Gone"));
+        Assert.Equal(MachinePageLayout.All, MachinePageLayout.Normalize(BuiltInProfiles.Fuka, "Alarms"));
+        Assert.Equal("Counters", MachinePageLayout.Normalize(BuiltInProfiles.Fuka, "Counters"));
+    }
+
+    [Fact]
+    public void The_choice_is_kept_per_profile_and_a_bad_file_means_all()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "stv2-machine-page-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new MachinePageChoiceStore(folder);
+            Assert.Equal(MachinePageLayout.All, store.Load("a"));
+
+            store.Save("a", "Counters");
+            store.Save("b", "Inputs (X)");
+            Assert.Equal("Counters", new MachinePageChoiceStore(folder).Load("a"));
+            Assert.Equal("Inputs (X)", store.Load("b"));
+
+            store.Save("a", MachinePageLayout.All);
+            Assert.Equal(MachinePageLayout.All, store.Load("a"));
+
+            File.WriteAllText(store.FilePath, "{ not json");
+            Assert.Equal(MachinePageLayout.All, store.Load("b"));
+            store.Save("b", "Counters");
+            Assert.Equal("Counters", store.Load("b"));
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+    }
+}

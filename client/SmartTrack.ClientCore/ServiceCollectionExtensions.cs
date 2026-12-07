@@ -40,6 +40,7 @@ public static class ServiceCollectionExtensions
         // Settings > Machine connection saves machine-settings.json in the state folder; it wins over the startup values.
         services.AddSingleton(provider => new MachineSettingsStore(provider.GetRequiredService<StateDirectoryLock>().Directory));
         services.AddSingleton(provider => new MachineProfileStore(provider.GetRequiredService<StateDirectoryLock>().Directory));
+        services.AddSingleton(provider => new MachinePageChoiceStore(provider.GetRequiredService<StateDirectoryLock>().Directory));
         services.AddSingleton(provider =>
         {
             var options = provider.GetRequiredService<MachineSettingsStore>().Load(provider.GetRequiredService<IOptions<MachineOptions>>().Value);

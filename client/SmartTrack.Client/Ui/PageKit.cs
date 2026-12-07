@@ -576,6 +576,25 @@ internal sealed class PageColumn : TableLayoutPanel
     }
 
     /// <summary>
+    /// Empties the column to fill it again (Add, then Finish), scrolled back to the top. The controls are taken out, not
+    /// disposed: they belong to the caller.
+    /// </summary>
+    public void Clear()
+    {
+        if (!_suspended)
+        {
+            SuspendLayout();
+            _suspended = true;
+        }
+
+        Controls.Clear();
+        RowStyles.Clear();
+        RowCount = 0;
+        _finished = false;
+        AutoScrollPosition = Point.Empty;
+    }
+
+    /// <summary>
     /// Ends the column: the space left over goes to an empty auto-sized row (so it still scrolls). A column not yet in
     /// the window is laid out when it gets there (OnHandleCreated), at its real width: laid out here, at the default
     /// width of a new control, every label wrapped into a tall narrow column, which cost time and left the scroll area
