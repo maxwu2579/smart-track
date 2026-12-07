@@ -362,3 +362,28 @@ public sealed class MachinePageLayoutTests
         }
     }
 }
+
+public sealed class MachineProfileTemplateTests
+{
+    [Fact]
+    public void The_template_imports_as_no_rows_and_its_examples_are_valid_rows_of_every_kind()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "stv2-template-" + Guid.NewGuid().ToString("N") + ".xlsx");
+        try
+        {
+            MachineProfileExcel.WriteTemplate(path);
+
+            var (items, problems) = MachineProfileExcel.Read(path);
+            Assert.Empty(problems);
+            Assert.Empty(items!);
+
+            var examples = new MachineProfile { Name = "Examples", Items = [.. MachineProfileExcel.Examples] };
+            Assert.Empty(examples.Problems());
+            Assert.Equal(Enum.GetValues<MachineItemKind>().OrderBy(kind => kind), MachineProfileExcel.Examples.Select(item => item.Kind).Distinct().OrderBy(kind => kind));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+}

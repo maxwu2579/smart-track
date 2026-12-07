@@ -37,22 +37,72 @@ public static class MachineProfileExcel
         ("Trigger", "For a Setting or a Recipe: an M bit pressed after the value is written (FUKA: Recipe D251, Trigger M231). Empty: none."),
     ];
 
+    /// <summary>
+    /// One row of each kind, for the template's Help sheet. Only there: on the Profile sheet, a template imported unchanged
+    /// would give buttons that write to these addresses on a real machine.
+    /// </summary>
+    public static readonly IReadOnlyList<MachineItem> Examples =
+    [
+        new() { Group = "Operate", Name = "START", Kind = MachineItemKind.Switch, Address = "M10", Confirm = true },
+        new() { Group = "Operate", Name = "ALARM RESET", Kind = MachineItemKind.Button, Address = "M20" },
+        new() { Group = "Settings", Name = "Speed setting", Kind = MachineItemKind.Setting, Address = "D200", Scale = 0.1, Decimals = 1, Unit = "m/min",
+                Minimum = 0, Maximum = 60, Confirm = true },
+        new() { Group = "Status", Name = "Speed", Kind = MachineItemKind.Value, Address = "D210", Scale = 0.1, Decimals = 1, Unit = "m/min" },
+        new() { Group = "Status", Name = "Mode", Kind = MachineItemKind.Value, Address = "D212", Texts = "0=Manual;1=Auto" },
+        new() { Group = "Counters", Name = "Product counter", Kind = MachineItemKind.Reset, Address = "D300", Type = MachineDataType.Int32, Confirm = true },
+        new() { Group = "Recipe", Name = "Recipe to load", Kind = MachineItemKind.Recipe, Address = "D251", Minimum = 1, Confirm = true, Trigger = "M231" },
+        new() { Group = "Alarms", Name = "Emergency stop pressed", Kind = MachineItemKind.Alarm, Address = "D100.0" },
+        new() { Group = "Inputs (X)", Name = "Start button", Kind = MachineItemKind.Lamp, Address = "X10" },
+    ];
+
+    private static IReadOnlyList<object?> Row(MachineItem item) =>
+    [
+        item.Group, item.Name, item.Kind.ToString(), item.Address, item.IsBit ? "" : item.Type.ToString(),
+        item.IsBit ? null : item.Scale, item.IsBit ? null : item.Decimals, item.Unit, item.Texts, item.Minimum, item.Maximum,
+        item.Confirm ? "Yes" : "No", item.Trigger,
+    ];
+
+    private static List<IReadOnlyList<object?>> HelpRows()
+    {
+        var help = new List<IReadOnlyList<object?>> { new object?[] { "Column", "Meaning" } };
+        help.AddRange(Help.Select(line => (IReadOnlyList<object?>)new object?[] { line.Column, line.Text }));
+        return help;
+    }
+
     /// <summary>Writes <paramref name="profile"/> to <paramref name="path"/> (overwritten).</summary>
     public static void Write(MachineProfile profile, string path)
     {
         ArgumentNullException.ThrowIfNull(profile);
         var rows = new List<IReadOnlyList<object?>> { Columns.Cast<object?>().ToList() };
-        rows.AddRange(profile.Items.Select(item => (IReadOnlyList<object?>)new object?[]
-        {
-            item.Group, item.Name, item.Kind.ToString(), item.Address, item.IsBit ? "" : item.Type.ToString(),
-            item.IsBit ? null : item.Scale, item.IsBit ? null : item.Decimals, item.Unit, item.Texts, item.Minimum, item.Maximum,
-            item.Confirm ? "Yes" : "No", item.Trigger,
-        }));
-        var help = new List<IReadOnlyList<object?>> { new object?[] { "Column", "Meaning" } };
-        help.AddRange(Help.Select(line => (IReadOnlyList<object?>)new object?[] { line.Column, line.Text }));
+        rows.AddRange(profile.Items.Select(Row));
+        var help = HelpRows();
         help.Add([]);
         help.Add(["Profile", profile.Name]);
+        Write(rows, help, path);
+    }
 
+    /// <summary>
+    /// An empty profile to fill in (Settings › Machine profiles › Import): the Profile sheet holds only the column titles;
+    /// the Help sheet explains the columns and shows one example row of each kind to copy.
+    /// </summary>
+    public static void WriteTemplate(string path)
+    {
+        var rows = new List<IReadOnlyList<object?>> { Columns.Cast<object?>().ToList() };
+        var help = HelpRows();
+        help.Add([]);
+        help.Add(["How to use", "1. Fill the Profile sheet: one row per value, setting, switch, button, alarm or lamp of the machine (addresses from its PLC program)."]);
+        help.Add(["", "2. Save the file under the machine's name, like FUKA MC3.xlsx: the file name becomes the profile name."]);
+        help.Add(["", "3. In Smart Track: Settings › Machine profiles › Import, check the rows, Save profile; then choose it in Settings › Machine link."]);
+        help.Add(["", "4. Check a few addresses with the read test in Settings › Machine link before allowing operating."]);
+        help.Add([]);
+        help.Add(["Examples", "One row of each kind. Copy the rows you need to the Profile sheet and change them: these addresses are only examples."]);
+        help.Add(Columns.Cast<object?>().ToList());
+        help.AddRange(Examples.Select(Row));
+        Write(rows, help, path);
+    }
+
+    private static void Write(List<IReadOnlyList<object?>> rows, List<IReadOnlyList<object?>> help, string path)
+    {
         var temporary = path + ".tmp";
         using (var file = File.Create(temporary))
         using (var zip = new ZipArchive(file, ZipArchiveMode.Create))
@@ -91,7 +141,7 @@ public static class MachineProfileExcel
                 new XElement(Main + "cellStyles", new XAttribute("count", 1),
                     new XElement(Main + "cellStyle", new XAttribute("name", "Normal"), new XAttribute("xfId", 0), new XAttribute("builtinId", 0))))));
             Part(zip, "xl/worksheets/sheet1.xml", Sheet(rows, [18, 28, 10, 10, 9, 9, 9, 8, 40, 10, 10, 9, 10]));
-            Part(zip, "xl/worksheets/sheet2.xml", Sheet(help, [20, 120]));
+            Part(zip, "xl/worksheets/sheet2.xml", Sheet(help, [20, 30, 10, 10, 9, 9, 9, 8, 30, 10, 10, 9, 10]));
         }
 
         File.Move(temporary, path, overwrite: true);
