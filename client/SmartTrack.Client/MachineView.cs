@@ -11,7 +11,8 @@ namespace SmartTrack.Client;
 /// <summary>
 /// The Machine page: the machine profile in use (Settings › Machine link), read from the PLC about once a second while
 /// the page is visible, laid out like the machine's HMI: a bar names the profile's groups like the HMI's screens (MAIN,
-/// SETTING, SETTING 2…), and the alarm group, with its reset buttons, is always beside the chosen one. Each group is a
+/// SETTING, SETTING 2, ALARMS…), the chosen one takes the whole width, and a strip under the bar always shows the
+/// active alarms with the alarm group's buttons (ALARM RESET, BUZZER RESET). Each group is a
 /// section: switches and buttons on top, then values in boxes like the HMI's (a setting's box is clicked to change
 /// it, a reset has RESET), then alarms (only the active ones) and lamps. EDIT PAGE turns the page into an editor of
 /// its profile: each button, box and lamp is clicked to change it or right-clicked to move or delete it, a tab is
@@ -63,6 +64,16 @@ public sealed class MachineView : UserControl
         Dock = DockStyle.Top, AutoSize = false, WrapContents = true, BackColor = Theme.Bg, Padding = new Padding(16, 8, 12, 0),
     };
     private readonly List<(string Group, DarkButton Button, IReadOnlyList<MachineItem> Alarms)> _barButtons = [];
+    // The alarm strip under the bar: the alarm group's buttons, then the active alarms (green "No active alarms").
+    private readonly FlowLayoutPanel _strip = new()
+    {
+        Dock = DockStyle.Top, AutoSize = false, WrapContents = true, BackColor = Theme.Panel, Padding = new Padding(16, 6, 12, 2),
+        Margin = new Padding(0),
+    };
+    private readonly Label _stripText = new()
+    {
+        AutoSize = true, Font = Theme.Body(10.5f, FontStyle.Bold), Margin = new Padding(8, 10, 0, 6), UseMnemonic = false,
+    };
     private PageColumn? _left;
     private PageColumn? _right;
     private Section? _noValues;
@@ -91,6 +102,7 @@ public sealed class MachineView : UserControl
         _timer = new System.Windows.Forms.Timer { Interval = Math.Clamp(options.Value.RefreshMilliseconds, 250, 10_000) };
         _timer.Tick += async (_, _) => await RefreshAsync();
 
+        Controls.Add(_strip);
         Controls.Add(_bar);
         Controls.Add(_status);
         Controls.Add(_banner);
@@ -105,7 +117,15 @@ public sealed class MachineView : UserControl
     // DPI and width (the bar wraps its buttons onto more rows when they do not fit).
     protected override void OnLayout(LayoutEventArgs e)
     {
-        foreach (var control in new Control[] { _banner, _status, _bar })
+        // The alarm text wraps beside the buttons rather than past the page's edge.
+        var buttons = _strip.Controls.OfType<DarkButton>().Sum(button => button.Width + button.Margin.Horizontal);
+        var text = new Size(Math.Max(PageKit.Px(this, 200), Width - _strip.Padding.Horizontal - buttons - PageKit.Px(this, 24)), 0);
+        if (_stripText.MaximumSize != text)
+        {
+            _stripText.MaximumSize = text;
+        }
+
+        foreach (var control in new Control[] { _banner, _status, _bar, _strip })
         {
             var height = control.GetPreferredSize(new Size(Math.Max(1, Width), 0)).Height;
             if (control.Height != height)
@@ -199,8 +219,10 @@ public sealed class MachineView : UserControl
         _choice = MachinePageLayout.Normalize(profile, Editing ? _choice : _choices?.Load(profile.Id));
         Arrange();
         Controls.Add(_content);
-        // Docked below the header, the banner, the status line and the group bar.
+        BuildStrip(profile);
+        // Docked below the header, the banner, the status line, the group bar and the alarm strip.
         _bar.BringToFront();
+        _strip.BringToFront();
         _content.BringToFront();
         _banner.Visible = _monitor.IsSimulated;
         Render();
@@ -273,6 +295,57 @@ public sealed class MachineView : UserControl
         AutoSize = true, TouchHeight = 40, Margin = new Padding(0, 0, 8, 8), UseMnemonic = false,
     };
 
+    // The alarm strip: the alarm group's buttons (ALARM RESET, BUZZER RESET) and the active alarms, whatever tab is shown.
+    // Hidden while editing (the alarm group is then edited on its tab) and for a profile without alarms or such buttons.
+    private void BuildStrip(MachineProfile profile)
+    {
+        foreach (var control in _strip.Controls.OfType<DarkButton>().ToList())
+        {
+            control.Dispose();
+        }
+
+        _strip.Controls.Clear();
+        var alarms = profile.Items.Where(item => item.Kind == MachineItemKind.Alarm).ToList();
+        var buttons = MachinePageLayout.AlarmButtons(profile);
+        var shown = !Editing && (alarms.Count > 0 || buttons.Count > 0);
+        _strip.Visible = shown;
+        if (!shown)
+        {
+            return;
+        }
+
+        foreach (var item in buttons)
+        {
+            var button = ActionButton(item);
+            button.TouchHeight = 36;
+            button.Margin = new Padding(0, 0, 8, 4);
+            _strip.Controls.Add(button);
+        }
+
+        _strip.Controls.Add(_stripText);
+        if (alarms.Count == 0)
+        {
+            _stripText.Text = "";
+            return;
+        }
+
+        _renderers.Add(reading =>
+        {
+            var active = reading is null ? [] : alarms.Where(item => reading.Of(item)?.On == true).Select(item => item.Name).ToList();
+            Set(_stripText, reading is null ? "Alarms: —"
+                : active.Count == 0 ? "● No active alarms"
+                : $"● {(active.Count == 1 ? "ALARM" : $"{active.Count} ALARMS")}: {string.Join("  ·  ", active)}",
+                reading is null ? Theme.Ink3 : active.Count == 0 ? Theme.GoodText : Theme.BadText);
+            var back = active.Count > 0 ? AlarmBack : Theme.Panel;
+            if (_strip.BackColor != back)
+            {
+                _strip.BackColor = back;
+            }
+        });
+    }
+
+    private static readonly Color AlarmBack = Theme.Hex(0x3A1218);
+
     private void Choose(string group)
     {
         if (group == _choice)
@@ -317,14 +390,10 @@ public sealed class MachineView : UserControl
             _right.Add(_sections[group]);
         }
 
-        if (right.Count == 0)
-        {
-            _noAlarmsNote.Text = _choice == MachinePageLayout.All ? "This profile lists no alarms or lamps." : "This profile lists no alarms.";
-            _right.Add(_noAlarms);
-        }
-
         _left.Finish();
         _right.Finish();
+        // One group, or nothing to put on the right: the left column takes the whole width.
+        (_content as PageSplit)?.ShowRight(right.Count > 0);
         UpdateBar();
     }
 
@@ -357,7 +426,9 @@ public sealed class MachineView : UserControl
 
     private void AddGroup(Section section, IReadOnlyList<MachineItem> items)
     {
-        var buttons = items.Where(item => item.Kind is MachineItemKind.Button or MachineItemKind.Switch).Select(ActionButton).ToArray();
+        // An alarm tab's buttons (ALARM RESET…) are already in the alarm strip above it.
+        var buttons = MachinePageLayout.AlarmPanel(items) ? []
+            : items.Where(item => item.Kind is MachineItemKind.Button or MachineItemKind.Switch).Select(ActionButton).ToArray();
         // Rows of three that do not wrap: a wrapping row is measured narrow by the section and leaves empty space below.
         foreach (var row in buttons.Chunk(3))
         {
@@ -411,17 +482,26 @@ public sealed class MachineView : UserControl
         var alarms = items.Where(item => item.Kind == MachineItemKind.Alarm).ToList();
         if (alarms.Count > 0)
         {
+            // An alarm tab lists every alarm, red while on, like the HMI's alarm screen; alarms among other rows only
+            // the active ones.
+            var every = MachinePageLayout.AlarmPanel(items);
             var summary = new Label { AutoSize = true, Font = Theme.Body(11f, FontStyle.Bold), Margin = new Padding(0, 2, 0, 6), UseMnemonic = false };
-            var list = new LampList(Theme.Red, showDevice: false);
+            var list = new LampList(Theme.Red, showDevice: every);
             section.Add(summary);
             section.Add(list);
-            section.Add(PageKit.Note($"Only active alarms are listed ({alarms.Count} are watched)."));
+            if (!every)
+            {
+                section.Add(PageKit.Note($"Only active alarms are listed ({alarms.Count} are watched)."));
+            }
+
             _renderers.Add(reading =>
             {
                 var active = reading is null ? [] : alarms.Select(reading.Of).Where(value => value?.On == true).Select(value => Lamp(value!)).ToList();
                 Set(summary, reading is null ? "—" : active.Count == 0 ? "No active alarms" : active.Count == 1 ? "1 active alarm" : $"{active.Count} active alarms",
                     reading is null ? Theme.Ink3 : active.Count == 0 ? Theme.GoodText : Theme.BadText);
-                list.SetItems(active);
+                list.SetItems(every
+                    ? alarms.Select(item => reading?.Of(item) is { } value ? Lamp(value) : new LampItem(item.Address, item.Name, false)).ToList()
+                    : active);
             });
         }
 
@@ -500,11 +580,11 @@ public sealed class MachineView : UserControl
 
             if (kind == MachineItemKind.Alarm)
             {
-                section.Add(PageKit.Note($"Alarms ({rows.Count}): shown in red while on. Click one to change it."));
+                section.Add(PageKit.Note($"Alarms ({rows.Count}): in red while on (grey here: editing). Click one to change it."));
             }
 
             var list = new LampList(colour, showDevice: true) { Cursor = Cursors.Hand };
-            list.SetItems(rows.Select(item => new LampItem(item.Address, item.Name, kind == MachineItemKind.Alarm)).ToList());
+            list.SetItems(rows.Select(item => new LampItem(item.Address, item.Name, false)).ToList());
             list.MouseUp += (_, e) =>
             {
                 if (list.IndexAt(e.Location) is not { } index || index >= rows.Count)

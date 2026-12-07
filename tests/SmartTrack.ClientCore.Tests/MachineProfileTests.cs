@@ -311,15 +311,15 @@ public sealed class MachinePageLayoutTests
     }
 
     [Fact]
-    public void One_group_is_shown_alone_with_the_alarms_always_beside_it()
+    public void One_group_is_shown_alone_on_the_whole_width()
     {
-        Assert.DoesNotContain("Alarms", MachinePageLayout.Choices(BuiltInProfiles.Fuka));
+        Assert.Contains("Alarms", MachinePageLayout.Choices(BuiltInProfiles.Fuka));
         Assert.Contains("Inputs (X)", MachinePageLayout.Choices(BuiltInProfiles.Fuka));
 
         var (left, right) = MachinePageLayout.Arrange(BuiltInProfiles.Fuka, "Inputs (X)");
 
         Assert.Equal(["Inputs (X)"], left);
-        Assert.Equal(["Alarms"], right);
+        Assert.Empty(right);
     }
 
     [Fact]
@@ -327,7 +327,7 @@ public sealed class MachinePageLayoutTests
     {
         Assert.Equal("Main", MachinePageLayout.Normalize(BuiltInProfiles.Fuka, null));
         Assert.Equal("Main", MachinePageLayout.Normalize(BuiltInProfiles.Fuka, "Gone"));
-        Assert.Equal("Main", MachinePageLayout.Normalize(BuiltInProfiles.Fuka, "Alarms"));
+        Assert.Equal("Alarms", MachinePageLayout.Normalize(BuiltInProfiles.Fuka, "Alarms"));
         Assert.Equal("Counters", MachinePageLayout.Normalize(BuiltInProfiles.Fuka, "Counters"));
         Assert.Equal(MachinePageLayout.All, MachinePageLayout.Normalize(BuiltInProfiles.Fuka, MachinePageLayout.All));
 
@@ -336,11 +336,11 @@ public sealed class MachinePageLayoutTests
     }
 
     [Fact]
-    public void An_alarm_group_with_its_reset_buttons_stays_beside_every_group()
+    public void The_alarm_groups_buttons_go_to_the_alarm_strip()
     {
         Assert.True(MachinePageLayout.AlarmPanel(BuiltInProfiles.Fuka.Groups().Single(group => group.Group == "Alarms").Items));
         Assert.False(MachinePageLayout.AlarmPanel([new() { Name = "Go", Kind = MachineItemKind.Button, Address = "M1" }]));
-        Assert.Equal(["Alarms"], MachinePageLayout.Arrange(BuiltInProfiles.Fuka, "Setting 2").Right);
+        Assert.Equal(["ALARM RESET", "BUZZER RESET"], MachinePageLayout.AlarmButtons(BuiltInProfiles.Fuka).Select(item => item.Name));
     }
 
     [Fact]

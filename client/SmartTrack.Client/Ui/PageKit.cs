@@ -712,6 +712,7 @@ internal sealed class PageColumn : TableLayoutPanel
 internal sealed class PageSplit : TableLayoutPanel
 {
     private readonly int _right;
+    private bool _rightHidden;
 
     public PageSplit(Control left, Control right, int rightLogical = 400, bool even = false)
     {
@@ -732,15 +733,47 @@ internal sealed class PageSplit : TableLayoutPanel
         Controls.Add(right, 1, 0);
     }
 
+    /// <summary>Hides the right column: the left one takes the whole width.</summary>
+    public void ShowRight(bool shown)
+    {
+        if (_rightHidden == !shown || ColumnStyles.Count != 2 || Controls.Count != 2)
+        {
+            return;
+        }
+
+        _rightHidden = !shown;
+        var (left, right) = (GetControlFromPosition(0, 0), GetControlFromPosition(1, 0));
+        if (right is not null)
+        {
+            right.Visible = shown;
+        }
+
+        if (left is not null)
+        {
+            left.Margin = new Padding(0, 0, shown ? 12 : 0, 0);
+        }
+
+        if (!shown)
+        {
+            ColumnStyles[1] = new ColumnStyle(SizeType.Absolute, 0);
+        }
+        else if (_right == 0)
+        {
+            ColumnStyles[1] = new ColumnStyle(SizeType.Percent, 50);
+        }
+
+        OnResize(EventArgs.Empty);
+    }
+
     protected override void OnResize(EventArgs eventargs)
     {
         base.OnResize(eventargs);
         if (_right > 0 && ColumnStyles.Count == 2)
         {
-            var width = Math.Min(PageKit.Px(this, _right), (int)((ClientSize.Width - Padding.Horizontal) * 0.45f));
+            var width = _rightHidden ? 0 : Math.Min(PageKit.Px(this, _right), (int)((ClientSize.Width - Padding.Horizontal) * 0.45f));
             if ((int)ColumnStyles[1].Width != width)
             {
-                ColumnStyles[1].Width = Math.Max(1, width);
+                ColumnStyles[1].Width = _rightHidden ? 0 : Math.Max(1, width);
             }
         }
     }

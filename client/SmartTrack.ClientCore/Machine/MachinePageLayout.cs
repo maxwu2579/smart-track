@@ -4,25 +4,29 @@ namespace SmartTrack.ClientCore.Machine;
 
 /// <summary>
 /// Which groups of a machine profile the Machine page shows where. A bar on the page names every group, like the
-/// screens of an HMI (MAIN, SETTING, SETTING 2…), then All. The page opens on the first group until another is chosen.
-/// Alarm groups (alarms, and the buttons that go with them such as ALARM RESET) are not in the bar: they are always
-/// shown on the right, whatever is chosen, so an alarm and its reset are never out of sight.
+/// screens of an HMI (MAIN, SETTING, SETTING 2, ALARMS…), then All; one group chosen takes the whole width. The page
+/// opens on the first group until another is chosen. The active alarms and the buttons of the alarm groups (such as
+/// ALARM RESET) are also in a strip under the bar, whatever is chosen, so an alarm is never out of sight.
 /// </summary>
 public static class MachinePageLayout
 {
     /// <summary>The choice that shows every group.</summary>
     public const string All = "";
 
-    /// <summary>Alarms, possibly with buttons (ALARM RESET, BUZZER RESET): shown on the right whatever is chosen.</summary>
+    /// <summary>Alarms, possibly with buttons (ALARM RESET, BUZZER RESET): their buttons are also in the alarm strip.</summary>
     public static bool AlarmPanel(IReadOnlyList<MachineItem> items) =>
         items.Any(item => item.Kind == MachineItemKind.Alarm) && items.All(item => item.Kind is MachineItemKind.Alarm or MachineItemKind.Button);
 
     public static bool LampsOnly(IReadOnlyList<MachineItem> items) =>
         items.Count > 0 && items.All(item => item.Kind is MachineItemKind.Alarm or MachineItemKind.Lamp);
 
-    /// <summary>The groups the bar offers, in profile order (the alarm groups are always shown).</summary>
-    public static IReadOnlyList<string> Choices(MachineProfile profile) =>
-        profile.Groups().Where(group => !AlarmPanel(group.Items)).Select(group => group.Group).ToList();
+    /// <summary>The groups the bar offers, in profile order.</summary>
+    public static IReadOnlyList<string> Choices(MachineProfile profile) => profile.Groups().Select(group => group.Group).ToList();
+
+    /// <summary>The buttons of the alarm groups (ALARM RESET, BUZZER RESET), shown in the alarm strip.</summary>
+    public static IReadOnlyList<MachineItem> AlarmButtons(MachineProfile profile) =>
+        profile.Groups().Where(group => AlarmPanel(group.Items)).SelectMany(group => group.Items)
+            .Where(item => item.Kind == MachineItemKind.Button).ToList();
 
     /// <summary>
     /// The group to show: a saved choice that is still a group of the profile, or All when All was chosen; otherwise
@@ -39,7 +43,7 @@ public static class MachinePageLayout
 
     /// <summary>
     /// The groups shown on the left and on the right. All: values, switches and buttons on the left, alarms and lamps on
-    /// the right. One group: that group on the left, the alarm groups on the right.
+    /// the right. One group: that group alone, on the whole width.
     /// </summary>
     public static (IReadOnlyList<string> Left, IReadOnlyList<string> Right) Arrange(MachineProfile profile, string? choice)
     {
@@ -52,7 +56,7 @@ public static class MachinePageLayout
                 groups.Where(group => Right(group.Items)).Select(group => group.Group).ToList());
         }
 
-        return ([chosen], groups.Where(group => AlarmPanel(group.Items)).Select(group => group.Group).ToList());
+        return ([chosen], []);
     }
 }
 
