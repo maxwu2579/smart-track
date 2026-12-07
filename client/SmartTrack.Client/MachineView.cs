@@ -44,8 +44,9 @@ public sealed class MachineView : UserControl
     // The group bar: All and every group but the alarm groups, which are always shown on the right.
     private readonly FlowLayoutPanel _bar = new()
     {
-        Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, BackColor = Theme.Bg,
-        Padding = new Padding(16, 8, 12, 0),
+        // Sized in OnLayout: sizing itself, rebuilt while the page was hidden (another profile chosen in Settings), it
+        // shrank to its padding and its buttons were gone.
+        Dock = DockStyle.Top, AutoSize = false, WrapContents = true, BackColor = Theme.Bg, Padding = new Padding(16, 8, 12, 0),
     };
     private readonly List<(string Group, DarkButton Button, IReadOnlyList<MachineItem> Alarms)> _barButtons = [];
     private PageColumn? _left;
@@ -84,15 +85,16 @@ public sealed class MachineView : UserControl
         HandleCreated += (_, _) => Follow();
     }
 
-    // The banner and the status line span the page; their height follows their text at the current DPI.
+    // The banner, the status line and the group bar span the page; their height follows their content at the current
+    // DPI and width (the bar wraps its buttons onto more rows when they do not fit).
     protected override void OnLayout(LayoutEventArgs e)
     {
-        foreach (var label in new[] { _banner, _status })
+        foreach (var control in new Control[] { _banner, _status, _bar })
         {
-            var height = label.GetPreferredSize(new Size(Math.Max(1, Width), 0)).Height;
-            if (label.Height != height)
+            var height = control.GetPreferredSize(new Size(Math.Max(1, Width), 0)).Height;
+            if (control.Height != height)
             {
-                label.Height = height;
+                control.Height = height;
             }
         }
 
@@ -169,8 +171,11 @@ public sealed class MachineView : UserControl
         _barButtons.Clear();
         _bar.Controls.Clear();
         var choices = MachinePageLayout.Choices(profile);
-        _bar.Visible = choices.Count >= 2;
-        if (!_bar.Visible)
+        // Not read back from Visible: while the page is hidden (a profile chosen in Settings), it reads false whatever
+        // was set, and the bar was left without its buttons.
+        var shown = choices.Count >= 2;
+        _bar.Visible = shown;
+        if (!shown)
         {
             return;
         }
