@@ -20,17 +20,21 @@ public static class MachineProfileExcel
 
     private static readonly (string Column, string Text)[] Help =
     [
-        ("Group", "Section title on the MACHINE page (rows with the same group are shown together). Empty: a section by kind."),
+        ("Group", "A tab on the MACHINE page, like a screen of the HMI (rows with the same group are shown together, tabs in the order of "
+            + "their first row; the page opens on the first). Our HMI template: Main, Setting, Setting 2 (the customer's own additions), "
+            + "Counters, Auto axis, System. A group of alarms (with buttons such as ALARM RESET) has no tab: it is always shown on the right. "
+            + "Empty: a group by kind."),
         ("Name", "What the operator sees, like the HMI's caption."),
-        ("Kind", "Value = a number shown (D). Setting = a number shown and changed with Change… (D). Reset = a number with a Reset button that writes 0 (D). "
+        ("Kind", "Value = a number shown (D). Setting = a number shown and changed by clicking its box (D). Reset = a number with a Reset button that writes 0 (D). "
             + "Switch = on/off (M). Button = a press: 1, held 0.3 s, then 0 (M). Alarm = red lamp listed only while on. Lamp = green lamp. "
             + "Recipe = the machine's recipe number (D), written with Load… and offered when the console's product changes; set its Trigger."),
         ("Address", "D100 register; D100.3 bit 3 of D100 (bits 0..F, for Alarm and Lamp); M12 relay; X10 / Y5 input / output, octal as on the FX5U; "
             + "SM400 special relay, SD210 special register (X, Y, SM and SD are read only)."),
         ("Type", "For D registers: Int16 (one register), Int32 (two registers, low first), Float (two registers, real number)."),
-        ("Scale", "Shown value = PLC value × scale (1 when empty). Example: 0.1 for a timer counted in 0.1 s."),
+        ("Scale", "Shown value = PLC value × scale (1 when empty). Example: 0.1 for a timer counted in 0.1 s. From a Delta HMI: "
+            + "gain ÷ 10^decimals (gain 0.558 with 1 decimal → 0.0558)."),
         ("Decimals", "Decimals shown (0..6)."),
-        ("Unit", "Shown after the value, like s, mm, PPM."),
+        ("Unit", "Shown after the name, like s, mm, PPM: Product offset (mm)."),
         ("Texts", "Names for values: 0=Off;1=On or 0=Reject product;1=Stop machine. For a Value or a Switch."),
         ("Minimum / Maximum", "Allowed range of a Setting, in shown units. Empty: no limit beyond the register."),
         ("Confirm", "Yes: Smart Track asks before doing it (Setting, Reset, Switch, Button, Recipe)."),

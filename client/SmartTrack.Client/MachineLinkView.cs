@@ -78,7 +78,7 @@ public sealed class MachineLinkView : OperatorView
         link.Add(_mxStatus);
         link.Add(PageKit.Field("Machine profile (what the page shows; edit profiles in Settings › Machine profiles)", _profile));
         link.Add(_control);
-        link.Add(PageKit.Note("Off: the MACHINE page only shows the machine. On: its switches, buttons, Change… and Reset write to the "
+        link.Add(PageKit.Note("Off: the MACHINE page only shows the machine. On: its switches, buttons, setting boxes and RESET write to the "
             + "PLC, like the HMI, and so does the write test below. Each write is recorded in the Audit log."));
         link.Add(_recipeFollows);
         link.Add(PageKit.Field("Product detail with the recipe number (PROFILES page)", _recipeDetail));
@@ -264,7 +264,7 @@ public sealed class MachineLinkView : OperatorView
 
         var previous = _monitor.Options;
         if (options.ControlEnabled && !previous.ControlEnabled && MessageBox.Show(this,
-                "The MACHINE page will be able to operate the machine: its switches, buttons, Change… and Reset write to the PLC, "
+                "The MACHINE page will be able to operate the machine: its switches, buttons, setting boxes and RESET write to the PLC, "
                 + "like the HMI. The write test on this page too.\n\nUse it only when you can see the machine, or know that nobody "
                 + "is working on it. Allow it?",
                 "Allow operating the machine", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)

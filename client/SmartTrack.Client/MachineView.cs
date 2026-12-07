@@ -10,8 +10,10 @@ namespace SmartTrack.Client;
 
 /// <summary>
 /// The Machine page: the machine profile in use (Settings › Machine link), read from the PLC about once a second while
-/// the page is visible. Each group of the profile is a section: switches and buttons on top, then values (with
-/// Change… for a setting and Reset for a reset), then alarms (only the active ones) and lamps. Operating is possible
+/// the page is visible, laid out like the machine's HMI: a bar names the profile's groups like the HMI's screens (MAIN,
+/// SETTING, SETTING 2…), and the alarm group, with its reset buttons, is always beside the chosen one. Each group is a
+/// section: switches and buttons on top, then values in boxes like the HMI's (a setting's box is clicked to change
+/// it, a reset has RESET), then alarms (only the active ones) and lamps. Operating is possible
 /// only when Settings › Machine link allows it; each operation is confirmed when its row asks for it, sent one at a
 /// time, checked on the PLC where it has a visible result, and audited (address and operation, never a typed name).
 /// </summary>
@@ -35,6 +37,7 @@ public sealed class MachineView : UserControl
     };
     private readonly List<Action<MachineReading?>> _renderers = [];
     private readonly List<DarkButton> _actions = [];
+    private readonly List<ValueBox> _boxes = [];
     private Control? _content;
     // The page's tables, innermost first: paused while a reading is shown (see Render).
     private List<Control> _tables = [];
@@ -124,6 +127,7 @@ public sealed class MachineView : UserControl
         SuspendLayout();
         _renderers.Clear();
         _actions.Clear();
+        _boxes.Clear();
         DisposeSections();
         if (_content is not null)
         {
@@ -160,7 +164,7 @@ public sealed class MachineView : UserControl
         ResumeLayout(true);
     }
 
-    // The group bar: All, then each group the profile shows apart from its alarm groups. Hidden with fewer than two.
+    // The group bar: each group the profile shows apart from its alarm groups, then All. Hidden with fewer than two.
     private void BuildBar(MachineProfile profile)
     {
         foreach (var (_, button, _) in _barButtons)
@@ -181,7 +185,7 @@ public sealed class MachineView : UserControl
         }
 
         var groups = profile.Groups().ToDictionary(group => group.Group, group => group.Items, StringComparer.Ordinal);
-        foreach (var group in choices.Prepend(MachinePageLayout.All))
+        foreach (var group in choices.Append(MachinePageLayout.All))
         {
             var button = new DarkButton(group.Length == 0 ? "All" : group, ButtonKind.Neutral, 10f)
             {
@@ -286,6 +290,7 @@ public sealed class MachineView : UserControl
         var values = items.Where(item => item.Kind is MachineItemKind.Value or MachineItemKind.Setting or MachineItemKind.Reset or MachineItemKind.Recipe).ToList();
         if (values.Count > 0)
         {
+            // Like the HMI: the name (with its unit) right-aligned before its box, a button after it where it has one.
             var table = new TableLayoutPanel
             {
                 AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 3, BackColor = Color.Transparent,
@@ -300,19 +305,22 @@ public sealed class MachineView : UserControl
                 table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 table.Controls.Add(new Label
                 {
-                    AutoSize = true, Text = item.Name, Font = Theme.Body(9.5f, FontStyle.Bold), ForeColor = Theme.Ink3,
-                    Margin = new Padding(0, 8, 16, 4), UseMnemonic = false,
+                    AutoSize = true, Text = item.Unit.Length > 0 ? $"{item.Name} ({item.Unit})" : item.Name, Font = Theme.Body(10f, FontStyle.Bold),
+                    ForeColor = Theme.Ink2, Anchor = AnchorStyles.Right, Margin = new Padding(0, 4, 12, 4), UseMnemonic = false,
                 }, 0, row);
-                var value = new Label
+                var entry = item.Kind is MachineItemKind.Setting or MachineItemKind.Recipe;
+                var box = new ValueBox(entry) { Margin = new Padding(0, 4, 12, 4) };
+                table.Controls.Add(box, 1, row);
+                _renderers.Add(reading => box.Value = reading?.Of(item) is { } value ? Plain(value) : "—");
+                if (entry)
                 {
-                    AutoSize = true, Text = "—", Font = Theme.Body(10.5f, FontStyle.Bold), ForeColor = Theme.Ink, Margin = new Padding(0, 7, 16, 4),
-                    UseMnemonic = false,
-                };
-                table.Controls.Add(value, 1, row);
-                _renderers.Add(reading => Set(value, reading?.Of(item)?.Text ?? "—"));
-                if (item.Kind != MachineItemKind.Value)
+                    _boxes.Add(box);
+                    box.Click += async (_, _) => await ChangeAsync(item);
+                }
+
+                if (item.Kind is MachineItemKind.Reset or MachineItemKind.Recipe)
                 {
-                    var button = Small(item.Kind switch { MachineItemKind.Setting => "Change…", MachineItemKind.Recipe => "Load…", _ => "Reset" });
+                    var button = Small(item.Kind == MachineItemKind.Recipe ? "LOAD…" : "RESET");
                     button.Click += async (_, _) => await (item.Kind == MachineItemKind.Reset ? ResetAsync(item) : ChangeAsync(item));
                     table.Controls.Add(button, 2, row);
                 }
@@ -347,6 +355,12 @@ public sealed class MachineView : UserControl
                 : new LampItem(item.Address, item.Name, false)).ToList()));
         }
     }
+
+    // The value without its unit: the unit is in the name, as on the HMI ("Product offset (mm)  10.0").
+    private static string Plain(MachineItemValue value) =>
+        value.Item.Unit.Length > 0 && value.Text.EndsWith(" " + value.Item.Unit, StringComparison.Ordinal)
+            ? value.Text[..^(value.Item.Unit.Length + 1)]
+            : value.Text;
 
     private static LampItem Lamp(MachineItemValue value) =>
         new(value.Item.Address, value.Item.TextMap.Count > 0 ? $"{value.Item.Name}: {value.Text}" : value.Item.Name, value.On == true);
@@ -595,6 +609,11 @@ public sealed class MachineView : UserControl
             }
         }
 
+        foreach (var box in _boxes)
+        {
+            box.Ready = ready;
+        }
+
         if (_last is null)
         {
             Set(_subtitle, $"{_monitor.Profile.Name} · {(allowed ? "operating allowed" : "view only")} · {_monitor.Source}");
@@ -619,7 +638,7 @@ public sealed class MachineView : UserControl
                 ? "View only. To use the buttons, allow operating the machine in Settings › Machine link."
                 : _last is null ? "Waiting for the PLC: the buttons work once the machine is read."
                 : _monitor.IsSimulated ? "Simulated data: the buttons change only the invented values. Each operation is recorded in the Audit log."
-                : "The buttons write to the machine's PLC, like the HMI. Each operation is recorded in the Audit log.",
+                : "The buttons and the boxes with a light frame write to the machine's PLC, like the HMI. Each operation is recorded in the Audit log.",
                 allowed && !_monitor.IsSimulated && _last is not null ? Theme.WarnText : Theme.Ink2);
         }
     }
@@ -668,6 +687,158 @@ public sealed class MachineView : UserControl
 
         base.Dispose(disposing);
     }
+}
+
+/// <summary>
+/// A value in a box, like an HMI numeric display (cyan) or entry (yellow, light frame: clicked to change it while
+/// operating is possible). Its width only grows, so a changing value does not move the page every second.
+/// </summary>
+internal sealed class ValueBox : Control
+{
+    private readonly bool _entry;
+    private string _value = "—";
+    private bool _ready;
+    private bool _hover;
+
+    public ValueBox(bool entry)
+    {
+        _entry = entry;
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.ResizeRedraw | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        SetStyle(ControlStyles.Selectable, entry);
+        TabStop = entry;
+        Font = Theme.Body(11f, FontStyle.Bold);
+        BackColor = Theme.Well;
+        AccessibleRole = entry ? AccessibleRole.PushButton : AccessibleRole.StaticText;
+    }
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public string Value
+    {
+        get => _value;
+        set
+        {
+            if (_value == value)
+            {
+                return;
+            }
+
+            _value = value;
+            AccessibleName = value;
+            Fit();
+            Invalidate();
+        }
+    }
+
+    /// <summary>Operating is possible: an entry box can be clicked.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool Ready
+    {
+        get => _ready;
+        set
+        {
+            if (_ready == value)
+            {
+                return;
+            }
+
+            _ready = value;
+            Cursor = _entry && value ? Cursors.Hand : Cursors.Default;
+            Invalidate();
+        }
+    }
+
+    private Size Wanted()
+    {
+        var text = TextRenderer.MeasureText(_value, Font, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        return new Size(Math.Max(PageKit.Px(this, 150), text.Width + PageKit.Px(this, 24)), PageKit.Px(this, 36));
+    }
+
+    public override Size GetPreferredSize(Size proposedSize) => Wanted();
+
+    private void Fit()
+    {
+        var wanted = Wanted();
+        if (wanted.Width > Width || wanted.Height != Height)
+        {
+            Size = new Size(Math.Max(wanted.Width, Width), wanted.Height);
+        }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Fit();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        Size = Wanted();
+    }
+
+    protected override void OnClick(EventArgs e)
+    {
+        if (_entry && _ready)
+        {
+            base.OnClick(e);
+        }
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.KeyCode is Keys.Enter or Keys.Space)
+        {
+            OnClick(EventArgs.Empty);
+        }
+    }
+
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        base.OnMouseEnter(e);
+        _hover = true;
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        _hover = false;
+        Invalidate();
+    }
+
+    protected override void OnGotFocus(EventArgs e)
+    {
+        base.OnGotFocus(e);
+        Invalidate();
+    }
+
+    protected override void OnLostFocus(EventArgs e)
+    {
+        base.OnLostFocus(e);
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        var live = _entry && _ready;
+        var border = !_entry ? Theme.Line : !live ? Theme.Disabled : _hover || Focused ? Theme.Cyan : Theme.Ink2;
+        var width = Math.Max(1, PageKit.Px(this, _entry ? 2 : 1));
+        using (var pen = new Pen(border, width))
+        {
+            var half = width / 2;
+            e.Graphics.DrawRectangle(pen, half, half, Width - width, Height - width);
+        }
+
+        var ink = _value == "—" ? Theme.Ink3 : _entry ? (live ? EntryInk : Theme.Ink2) : Theme.InfoText;
+        TextRenderer.DrawText(e.Graphics, _value, Font, ClientRectangle, ink,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+    }
+
+    // The HMI's yellow digits of an entry, a little softer on this background.
+    private static readonly Color EntryInk = Theme.Hex(0xFDE68A);
 }
 
 /// <summary>One lamp: the address, its name, on or off.</summary>

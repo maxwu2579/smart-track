@@ -3,27 +3,39 @@ using System.Text.Json;
 namespace SmartTrack.ClientCore.Machine;
 
 /// <summary>
-/// Which groups of a machine profile the Machine page shows where. A bar on the page names every group (and All): with
-/// many groups the page would otherwise be screens long. Alarm groups (only alarms) are not in the bar: they are always
-/// shown on the right, whatever is chosen, so an alarm is never out of sight.
+/// Which groups of a machine profile the Machine page shows where. A bar on the page names every group, like the
+/// screens of an HMI (MAIN, SETTING, SETTING 2…), then All. The page opens on the first group until another is chosen.
+/// Alarm groups (alarms, and the buttons that go with them such as ALARM RESET) are not in the bar: they are always
+/// shown on the right, whatever is chosen, so an alarm and its reset are never out of sight.
 /// </summary>
 public static class MachinePageLayout
 {
-    /// <summary>The choice that shows every group, as before the bar.</summary>
+    /// <summary>The choice that shows every group.</summary>
     public const string All = "";
 
-    public static bool AlarmsOnly(IReadOnlyList<MachineItem> items) => items.Count > 0 && items.All(item => item.Kind == MachineItemKind.Alarm);
+    /// <summary>Alarms, possibly with buttons (ALARM RESET, BUZZER RESET): shown on the right whatever is chosen.</summary>
+    public static bool AlarmPanel(IReadOnlyList<MachineItem> items) =>
+        items.Any(item => item.Kind == MachineItemKind.Alarm) && items.All(item => item.Kind is MachineItemKind.Alarm or MachineItemKind.Button);
 
     public static bool LampsOnly(IReadOnlyList<MachineItem> items) =>
         items.Count > 0 && items.All(item => item.Kind is MachineItemKind.Alarm or MachineItemKind.Lamp);
 
     /// <summary>The groups the bar offers, in profile order (the alarm groups are always shown).</summary>
     public static IReadOnlyList<string> Choices(MachineProfile profile) =>
-        profile.Groups().Where(group => !AlarmsOnly(group.Items)).Select(group => group.Group).ToList();
+        profile.Groups().Where(group => !AlarmPanel(group.Items)).Select(group => group.Group).ToList();
 
-    /// <summary>A saved choice that is still a group of the profile, otherwise <see cref="All"/>.</summary>
-    public static string Normalize(MachineProfile profile, string? choice) =>
-        choice is { Length: > 0 } && Choices(profile).Contains(choice, StringComparer.Ordinal) ? choice : All;
+    /// <summary>
+    /// The group to show: a saved choice that is still a group of the profile, or All when All was chosen; otherwise
+    /// (never chosen, or a group no longer in the profile) the first group, as an HMI opens on its main screen. All
+    /// when the profile has fewer than two groups to choose from (the bar is hidden then).
+    /// </summary>
+    public static string Normalize(MachineProfile profile, string? choice)
+    {
+        var choices = Choices(profile);
+        return choices.Count < 2 || choice == All ? All
+            : choice is not null && choices.Contains(choice, StringComparer.Ordinal) ? choice
+            : choices[0];
+    }
 
     /// <summary>
     /// The groups shown on the left and on the right. All: values, switches and buttons on the left, alarms and lamps on
@@ -35,17 +47,19 @@ public static class MachinePageLayout
         var chosen = Normalize(profile, choice);
         if (chosen == All)
         {
-            return (groups.Where(group => !LampsOnly(group.Items)).Select(group => group.Group).ToList(),
-                groups.Where(group => LampsOnly(group.Items)).Select(group => group.Group).ToList());
+            bool Right(IReadOnlyList<MachineItem> items) => LampsOnly(items) || AlarmPanel(items);
+            return (groups.Where(group => !Right(group.Items)).Select(group => group.Group).ToList(),
+                groups.Where(group => Right(group.Items)).Select(group => group.Group).ToList());
         }
 
-        return ([chosen], groups.Where(group => AlarmsOnly(group.Items)).Select(group => group.Group).ToList());
+        return ([chosen], groups.Where(group => AlarmPanel(group.Items)).Select(group => group.Group).ToList());
     }
 }
 
 /// <summary>
 /// The group last shown on the Machine page, per machine profile, on this computer (machine-page.json in the client
-/// state folder). A view setting only: unreadable or missing means All, and a failed save is not an error.
+/// state folder; All is kept as ""). A view setting only: unreadable or missing means never chosen (null), and a
+/// failed save is not an error.
 /// </summary>
 public sealed class MachinePageChoiceStore(string directory)
 {
@@ -56,18 +70,18 @@ public sealed class MachinePageChoiceStore(string directory)
 
     public string FilePath { get; } = Path.Combine(directory, FileName);
 
-    public string Load(string profileId)
+    public string? Load(string profileId)
     {
         try
         {
             return File.Exists(FilePath) && JsonSerializer.Deserialize<Stored>(File.ReadAllText(FilePath)) is { Format: 1, Choices: { } choices }
                    && choices.TryGetValue(profileId, out var choice) && choice is not null
                 ? choice
-                : MachinePageLayout.All;
+                : null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
-            return MachinePageLayout.All;
+            return null;
         }
     }
 
@@ -91,14 +105,13 @@ public sealed class MachinePageChoiceStore(string directory)
 
         try
         {
-            if (choice == MachinePageLayout.All)
+            choices.Remove(profileId);
+            if (choices.Count >= MaxProfiles)
             {
-                choices.Remove(profileId);
+                choices.Remove(choices.Keys.First());
             }
-            else
-            {
-                choices[profileId] = choice;
-            }
+
+            choices[profileId] = choice;
 
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
             var temporary = FilePath + ".tmp";
@@ -107,7 +120,7 @@ public sealed class MachinePageChoiceStore(string directory)
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
-            // Only a view setting: the page shows All next time.
+            // Only a view setting: the page opens on the first group next time.
         }
     }
 }

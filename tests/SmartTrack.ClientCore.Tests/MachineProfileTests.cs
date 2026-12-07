@@ -41,7 +41,7 @@ public sealed class MachineProfileTests
             Words(BuiltInProfiles.Fuka, ("D130", 0x86A0), ("D131", 0x0001), ("D20", 1000), ("D45", 2), ("D236", 0), ("D237", 0x437A)));
 
         Assert.Equal(100_000, reading.Of(Find("Product counter"))!.Number);
-        Assert.Equal(78.1, reading.Of(Find("Appc vertical position"))!.Number!.Value, 3);
+        Assert.Equal(0.781, reading.Of(Find("Appc vertical position"))!.Number!.Value, 6);
         Assert.Equal("Homing", reading.Of(Find("Appc vertical state"))!.Text);
         Assert.Equal(250, reading.Of(Find("Weight"))!.Number);
     }
@@ -306,8 +306,7 @@ public sealed class MachinePageLayoutTests
     {
         var (left, right) = MachinePageLayout.Arrange(BuiltInProfiles.Fuka, MachinePageLayout.All);
 
-        Assert.Contains("Operate", left);
-        Assert.DoesNotContain("Alarms", left);
+        Assert.Equal(["Main", "Setting", "Setting 2", "Counters", "Auto axis", "System"], left);
         Assert.Equal(["Alarms", "Inputs (X)", "Outputs (Y)"], right);
     }
 
@@ -324,21 +323,34 @@ public sealed class MachinePageLayoutTests
     }
 
     [Fact]
-    public void A_choice_that_is_no_longer_a_group_shows_all()
+    public void The_page_opens_on_the_first_group_like_an_HMI_on_its_main_screen()
     {
-        Assert.Equal(MachinePageLayout.All, MachinePageLayout.Normalize(BuiltInProfiles.Fuka, "Gone"));
-        Assert.Equal(MachinePageLayout.All, MachinePageLayout.Normalize(BuiltInProfiles.Fuka, "Alarms"));
+        Assert.Equal("Main", MachinePageLayout.Normalize(BuiltInProfiles.Fuka, null));
+        Assert.Equal("Main", MachinePageLayout.Normalize(BuiltInProfiles.Fuka, "Gone"));
+        Assert.Equal("Main", MachinePageLayout.Normalize(BuiltInProfiles.Fuka, "Alarms"));
         Assert.Equal("Counters", MachinePageLayout.Normalize(BuiltInProfiles.Fuka, "Counters"));
+        Assert.Equal(MachinePageLayout.All, MachinePageLayout.Normalize(BuiltInProfiles.Fuka, MachinePageLayout.All));
+
+        var single = new MachineProfile { Name = "One", Items = [new() { Group = "Values", Name = "A", Kind = MachineItemKind.Value, Address = "D1" }] };
+        Assert.Equal(MachinePageLayout.All, MachinePageLayout.Normalize(single, null));
     }
 
     [Fact]
-    public void The_choice_is_kept_per_profile_and_a_bad_file_means_all()
+    public void An_alarm_group_with_its_reset_buttons_stays_beside_every_group()
+    {
+        Assert.True(MachinePageLayout.AlarmPanel(BuiltInProfiles.Fuka.Groups().Single(group => group.Group == "Alarms").Items));
+        Assert.False(MachinePageLayout.AlarmPanel([new() { Name = "Go", Kind = MachineItemKind.Button, Address = "M1" }]));
+        Assert.Equal(["Alarms"], MachinePageLayout.Arrange(BuiltInProfiles.Fuka, "Setting 2").Right);
+    }
+
+    [Fact]
+    public void The_choice_is_kept_per_profile_and_a_bad_file_means_never_chosen()
     {
         var folder = Path.Combine(Path.GetTempPath(), "stv2-machine-page-" + Guid.NewGuid().ToString("N"));
         try
         {
             var store = new MachinePageChoiceStore(folder);
-            Assert.Equal(MachinePageLayout.All, store.Load("a"));
+            Assert.Null(store.Load("a"));
 
             store.Save("a", "Counters");
             store.Save("b", "Inputs (X)");
@@ -349,7 +361,7 @@ public sealed class MachinePageLayoutTests
             Assert.Equal(MachinePageLayout.All, store.Load("a"));
 
             File.WriteAllText(store.FilePath, "{ not json");
-            Assert.Equal(MachinePageLayout.All, store.Load("b"));
+            Assert.Null(store.Load("b"));
             store.Save("b", "Counters");
             Assert.Equal("Counters", store.Load("b"));
         }

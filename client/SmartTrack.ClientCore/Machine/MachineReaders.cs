@@ -307,11 +307,28 @@ public sealed class SimulatedMachineReader(TimeProvider time) : IMachineWordRead
         PutDouble(142, 48_260 + products);
         PutDouble(150, 1_204_500 + products);
         PutDouble(152, 1_205_100 + products);
-        PutDouble(236, BitConverter.SingleToInt32Bits((float)Math.Round(250.0 + Math.Sin(seconds) * 1.5, 1)));
+        PutDouble(236, BitConverter.SingleToInt32Bits((float)Math.Round(52.0 + Math.Sin(seconds) * 1.5, 1)));
+        PutDouble(234, BitConverter.SingleToInt32Bits(52.0f));
+        PutDouble(232, BitConverter.SingleToInt32Bits(3.0f));
+        Put("D238", 50);
+        Put("D239", 30);
         Put("D250", 3);
-        PutDouble(20, (int)(42.50 / 0.0781));
-        PutDouble(30, (int)(118.20 / 0.0781));
-        PutDouble(50, (int)(86.00 / 0.0781));
+        PutDouble(20, (int)(42.50 / 0.000781));
+        PutDouble(30, (int)(118.20 / 0.000781));
+        PutDouble(50, (int)(86.00 / 0.000781));
+        // The FUKA settings, as the HMI's defaults would leave them (raw: see BuiltInProfiles.Fuka).
+        Put("D164", 179);    // product offset 10.0 mm
+        Put("D134", 300);    // acceleration 0.300 s
+        Put("D160", 5142);   // motor speed 20.0 m/min
+        Put("D161", 1542);   // label length 99.9 mm
+        Put("D168", 50);     // next cycle delay 0.50 s
+        Put("D170", 1792);   // reject delay on 100.0 mm
+        Put("D172", 20);     // reject delay off 0.20 s
+        Put("D174", 896);    // camera delay on 50.0 mm
+        Put("D221", 2558);   // BTJD speed 20.0
+        Put("D190", 100);
+        Put("D192", 300);
+        Put("D355", 50);
         Put("M0", (1 << 11) | (1 << 12));   // machine OK, running
         var product = tick % 2 == 0;
         // X4 product sensor, X5 camera sensor, X7 label gap blinking; X12 stop and X13 E-stop are normally closed (on).
