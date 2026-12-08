@@ -24,12 +24,21 @@ public static class MachinePageEdit
     public static List<MachineItem> Replace(IReadOnlyList<MachineItem> items, MachineItem old, MachineItem replacement) =>
         items.Select(item => ReferenceEquals(item, old) ? replacement : item).ToList();
 
-    /// <summary>A new row at the end of <paramref name="group"/> (or of the list for a new group).</summary>
+    /// <summary>
+    /// A new row at the end of <paramref name="group"/>; for a new group, at the end of its tab (a new panel follows the
+    /// tab's other panels), or of the list for a new tab.
+    /// </summary>
     public static List<MachineItem> Add(IReadOnlyList<MachineItem> items, MachineItem added)
     {
         var list = items.ToList();
         var group = MachineProfile.GroupOf(added);
         var last = list.FindLastIndex(item => MachineProfile.GroupOf(item) == group);
+        if (last < 0)
+        {
+            var tab = MachineProfile.TabOf(group);
+            last = list.FindLastIndex(item => MachineProfile.TabOf(MachineProfile.GroupOf(item)) == tab);
+        }
+
         list.Insert(last < 0 ? list.Count : last + 1, added);
         return list;
     }

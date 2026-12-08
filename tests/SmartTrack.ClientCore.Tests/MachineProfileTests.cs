@@ -312,6 +312,16 @@ public sealed class MachinePageLayoutTests
     }
 
     [Fact]
+    public void A_new_panel_follows_the_other_rows_of_its_tab()
+    {
+        var added = new MachineItem { Group = "Setting / Reject", Name = "Lamp", Kind = MachineItemKind.Lamp, Address = "M1" };
+        var rows = MachinePageEdit.Add(BuiltInProfiles.Fuka.Items, added);
+        var groups = MachinePageEdit.Groups(rows).ToList();
+        Assert.Equal(groups.IndexOf("Setting") + 1, groups.IndexOf("Setting / Reject"));
+        Assert.Equal(["Setting", "Setting / Reject"], MachinePageLayout.Arrange(BuiltInProfiles.Fuka with { Items = rows }, "Setting").Left);
+    }
+
+    [Fact]
     public void A_tab_shows_its_panels_and_while_editing_each_panel_is_a_tab()
     {
         var choices = MachinePageLayout.Choices(BuiltInProfiles.Fuka);

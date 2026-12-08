@@ -350,11 +350,14 @@ public sealed class MachineView : UserControl
         var tab = BarButton("+ TAB", ButtonKind.Neutral);
         tab.Margin = new Padding(tabs && _levelButton is null ? PageKit.Px(this, 24) : 0, 0, 8, 8);
         tab.Click += (_, _) => NewTab();
+        // A framed panel inside the tab shown, like a box on the HMI screen (the group "Tab / Panel").
+        var panel = BarButton("+ PANEL", ButtonKind.Neutral);
+        panel.Click += (_, _) => NewPanel(MachineProfile.TabOf(_choice));
         var save = BarButton("SAVE", ButtonKind.Primary);
         save.Click += (_, _) => SaveEdits();
         var cancel = BarButton("CANCEL", ButtonKind.Neutral);
         cancel.Click += (_, _) => CancelEdits();
-        _bar.Controls.AddRange([tab, save, cancel]);
+        _bar.Controls.AddRange([tab, panel, save, cancel]);
     }
 
     private static DarkButton BarButton(string text, ButtonKind kind) => new(text, kind, 10f)
@@ -824,6 +827,7 @@ public sealed class MachineView : UserControl
         menu.Items.AddRange(
         [
             Entry($"Add a row to {group}…", () => AddRow(group)),
+            Entry($"Add a panel to {MachineProfile.TabOf(group)}…", () => NewPanel(MachineProfile.TabOf(group))),
             Entry("Rename tab…", () => RenameTab(group)),
             Entry("Move tab left", () => Change(rows => MachinePageEdit.MoveGroup(rows, group, -1)), index > 0),
             Entry("Move tab right", () => Change(rows => MachinePageEdit.MoveGroup(rows, group, +1)), index >= 0 && index < groups.Count - 1),
@@ -911,11 +915,44 @@ public sealed class MachineView : UserControl
         }
     }
 
+    // A panel: the group "Tab / Name", started with its first row (a panel exists while it has rows).
+    private void NewPanel(string tab)
+    {
+        if (tab.Length == 0)
+        {
+            ShowResult(false, "Choose a tab first (not All): the panel is added to the tab shown.");
+            return;
+        }
+
+        var typed = NumberDialog.Ask(this, $"New panel in {tab}", $"Name of the panel: a framed box inside the tab {tab}, like a box on the "
+            + "HMI screen (Vertical Axis, Weight check…). It is added with its first row.", "", "OK");
+        if (typed is null)
+        {
+            return;
+        }
+
+        var name = typed.Trim();
+        if (name.Length == 0 || name.Contains(MachineProfile.PanelSeparator.Trim(), StringComparison.Ordinal))
+        {
+            ShowResult(false, "The panel needs a name without \"/\".");
+            return;
+        }
+
+        var group = tab + MachineProfile.PanelSeparator + name;
+        if (MachinePageEdit.GroupNameProblem(_draft ?? [], group) is { } problem)
+        {
+            ShowResult(false, problem.Replace("tab", "panel", StringComparison.Ordinal));
+            return;
+        }
+
+        AddRow(group);
+    }
+
     private string? AskTabName(string title, string current, string? renaming = null)
     {
         var draft = _draft ?? [];
         var typed = NumberDialog.Ask(this, title, "Name of the tab, like the HMI screen (Main, Setting, Setting 2…). "
-            + "A tab exists while it has rows.", current, "OK");
+            + "A tab exists while it has rows. For a framed box inside a tab, use + PANEL.", current, "OK");
         if (typed is null)
         {
             return null;
@@ -1032,8 +1069,10 @@ public sealed class MachineView : UserControl
             }
 
             options = next;
-            _choices?.Save(profile.Id, MachineProfile.TabOf(_choice));
         }
+
+        // The page opens again on the tab being edited.
+        _choices?.Save(profile.Id, MachineProfile.TabOf(_choice));
 
         if (_console?.Factory is { } factory)
         {
@@ -1494,7 +1533,7 @@ public sealed class MachineView : UserControl
         {
             Set(_status, _result.Length > 0 ? _result
                 : "EDITING THE PAGE — click a button, box or lamp to change it; right-click it to move, copy or delete it; right-click a tab "
-                  + "to rename, move or delete it. + ADD ROW and + TAB add. Nothing is sent to the PLC. SAVE keeps the changes, CANCEL drops them.",
+                  + "to rename, move or delete it. + ADD ROW, + TAB and + PANEL (a framed box in the tab shown) add. Nothing is sent to the PLC. SAVE keeps the changes, CANCEL drops them.",
                 _result.Length > 0 && !_resultOk ? Theme.BadText : Theme.InfoText);
         }
         else if (_error.Length > 0)
