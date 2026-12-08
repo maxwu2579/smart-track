@@ -107,11 +107,27 @@ public sealed record MachineCommandResult(MachineCommand Command, bool Ok, strin
 /// changed while the program runs (Settings › Machine link): the next read uses the new ones; the old reader is closed
 /// in the background, after a read it may still be doing.
 /// </summary>
-public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time = null, MachineOptions? options = null, MachineProfile? profile = null)
+public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time = null, MachineOptions? options = null, MachineProfile? profile = null,
+    MachineMemory? memory = null)
     : IDisposable
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
-    private IMachineWordReader _reader = reader;
+    // One memory for the reader and the page (a test's monitor without one keeps its own, not saved).
+    private readonly MachineMemory _memory = memory ??= new MachineMemory(null);
+    private IMachineWordReader _reader = MachineMemory.Serve(reader, memory);
+
+    /// <summary>Smart Track's own memory ($M words, like the HMI's).</summary>
+    public MachineMemory Memory => _memory;
+
+    /// <summary>
+    /// The profile's $M rows alone, from Smart Track's memory: shown while the PLC is not read (they are not the machine's).
+    /// </summary>
+    public MachineReading ReadMemory()
+    {
+        var profile = Profile;
+        var local = profile with { Items = profile.Items.Where(item => !item.RecipeValue && MachineMemory.Holds(item.Address)).ToList() };
+        return MachineReading.Decode(local, _memory.Read(local.Words()));
+    }
 
     /// <summary>The source in use (for Settings).</summary>
     public MachineOptions Options { get; private set; } = options ?? new MachineOptions();
@@ -155,7 +171,7 @@ public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time
         ArgumentNullException.ThrowIfNull(profile);
         Options = options;
         Profile = profile;
-        var old = Interlocked.Exchange(ref _reader, CreateReader(options, _time));
+        var old = Interlocked.Exchange(ref _reader, MachineMemory.Serve(CreateReader(options, _time), _memory));
         _ = Task.Run(old.Dispose);
         SourceChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -167,7 +183,7 @@ public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time
     public async Task<(bool Ok, string Message)> TestAsync(MachineOptions options, MachineProfile profile, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        using var reader = CreateReader(options, _time);
+        using var reader = MachineMemory.Serve(CreateReader(options, _time), _memory);
         try
         {
             var words = profile.Words();
@@ -193,7 +209,10 @@ public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time
     public async Task<MachineCommandResult> SendAsync(MachineCommand command, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
-        if (!Options.ControlEnabled)
+        // Only Smart Track's own memory ($M, Setting 3): not an operation of the machine, as on the HMI.
+        var local = command.PressDevice is null && command.Trigger is null && command.Writes.Count > 0
+                    && command.Writes.All(write => MachineMemory.Holds(write.Device));
+        if (!Options.ControlEnabled && !local)
         {
             return new(command, false, "Operating the machine is off. Turn it on in Settings › Machine link.");
         }
@@ -443,6 +462,152 @@ public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time
         }
 
         return new SimulatedMachineReader(time);
+    }
+}
+
+/// <summary>
+/// Smart Track's own memory, like the HMI's ($M words: FUKA's Setting 3, MECHANICAL SETTINGS): kept on this computer in
+/// machine-memory.json of the client state folder, never sent to the PLC. A reader is wrapped (<see cref="Serve"/>) so
+/// that $M words are read and written here and the rest goes to the PLC; with only $M words the PLC is not used.
+/// </summary>
+public sealed class MachineMemory(string? directory)
+{
+    public const string FileName = "machine-memory.json";
+    private readonly object _gate = new();
+    private Dictionary<string, short>? _words;
+
+    public static bool Holds(string device) => device.StartsWith("$M", StringComparison.OrdinalIgnoreCase);
+
+    public IReadOnlyDictionary<string, short> Read(IEnumerable<string> devices)
+    {
+        lock (_gate)
+        {
+            var words = Load();
+            return devices.Distinct(StringComparer.Ordinal).ToDictionary(device => device, device => words.TryGetValue(device, out var value) ? value : (short)0,
+                StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>Keeps the words; false when the file could not be written (they are kept until Smart Track closes).</summary>
+    public bool Write(IEnumerable<(string Device, short Value)> values)
+    {
+        lock (_gate)
+        {
+            var words = Load();
+            foreach (var (device, value) in values)
+            {
+                words[device.ToUpperInvariant()] = value;
+            }
+
+            if (directory is null)
+            {
+                return true;
+            }
+
+            var path = Path.Combine(directory, FileName);
+            var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                Directory.CreateDirectory(directory);
+                File.WriteAllText(temporary, System.Text.Json.JsonSerializer.Serialize(words));
+                File.Move(temporary, path, overwrite: true);
+                return true;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                try
+                {
+                    File.Delete(temporary);
+                }
+                catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+                {
+                }
+
+                return false;
+            }
+        }
+    }
+
+    private Dictionary<string, short> Load()
+    {
+        if (_words is not null)
+        {
+            return _words;
+        }
+
+        _words = new Dictionary<string, short>(StringComparer.Ordinal);
+        try
+        {
+            if (directory is not null && File.Exists(Path.Combine(directory, FileName))
+                && System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, short>>(File.ReadAllText(Path.Combine(directory, FileName))) is { } kept)
+            {
+                foreach (var (device, value) in kept)
+                {
+                    if (Holds(device))
+                    {
+                        _words[device] = value;
+                    }
+                }
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException)
+        {
+        }
+
+        return _words;
+    }
+
+    /// <summary>The reader with $M words served from <paramref name="memory"/>.</summary>
+    public static IMachineWordReader Serve(IMachineWordReader reader, MachineMemory memory) =>
+        reader is Served served && ReferenceEquals(served.Memory, memory) ? reader : new Served(reader is Served other ? other.Inner : reader, memory);
+
+    private sealed class Served(IMachineWordReader inner, MachineMemory memory) : IMachineWordReader
+    {
+        public IMachineWordReader Inner => inner;
+
+        public MachineMemory Memory => memory;
+
+        public string Source => inner.Source;
+
+        public bool IsSimulated => inner.IsSimulated;
+
+        public async Task<IReadOnlyDictionary<string, short>> ReadAsync(IReadOnlyList<string> devices, CancellationToken cancellationToken)
+        {
+            var plc = devices.Where(device => !Holds(device)).ToList();
+            var words = new Dictionary<string, short>(StringComparer.Ordinal);
+            if (plc.Count > 0)
+            {
+                foreach (var (device, value) in await inner.ReadAsync(plc, cancellationToken).ConfigureAwait(false))
+                {
+                    words[device] = value;
+                }
+            }
+
+            foreach (var (device, value) in memory.Read(devices.Where(Holds)))
+            {
+                words[device] = value;
+            }
+
+            return words;
+        }
+
+        public async Task WriteAsync(IReadOnlyList<(string Device, short Value)> values, CancellationToken cancellationToken)
+        {
+            // The PLC first: when it fails, Smart Track's memory is not changed either.
+            var plc = values.Where(value => !Holds(value.Device)).ToList();
+            if (plc.Count > 0)
+            {
+                await inner.WriteAsync(plc, cancellationToken).ConfigureAwait(false);
+            }
+
+            var local = values.Where(value => Holds(value.Device)).ToList();
+            if (local.Count > 0 && !memory.Write(local))
+            {
+                throw new MachineReadException("Smart Track's own values (Setting 3) could not be kept in the client state folder.");
+            }
+        }
+
+        public void Dispose() => inner.Dispose();
     }
 }
 

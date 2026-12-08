@@ -111,6 +111,13 @@ public sealed record MachineItem
     /// </summary>
     public bool InRecipe { get; init; }
 
+    /// <summary>
+    /// Shows and changes the value kept in the selected Smart Track recipe for <see cref="Address"/>, not the machine's
+    /// (the HMI's recipe screens, RCP words): changed without the machine, sent by LOAD TO MAIN. A Recipe row with it is
+    /// the recipe page's head: the recipe chosen, the recipe list, LOAD TO MAIN and COPY PARAMETER.
+    /// </summary>
+    public bool RecipeValue { get; init; }
+
     [JsonIgnore]
     public bool IsBit => Kind is MachineItemKind.Switch or MachineItemKind.Button or MachineItemKind.Hold or MachineItemKind.Alarm or MachineItemKind.Lamp;
 
@@ -202,7 +209,7 @@ public sealed record MachineProfile
             case MachineItemKind.Value when !address.IsWord:
                 yield return "a Value needs a register (like D100 or SD210).";
                 break;
-            case MachineItemKind.Setting or MachineItemKind.Reset or MachineItemKind.Recipe when !(address.IsWord && address.Device == "D"):
+            case MachineItemKind.Setting or MachineItemKind.Reset or MachineItemKind.Recipe when !(address.IsWord && address.Device is "D" or "$M"):
                 yield return $"a {item.Kind} needs a D register (like D100): it is written, and SD registers are not.";
                 break;
             case MachineItemKind.Switch or MachineItemKind.Button or MachineItemKind.Hold when address.Device != "M":
@@ -270,6 +277,11 @@ public sealed record MachineProfile
             yield return "only a Setting is kept in a recipe.";
         }
 
+        if (item.RecipeValue && item.Kind is not (MachineItemKind.Setting or MachineItemKind.Recipe))
+        {
+            yield return "only a Setting (a value of the recipe) or a Recipe row (the recipe page's head) shows the recipe.";
+        }
+
         if (item.Texts.Length > 0 && ParseTexts(item.Texts) is null)
         {
             yield return "texts must look like 0=Off;1=On (a whole number, =, a text; separated by ;).";
@@ -330,7 +342,10 @@ public sealed record MachineProfile
             _ => "Values",
         };
 
-    /// <summary>The 16-bit words one refresh reads: D registers (two for 32-bit values), bit devices as 16-bit blocks.</summary>
+    /// <summary>
+    /// The 16-bit words one refresh reads: D registers (two for 32-bit values), bit devices as 16-bit blocks, and $M
+    /// words (Smart Track's own memory, as the HMI's). Not the recipe's values.
+    /// </summary>
     public IReadOnlyList<string> Words()
     {
         var words = new List<string>();
@@ -345,6 +360,12 @@ public sealed record MachineProfile
 
         foreach (var item in Items)
         {
+            // A recipe's value is Smart Track's, not read from the PLC.
+            if (item.RecipeValue)
+            {
+                continue;
+            }
+
             if (item.Kind == MachineItemKind.Button && MachineAddress.Parse(item.Status) is { IsWord: false } status)
             {
                 Add(status.Bit is not null ? status.WordName : status.BlockName);
@@ -376,7 +397,8 @@ public sealed record MachineProfile
 /// <summary>
 /// A PLC address of a profile row: D (register, decimal), D100.3 (bit 3 of D100; bit 0..F), M (bit, decimal), X and Y
 /// (bits, octal as on the FX5U), SM (special relay) and SD (special register, SD210.3 for a bit), read only. Bit devices
-/// are read as the 16-bit block that holds them (M16..M31, X20..X37).
+/// are read as the 16-bit block that holds them (M16..M31, X20..X37). $M400 is not in the PLC: a word of Smart Track's
+/// own memory, like the HMI's $M (FUKA: Setting 3's MECHANICAL SETTINGS), kept on this computer.
 /// </summary>
 public sealed partial record MachineAddress(string Device, int Number, int? Bit)
 {
@@ -384,10 +406,10 @@ public sealed partial record MachineAddress(string Device, int Number, int? Bit)
     public const int MaxIo = 1023;
 
     /// <summary>A whole register (D or SD), not one of its bits.</summary>
-    public bool IsWord => Device is "D" or "SD" && Bit is null;
+    public bool IsWord => Device is "D" or "SD" or "$M" && Bit is null;
 
     /// <summary>A register (D or SD), whole or one of its bits.</summary>
-    public bool IsRegister => Device is "D" or "SD";
+    public bool IsRegister => Device is "D" or "SD" or "$M";
 
     public string WordName => Device + Number.ToString(CultureInfo.InvariantCulture);
 
@@ -414,7 +436,8 @@ public sealed partial record MachineAddress(string Device, int Number, int? Bit)
     public int BitInWord => Bit ?? Number % 16;
 
     /// <summary>Whether a device name read from the PLC (as in <see cref="MachineProfile.Words"/>) is a register.</summary>
-    public static bool IsRegisterName(string device) => device.StartsWith('D') || device.StartsWith("SD", StringComparison.Ordinal);
+    public static bool IsRegisterName(string device) =>
+        device.StartsWith('D') || device.StartsWith("SD", StringComparison.Ordinal) || device.StartsWith("$M", StringComparison.Ordinal);
 
     public static MachineAddress? Parse(string? text)
     {
@@ -459,7 +482,7 @@ public sealed partial record MachineAddress(string Device, int Number, int? Bit)
         return new MachineAddress(device, number, bit);
     }
 
-    [GeneratedRegex(@"^(?<device>SM|SD|[DMXY])(?<number>0|[1-9][0-9]{0,4})(\.(?<bit>[0-9A-F]))?$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?<device>SM|SD|\$M|[DMXY])(?<number>0|[1-9][0-9]{0,4})(\.(?<bit>[0-9A-F]))?$", RegexOptions.CultureInvariant)]
     private static partial Regex Pattern();
 }
 
@@ -508,7 +531,7 @@ public sealed record MachineReading(MachineProfile Profile, IReadOnlyList<Machin
         var values = new List<MachineItemValue>(profile.Items.Count);
         foreach (var item in profile.Items)
         {
-            if (MachineAddress.Parse(item.Address) is not { } address)
+            if (item.RecipeValue || MachineAddress.Parse(item.Address) is not { } address)
             {
                 values.Add(new(item, null, null));
                 continue;
@@ -742,8 +765,11 @@ public static class BuiltInProfiles
         MachineItem Label(string group) => Item(group, "LABEL", MachineItemKind.Switch, "M400") with { Confirm = true };
         MachineItem ProductOffset(string group) =>
             Item(group, "Product offset", MachineItemKind.Setting, "D164") with { Scale = encoderMm, Decimals = 1, Unit = "mm", Minimum = 0, Maximum = 1000 };
-        MachineItem LabelOffset(string group) =>
-            Item(group, "Label offset, set on HMI", MachineItemKind.Value, "D166") with { Scale = rollerMm, Decimals = 1, Unit = "mm" };
+        // The HMI's label offset, written to D166 (the FUKA PLC program does not read D166). Without the HMI: set here and
+        // kept in the recipe, as on the HMI's recipe screen.
+        MachineItem LabelOffset(string group) => hmi
+            ? Item(group, "Label offset, set on HMI", MachineItemKind.Value, "D166") with { Scale = rollerMm, Decimals = 1, Unit = "mm" }
+            : Item(group, "Label offset", MachineItemKind.Setting, "D166") with { Scale = rollerMm, Decimals = 1, Unit = "mm", Minimum = 0, Maximum = 1000, Level = 3 };
         // With the HMI: shown only (the HMI writes its own values to D160 and D161 all the time). Without: changed here.
         // D160 is 16-bit pulses per second: at most 32767, about 127 m/min; D161 at most about 2123 mm.
         MachineItem MotorSpeed(string group) => hmi
@@ -953,31 +979,70 @@ public static class BuiltInProfiles
             ["D140"] = 5, ["D142"] = 5, ["D200"] = 5, ["D202"] = 5, ["D204"] = 5,
             ["D150"] = 7, ["D152"] = 7, ["D190"] = 7, ["D192"] = 7, ["D355"] = 7, ["D400"] = 7,
         };
-        // Without the HMI: no label offset (D166 is not read by the PLC) and no HMI recipe row; the settings of the HMI's
-        // two recipe screens (LABEL DISPENSER and CATCHER DEVICE) are kept in Smart Track's recipes.
+        // Without the HMI, the HMI's screens that lived in its own memory come here too:
+        // - SETTING 3, MECHANICAL SETTINGS (HMI screen 8): 1A..5F in $M400..$M429, kept by Smart Track ($M) like the HMI,
+        //   five columns of six as on the screen;
+        // - the recipe screens LABEL DISPENSER and CATCHER DEVICE (HMI screens 11 and 12): the values kept in the chosen
+        //   recipe, changed without the machine, with RECIPE, the recipe list, LOAD TO MAIN and COPY PARAMETER (the
+        //   HMI's RECIPE LIST, screen 10, and its two buttons).
+        // The HMI's LOAD TO MAIN wrote both screens' settings and Setting 3 ($M400..), then pressed MOVE ALL; COPY
+        // PARAMETER kept them in the recipe: they are the settings "In recipe".
         if (!hmi)
         {
-            items.RemoveAll(item => item.Address is "D166" or "D251");
+            items.RemoveAll(item => item.Address is "D251");
             var recipeFields = RecipeFields;
             items = items.Select(item => item.Kind == MachineItemKind.Setting && recipeFields.Contains(item.Address) ? item with { InRecipe = true } : item)
                 .ToList();
+            const string mechanical = "Setting 3" + sep + "Mechanical settings";
+            var setting3 = (from column in Enumerable.Range(0, 5)
+                            from row in Enumerable.Range(0, 6)
+                            select Item(mechanical, $"{column + 1}{(char)('A' + row)}", MachineItemKind.Setting, $"$M{400 + column * 6 + row}")
+                                with { Minimum = -9999, Maximum = 9999, InRecipe = true, Level = 3 }).ToList();
+            const string page1 = "Recipe" + sep + "Label dispenser";
+            const string page2 = "Recipe" + sep + "Catcher device";
+            var live = items.Where(item => item.InRecipe).DistinctBy(item => item.Address).ToDictionary(item => item.Address, StringComparer.Ordinal);
+            MachineItem Kept(string group, string name, string address) =>
+                live[address] with { Group = group, Name = name, RecipeValue = true, InRecipe = false, Bar = MachineBarPlace.None, Trigger = "", Level = 3 };
+            var recipe = new List<MachineItem>
+            {
+                Item("Recipe" + sep + "Recipe list", "Recipe", MachineItemKind.Recipe, "D250")
+                    with { RecipeValue = true, Minimum = MachineRecipes.MinNumber, Maximum = MachineRecipes.MaxNumber, Level = 3 },
+                Kept(page1, "Product offset", "D164"),
+                Kept(page1, "Label offset", "D166"),
+                Kept(page1, "Motor speed", "D160"),
+                Kept(page1, "Label length", "D161"),
+                Kept(page1, "Acceleration", "D134"),
+                Kept(page1, "Next cycle delay", "D168"),
+                Kept(page1, "Reject delay on", "D170"),
+                Kept(page1, "Reject delay off", "D172"),
+                Kept(page1, "Camera delay on", "D174"),
+                Kept(page2, "Appc vertical position", "D262"),
+                Kept(page2, "Appc horizontal position", "D272"),
+                Kept(page2, "Centering horizontal position", "D282"),
+                Kept(page2, "Weight target", "D234"),
+                Kept(page2, "Weight offset", "D232"),
+                Kept(page2, "Weight detection time", "D238"),
+                Kept(page2, "Cylinder delay off", "D239"),
+            };
+            var after = items.FindLastIndex(item => MachineProfile.TabOf(item.Group) == "Setting 2") + 1;
+            items.InsertRange(after, [.. setting3, .. recipe]);
         }
 
         return items.Select(item => item.Writes && levels.TryGetValue(item.Address, out var level) ? item with { Level = level } : item).ToList();
     }
 
-    // The HMI's recipe screens: LABEL DISPENSER (product offset, motor speed, label length, acceleration, next cycle
-    // delay, reject delays, camera delay) and CATCHER DEVICE (the three axis positions, the weight settings).
+    // The HMI's recipe screens: LABEL DISPENSER (product offset, label offset, motor speed, label length, acceleration,
+    // next cycle delay, reject delays, camera delay) and CATCHER DEVICE (the three axis positions, the weight settings).
     // A property, not a field: the profiles above are built before the fields below them are set.
     private static HashSet<string> RecipeFields => new(StringComparer.Ordinal)
     {
-        "D164", "D160", "D161", "D134", "D168", "D170", "D172", "D174", "D262", "D272", "D282", "D234", "D232", "D238", "D239",
+        "D164", "D166", "D160", "D161", "D134", "D168", "D170", "D172", "D174", "D262", "D272", "D282", "D234", "D232", "D238", "D239",
     };
 
     /// <summary>
     /// A profile's recipes before any were saved: FUKA without HMI starts with recipe 1 "FUKA" holding the HMI's default
-    /// values (its start-up macro: 20 m/min, 100 mm labels, 0.030 s acceleration; the rest 0), to be replaced by COPY at
-    /// the machine. Other profiles start with none.
+    /// values (its start-up macro: 1 mm label offset, 20 m/min, 100 mm labels, 0.030 s acceleration; the rest 0, the
+    /// MECHANICAL SETTINGS of Setting 3 too), to be replaced by COPY at the machine. Other profiles start with none.
     /// </summary>
     public static IReadOnlyList<MachineRecipeEntry> Recipes(MachineProfile profile)
     {
@@ -988,6 +1053,7 @@ public static class BuiltInProfiles
 
         var values = MachineRecipes.Fields(profile).ToDictionary(MachineRecipes.Key, field => field.Address switch
         {
+            "D166" => 1.0,
             "D160" => 20.0,
             "D161" => 100.0,
             "D134" => 0.03,

@@ -107,6 +107,8 @@ public sealed class MachineView : UserControl
         AutoSize = true, Anchor = AnchorStyles.Left, Font = Theme.Body(13f, FontStyle.Bold), UseMnemonic = false, Margin = new Padding(0, 4, 16, 4),
     };
     private IReadOnlyList<MachineRecipeEntry> _recipeList = [];
+    // The recipe shown on the Recipe tab (the HMI's RCPNO): at first the machine's (D250), then the one chosen in the list.
+    private int? _rcp;
     // The width the values, buttons and lamps were laid out for (see Available).
     private int _width = 1;
     private bool _relayout;
@@ -482,20 +484,11 @@ public sealed class MachineView : UserControl
             _bar.Controls.Add(button);
         }
 
-        // RECIPE, like the HMI's recipe screens, for recipes kept by Smart Track.
-        var recipe = !Editing && RecipesKept ? BarButton("RECIPE", ButtonKind.Neutral) : null;
-        if (recipe is not null)
-        {
-            recipe.Margin = new Padding(tabs ? PageKit.Px(this, 24) : 0, 0, 8, 8);
-            recipe.Click += (_, _) => OpenRecipes();
-            _bar.Controls.Add(recipe);
-        }
-
         _levelButton = null;
         if (_access is not null)
         {
             _levelButton = BarButton(LevelText(), ButtonKind.Neutral);
-            _levelButton.Margin = new Padding(tabs && recipe is null ? PageKit.Px(this, 24) : 0, 0, 8, 8);
+            _levelButton.Margin = new Padding(tabs ? PageKit.Px(this, 24) : 0, 0, 8, 8);
             _levelButton.Click += (_, _) => LevelClicked();
             _bar.Controls.Add(_levelButton);
         }
@@ -764,7 +757,14 @@ public sealed class MachineView : UserControl
 
     private void AddGroup(Section section, IReadOnlyList<MachineItem> items, int width)
     {
-        var values = items.Where(item => item.Kind is MachineItemKind.Value or MachineItemKind.Setting or MachineItemKind.Reset or MachineItemKind.Recipe).ToList();
+        // The recipe page's head (the HMI's RECIPE, RECIPE LIST, LOAD TO MAIN and COPY PARAMETER) above its values.
+        foreach (var head in items.Where(item => item.Kind == MachineItemKind.Recipe && item.RecipeValue))
+        {
+            section.Add(RecipeHead(head));
+        }
+
+        var values = items.Where(item => item.Kind is MachineItemKind.Value or MachineItemKind.Setting or MachineItemKind.Reset or MachineItemKind.Recipe
+                                         && !(item.Kind == MachineItemKind.Recipe && item.RecipeValue)).ToList();
         if (values.Count > 0)
         {
             // Like the HMI: the name (with its unit) right-aligned before its box, a button after it where it has one; in
@@ -774,7 +774,8 @@ public sealed class MachineView : UserControl
             var name = values.Max(item => TextRenderer.MeasureText(item.Unit.Length > 0 ? $"{item.Name} ({item.Unit})" : item.Name, font).Width);
             var cell = name + PageKit.Px(this, 12 + 150 + 12 + 28)
                 + (values.Any(item => item.Kind is MachineItemKind.Reset or MachineItemKind.Recipe) ? PageKit.Px(this, 100) : 0);
-            var columns = Math.Clamp(width / Math.Max(1, cell), 1, Math.Min(4, values.Count));
+            // At most five columns (the HMI's MECHANICAL SETTINGS: 1A..1F to 5A..5F).
+            var columns = Math.Clamp(width / Math.Max(1, cell), 1, Math.Min(5, values.Count));
             var rows = (values.Count + columns - 1) / columns;
             var table = new TableLayoutPanel
             {
@@ -805,18 +806,48 @@ public sealed class MachineView : UserControl
                 var box = new ValueBox(entry) { Margin = new Padding(0, 4, 12, 4) };
                 table.Controls.Add(box, first + 1, row);
                 var kept = item.Kind == MachineItemKind.Recipe && RecipesKept;
-                _renderers.Add(reading => box.Value = reading?.Of(item) is { } value ? kept ? RecipeText(value, reading, out _) : Plain(value) : "—");
-                if (entry)
+                if (item.RecipeValue)
                 {
-                    _boxes.Add(box);
-                    box.Click += async (_, _) => await ChangeAsync(item);
+                    // The value kept in the recipe shown: changed here whatever the connection, sent by LOAD TO MAIN.
+                    box.Ready = true;
+                    _renderers.Add(_ => box.Value = RecipeValueText(item));
+                    box.Click += (_, _) => EditRecipeValue(item, box);
+                }
+                else if (MachineMemory.Holds(item.Address))
+                {
+                    // Smart Track's own memory (Setting 3), like the HMI's: changed whatever the connection.
+                    box.Ready = true;
+                    _renderers.Add(reading => box.Value = reading?.Of(item) is { } value ? Plain(value) : "—");
+                    box.Click += (_, _) => Edit(item, box);
+                }
+                else
+                {
+                    _renderers.Add(reading => box.Value = reading?.Of(item) is { } value ? kept ? RecipeText(value, reading, out _) : Plain(value) : "—");
+                    if (entry)
+                    {
+                        _boxes.Add(box);
+                        box.Click += async (_, _) =>
+                        {
+                            if (kept)
+                            {
+                                ShowRecipePage();
+                            }
+                            else if (item.Kind == MachineItemKind.Recipe)
+                            {
+                                await ChangeAsync(item);
+                            }
+                            else
+                            {
+                                Edit(item, box);
+                            }
+                        };
+                    }
                 }
 
                 if (kept)
                 {
-                    // Smart Track's recipes open whatever the connection (they are changed without the machine too).
-                    var button = new DarkButton("RECIPE…", ButtonKind.Neutral, 9.5f) { AutoSize = true, TouchHeight = 36, Margin = new Padding(0, 2, 0, 2) };
-                    button.Click += (_, _) => OpenRecipes();
+                    var button = new DarkButton("RECIPE", ButtonKind.Neutral, 9.5f) { AutoSize = true, TouchHeight = 36, Margin = new Padding(0, 2, 0, 2) };
+                    button.Click += (_, _) => ShowRecipePage();
                     table.Controls.Add(button, first + 2, row);
                 }
                 else if (item.Kind is MachineItemKind.Reset or MachineItemKind.Recipe)
@@ -1292,6 +1323,12 @@ public sealed class MachineView : UserControl
             return;
         }
 
+        // The recipes go with the page to the profile of your own.
+        if (copy)
+        {
+            _recipeStore?.CopyTo(current, profile);
+        }
+
         var options = _monitor.Options;
         if (copy)
         {
@@ -1571,77 +1608,440 @@ public sealed class MachineView : UserControl
         return changed ? $"{entry.Title} · MODIFIED" : entry.Title;
     }
 
-    // RECIPE: Smart Track's recipes, on the machine's recipe; the page then shows the recipes' names again.
-    private void OpenRecipes()
+    // --- the recipe page (the HMI's RECIPE screens) ---------------------------------------------------------------
+
+    // The recipe shown on the Recipe tab: the one chosen, else the machine's (D250), else the first.
+    private MachineRecipeEntry? Selected
     {
-        if (_recipeStore is null || !RecipesKept)
+        get
         {
-            return;
+            if (_rcp is { } chosen && _recipeList.FirstOrDefault(recipe => recipe.Number == chosen) is { } entry)
+            {
+                return entry;
+            }
+
+            var loaded = MachineRecipes.NumberRow(_monitor.Profile) is { } row && _last?.Of(row)?.Number is { } number ? (int)Math.Round(number) : 0;
+            var shown = _recipeList.FirstOrDefault(recipe => recipe.Number == loaded) ?? _recipeList.FirstOrDefault();
+            _rcp = shown?.Number;
+            return shown;
         }
-
-        var profile = _monitor.Profile;
-        var row = MachineRecipes.NumberRow(profile)!;
-        var current = _last?.Of(row)?.Number is { } number ? (int?)(int)Math.Round(number) : null;
-        MachineRecipesDialog.Show(this, profile, _recipeStore, new MachineRecipesDialog.Hooks(
-            () => _last is { } last && ReferenceEquals(last.Profile, _monitor.Profile) ? last : null,
-            (owner, what) => _access is null || MachineAccessPrompt.Require(owner, _access, row.Level, what, _console, _audit),
-            owner => CanOperate(owner),
-            async recipe =>
-            {
-                var (command, problem) = MachineRecipes.Load(_monitor.Profile, recipe);
-                if (command is null)
-                {
-                    return (false, problem ?? "The recipe cannot be loaded.");
-                }
-
-                if (_sending)
-                {
-                    return (false, "Another operation is still being sent. Try again in a moment.");
-                }
-
-                await SendAsync(command, null);
-                return (_resultOk, _result);
-            },
-            fields =>
-            {
-                if (_console?.Factory is { } factory)
-                {
-                    _audit?.ReportSettingsChanged(factory.Id, "machine", fields);
-                }
-            }), current);
-        _recipeList = _recipeStore.List(_monitor.Profile);
-        Render();
     }
 
-    // Whether a value can be changed now; when not, the status line says why (a yellow box is clicked whatever the state).
-    private bool CanOperate(IWin32Window? owner = null)
+    private void ShowRecipePage()
     {
-        if (_sending)
+        if (_monitor.Profile.Items.FirstOrDefault(item => item.Kind == MachineItemKind.Recipe && item.RecipeValue) is { } head)
+        {
+            Choose(MachineProfile.TabOf(head.Group));
+        }
+    }
+
+    private string RecipeValueText(MachineItem item) =>
+        Selected is { } recipe && recipe.Values.TryGetValue(MachineRecipes.Key(item), out var value) ? Plain(new MachineItemValue(item, value, null)) : "—";
+
+    private bool Require(MachineItem item, string what) =>
+        _access is null || MachineAccessPrompt.Require(this, _access, item.Level, what, _console, _audit);
+
+    private void AuditRecipe(params string[] fields)
+    {
+        if (_console?.Factory is { } factory)
+        {
+            _audit?.ReportSettingsChanged(factory.Id, "machine", fields);
+        }
+    }
+
+    // Keeps the recipes; the page then shows them. False (and why, on the status line) when they could not be kept.
+    private bool KeepRecipes(IReadOnlyList<MachineRecipeEntry> recipes, int? show, string done, params string[] audit)
+    {
+        if (_recipeStore is null)
         {
             return false;
         }
 
-        var why = !_monitor.Options.ControlEnabled
-            ? "Operating the machine is off: turn on \"Allow operating the machine\" in Settings › Machine link."
-            : _last is null
-                ? "Not connected to the machine: a value can be changed once the page shows the machine's values."
-                  + (_error.Length > 0 ? " (" + _error + ")" : "")
-                : null;
-        if (why is null)
+        if (_recipeStore.Save(_monitor.Profile, recipes) is { } problem)
         {
-            return true;
+            ShowResult(false, problem);
+            return false;
         }
 
-        ShowResult(false, why);
-        MessageBox.Show(owner ?? this, why, "Cannot change it now", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        return false;
+        _recipeList = _recipeStore.List(_monitor.Profile);
+        _rcp = show;
+        AuditRecipe(audit);
+        ShowResult(true, done);
+        return true;
     }
 
+    // A value of the recipe shown, typed in its box: kept in the recipe at once (the machine keeps its own until LOAD TO MAIN).
+    private void EditRecipeValue(MachineItem item, ValueBox box)
+    {
+        if (Selected is not { } recipe)
+        {
+            ShowResult(false, "There is no recipe yet: NEW on the Recipe tab makes one.");
+            return;
+        }
+
+        if (!Require(item, $"Changing recipe {recipe.Title}"))
+        {
+            return;
+        }
+
+        var now = recipe.Values.TryGetValue(MachineRecipes.Key(item), out var kept)
+            ? kept.ToString("F" + Math.Clamp(item.Decimals, 0, 6).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture) : "";
+        box.Edit(now, typed =>
+        {
+            if (Number(typed) is not { } value)
+            {
+                return Task.CompletedTask;
+            }
+
+            if (MachineCommand.Set(item, value).Problem is { } problem)
+            {
+                ShowResult(false, problem);
+                return Task.CompletedTask;
+            }
+
+            // The recipe as it is now (another box may have changed it meanwhile).
+            if (_recipeList.FirstOrDefault(entry => entry.Number == recipe.Number) is not { } current)
+            {
+                return Task.CompletedTask;
+            }
+
+            var values = new Dictionary<string, double>(current.Values, StringComparer.Ordinal) { [MachineRecipes.Key(item)] = value };
+            KeepRecipes([.. _recipeList.Select(entry => entry.Number == current.Number ? entry with { Values = values } : entry)], current.Number,
+                $"Recipe {current.Title}: {item.Name} = {Plain(new MachineItemValue(item, value, null))}. LOAD TO MAIN sends it to the machine.",
+                "RecipeSaved", current.Number.ToString(CultureInfo.InvariantCulture));
+            return Task.CompletedTask;
+        });
+    }
+
+    private double? Number(string typed)
+    {
+        if (double.TryParse(typed.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && double.IsFinite(value))
+        {
+            return value;
+        }
+
+        ShowResult(false, $"\"{typed.Trim()}\" is not a number. Use a point for decimals (12.5).");
+        return null;
+    }
+
+    // The head of the recipe page: RECIPE (the recipe shown), the recipe list, and the HMI's buttons.
+    private Control RecipeHead(MachineItem head)
+    {
+        var layout = new TableLayoutPanel
+        {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, RowCount = 2, BackColor = Color.Transparent,
+            Margin = new Padding(0, 0, 0, PageKit.Px(this, 10)),
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var title = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Color.Transparent, Margin = new Padding(0, 0, 0, PageKit.Px(this, 8)) };
+        title.Controls.Add(new Label
+        {
+            AutoSize = true, Text = "RECIPE", Font = Theme.Body(12f, FontStyle.Bold), ForeColor = Theme.Ink2, Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, PageKit.Px(this, 6), PageKit.Px(this, 12), 0), UseMnemonic = false,
+        });
+        var shown = new Label { AutoSize = true, Font = Theme.Body(18f, FontStyle.Bold), ForeColor = Theme.Hex(0xFDE68A), UseMnemonic = false };
+        title.Controls.Add(shown);
+        layout.Controls.Add(title, 0, 0);
+        layout.SetColumnSpan(title, 2);
+
+        var list = new ListBox
+        {
+            BackColor = Theme.Well, ForeColor = Theme.Ink, BorderStyle = BorderStyle.FixedSingle, Font = Theme.Body(12f, FontStyle.Bold),
+            IntegralHeight = false, Width = PageKit.Px(this, 380), Height = PageKit.Px(this, 230), Margin = new Padding(0, 0, PageKit.Px(this, 16), 0),
+        };
+        layout.Controls.Add(list, 0, 1);
+        var load = new DarkButton("LOAD TO MAIN", ButtonKind.Primary, 10f) { AutoSize = true, TouchHeight = 44, Margin = new Padding(0, 0, 0, 8) };
+        var copy = new DarkButton("COPY PARAMETER", ButtonKind.Warn, 10f) { AutoSize = true, TouchHeight = 44, Margin = new Padding(0, 0, 0, 16) };
+        var add = new DarkButton("NEW", ButtonKind.Neutral, 10f) { AutoSize = true, TouchHeight = 40, Margin = new Padding(0, 0, 0, 8) };
+        var rename = new DarkButton("RENAME", ButtonKind.Neutral, 10f) { AutoSize = true, TouchHeight = 40, Margin = new Padding(0, 0, 0, 8) };
+        var delete = new DarkButton("DELETE", ButtonKind.Neutral, 10f) { AutoSize = true, TouchHeight = 40, Margin = new Padding(0, 0, 0, 8) };
+        var buttons = new FlowLayoutPanel
+        {
+            AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Color.Transparent, Margin = Padding.Empty,
+        };
+        buttons.Controls.AddRange([load, copy, add, rename, delete]);
+        // All as wide as the widest (COPY PARAMETER): a flow from top to bottom stretches anchored buttons to it.
+        foreach (var button in buttons.Controls.Cast<Control>())
+        {
+            button.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            button.Padding = new Padding(PageKit.Px(this, 18), 0, PageKit.Px(this, 18), 0);
+        }
+
+        layout.Controls.Add(buttons, 1, 1);
+
+        var filling = false;
+        list.SelectedIndexChanged += (_, _) =>
+        {
+            if (!filling && list.SelectedIndex >= 0 && list.SelectedIndex < _recipeList.Count)
+            {
+                _rcp = _recipeList[list.SelectedIndex].Number;
+                _result = "";
+                Render();
+            }
+        };
+        _renderers.Add(reading =>
+        {
+            var recipe = Selected;
+            var text = recipe?.Title ?? "none: NEW makes one";
+            if (shown.Text != text)
+            {
+                shown.Text = text;
+            }
+
+            // The list, the machine's recipe marked.
+            var loaded = MachineRecipes.NumberRow(_monitor.Profile) is { } row && reading?.Of(row)?.Number is { } number ? (int)Math.Round(number) : 0;
+            var titles = _recipeList.Select(entry => entry.Number == loaded ? $"{entry.Title}   ◀ on the machine" : entry.Title).ToList();
+            filling = true;
+            try
+            {
+                if (!list.Items.Cast<string>().SequenceEqual(titles))
+                {
+                    list.Items.Clear();
+                    list.Items.AddRange([.. titles]);
+                }
+
+                var index = recipe is null ? -1 : _recipeList.ToList().FindIndex(entry => entry.Number == recipe.Number);
+                if (list.SelectedIndex != index)
+                {
+                    list.SelectedIndex = index;
+                }
+            }
+            finally
+            {
+                filling = false;
+            }
+
+            load.Enabled = copy.Enabled = rename.Enabled = delete.Enabled = recipe is not null && !_sending;
+        });
+
+        load.Click += async (_, _) => await LoadRecipeAsync(head);
+        copy.Click += (_, _) => CopyParameter(head);
+        add.Click += (_, _) => NewRecipe(head);
+        rename.Click += (_, _) => RenameRecipe(head);
+        delete.Click += (_, _) => DeleteRecipe(head);
+        return layout;
+    }
+
+    // LOAD TO MAIN: the recipe's settings (and Setting 3) to the machine, its number to D250, then MOVE ALL, as the HMI.
+    private async Task LoadRecipeAsync(MachineItem head)
+    {
+        if (Selected is not { } recipe || !CanOperate())
+        {
+            return;
+        }
+
+        if (!Require(head, $"Loading recipe {recipe.Title}"))
+        {
+            return;
+        }
+
+        var (command, problem) = MachineRecipes.Load(_monitor.Profile, recipe);
+        if (command is null)
+        {
+            ShowResult(false, problem ?? "The recipe cannot be loaded.");
+            return;
+        }
+
+        var trigger = MachineRecipes.NumberRow(_monitor.Profile)?.Trigger ?? "";
+        var pressed = trigger.Length == 0 ? null
+            : _monitor.Profile.Items.FirstOrDefault(item => item.Kind == MachineItemKind.Button
+                                                            && string.Equals(item.Address, trigger, StringComparison.OrdinalIgnoreCase))?.Name ?? trigger;
+        await SendAsync(command, $"Load recipe {recipe.Title} to the machine?\n\nThe machine's settings and Setting 3 are replaced by the recipe's."
+            + (pressed is null ? "" : $" Then {pressed} is pressed: the axes move to the recipe's positions."));
+    }
+
+    // COPY PARAMETER: the machine's settings (and Setting 3) into the recipe shown, as the HMI.
+    private void CopyParameter(MachineItem head)
+    {
+        if (Selected is not { } recipe || !CanOperate())
+        {
+            return;
+        }
+
+        if (_last is not { } reading || MachineRecipes.Current(_monitor.Profile, reading) is not { } values)
+        {
+            ShowResult(false, "The machine's values have not all been read yet. Try again in a moment.");
+            return;
+        }
+
+        if (!Require(head, $"Changing recipe {recipe.Title}")
+            || MessageBox.Show(this, $"Overwrite recipe {recipe.Title} with the machine's current settings and Setting 3?\n\nThe values kept in the "
+                    + "recipe now are replaced. This cannot be undone.", "Copy parameter", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        {
+            return;
+        }
+
+        KeepRecipes([.. _recipeList.Select(entry => entry.Number == recipe.Number ? entry with { Values = new Dictionary<string, double>(values, StringComparer.Ordinal) } : entry)],
+            recipe.Number, $"The machine's settings were copied into recipe {recipe.Title}.", "RecipeCopied", recipe.Number.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private void NewRecipe(MachineItem head)
+    {
+        var free = Enumerable.Range(MachineRecipes.MinNumber, MachineRecipes.MaxNumber).FirstOrDefault(number => _recipeList.All(recipe => recipe.Number != number));
+        if (free == 0)
+        {
+            ShowResult(false, $"All {MachineRecipes.MaxNumber} recipe numbers are used.");
+            return;
+        }
+
+        var typed = NumberDialog.Ask(this, "New recipe", $"Number of the new recipe ({MachineRecipes.MinNumber} to {MachineRecipes.MaxNumber}).",
+            free.ToString(CultureInfo.InvariantCulture), "Next");
+        if (typed is null)
+        {
+            return;
+        }
+
+        if (!int.TryParse(typed.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var number) || MachineRecipes.NumberProblem(number) is not null)
+        {
+            ShowResult(false, $"\"{typed}\" is not a recipe number ({MachineRecipes.MinNumber} to {MachineRecipes.MaxNumber}).");
+            return;
+        }
+
+        if (_recipeList.FirstOrDefault(recipe => recipe.Number == number) is { } taken)
+        {
+            ShowResult(false, $"Recipe {number} already exists ({taken.Title}). Choose another number.");
+            return;
+        }
+
+        var name = NumberDialog.Ask(this, "New recipe", $"Name of recipe {number} (the product or the customer, at most {MachineRecipes.MaxNameLength} characters).",
+            "", "Create");
+        if (name is null)
+        {
+            return;
+        }
+
+        if (MachineRecipes.NameProblem(name) is { } problem)
+        {
+            ShowResult(false, problem);
+            return;
+        }
+
+        if (!Require(head, "Making a recipe"))
+        {
+            return;
+        }
+
+        // It starts with the values of the recipe shown (change them, or COPY PARAMETER at the machine).
+        var from = Selected;
+        var values = new Dictionary<string, double>(from?.Values ?? BuiltInProfiles.Recipes(_monitor.Profile).FirstOrDefault()?.Values
+            ?? new Dictionary<string, double>(), StringComparer.Ordinal);
+        KeepRecipes([.. _recipeList, new MachineRecipeEntry(number, name.Trim(), values)], number,
+            $"Recipe {number} · {name.Trim()} made with the values of {from?.Title ?? "the defaults"}. Change them here, or COPY PARAMETER at the machine.",
+            "RecipeAdded", number.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private void RenameRecipe(MachineItem head)
+    {
+        if (Selected is not { } recipe)
+        {
+            return;
+        }
+
+        var name = NumberDialog.Ask(this, "Rename recipe", $"New name of recipe {recipe.Number} (at most {MachineRecipes.MaxNameLength} characters).",
+            recipe.Name, "Rename");
+        if (name is null || name.Trim() == recipe.Name)
+        {
+            return;
+        }
+
+        if (MachineRecipes.NameProblem(name) is { } problem)
+        {
+            ShowResult(false, problem);
+            return;
+        }
+
+        if (!Require(head, $"Renaming recipe {recipe.Title}"))
+        {
+            return;
+        }
+
+        KeepRecipes([.. _recipeList.Select(entry => entry.Number == recipe.Number ? entry with { Name = name.Trim() } : entry)], recipe.Number,
+            $"Recipe {recipe.Number} renamed to {name.Trim()}.", "RecipeRenamed", recipe.Number.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private void DeleteRecipe(MachineItem head)
+    {
+        if (Selected is not { } recipe)
+        {
+            return;
+        }
+
+        if (!Require(head, $"Deleting recipe {recipe.Title}")
+            || MessageBox.Show(this, $"Delete recipe {recipe.Title}?\n\nIts values are lost. This cannot be undone.", "Delete recipe",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        {
+            return;
+        }
+
+        KeepRecipes([.. _recipeList.Where(entry => entry.Number != recipe.Number)], null, $"Recipe {recipe.Title} deleted.", "RecipeDeleted",
+            recipe.Number.ToString(CultureInfo.InvariantCulture));
+    }
+
+    // Why the machine cannot be changed now (operating off, not connected, sending), or null.
+    private string? Why() =>
+        _sending ? "Another operation is still being sent. Try again in a moment."
+        : !_monitor.Options.ControlEnabled ? "Operating the machine is off: turn on \"Allow operating the machine\" in Settings › Machine link."
+        : _last is null ? "Not connected to the machine: its values are changed once the page shows them. A recipe can be changed on the Recipe tab "
+                          + "now and sent with LOAD TO MAIN later." + (_error.Length > 0 ? " (" + _error + ")" : "")
+        : null;
+
+    // Whether the machine can be changed now; when not, the status line says why (no window to close).
+    private bool CanOperate()
+    {
+        if (Why() is { } why)
+        {
+            ShowResult(false, why);
+            return false;
+        }
+
+        return true;
+    }
+
+    // A box of the machine (or of Setting 3) typed in place: written when Enter is pressed.
+    private void Edit(MachineItem item, ValueBox box)
+    {
+        var local = MachineMemory.Holds(item.Address);
+        if (!local && !CanOperate())
+        {
+            return;
+        }
+
+        if (!Allowed(item))
+        {
+            return;
+        }
+
+        var now = (_last ?? MemoryReading())?.Of(item)?.Number;
+        box.Edit(now?.ToString("F" + Math.Clamp(item.Decimals, 0, 6).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture) ?? "", async typed =>
+        {
+            if (Number(typed) is not { } value)
+            {
+                return;
+            }
+
+            var (command, problem) = MachineCommand.Set(item, value);
+            if (command is null)
+            {
+                ShowResult(false, problem ?? "That value cannot be written.");
+                return;
+            }
+
+            await SendAsync(command, null);
+        });
+    }
+
+    // Setting 3 and the other $M rows while the PLC is not read.
+    private MachineReading? MemoryReading() =>
+        _monitor.Profile.Items.Any(item => MachineMemory.Holds(item.Address)) ? _monitor.ReadMemory() : null;
+
+    // A recipe number for the machine's own recipes (a profile with the HMI): asked, confirmed, then loaded.
     private async Task ChangeAsync(MachineItem item)
     {
         if (item.Kind == MachineItemKind.Recipe && RecipesKept)
         {
-            OpenRecipes();
+            ShowRecipePage();
             return;
         }
 
@@ -1701,7 +2101,9 @@ public sealed class MachineView : UserControl
 
     private async Task SendAsync(MachineCommand command, string? question)
     {
-        if (_sending || !_monitor.Options.ControlEnabled || _closing is not { } closing)
+        var local = command.PressDevice is null && command.Trigger is null && command.Writes.Count > 0
+                    && command.Writes.All(write => MachineMemory.Holds(write.Device));
+        if (_sending || (!_monitor.Options.ControlEnabled && !local) || _closing is not { } closing)
         {
             return;
         }
@@ -1828,9 +2230,11 @@ public sealed class MachineView : UserControl
 
         try
         {
+            // Not connected: Smart Track's own values (Setting 3) are still shown.
+            var reading = _last ?? MemoryReading();
             foreach (var render in _renderers)
             {
-                render(_last);
+                render(reading);
             }
         }
         finally
@@ -2133,6 +2537,66 @@ internal sealed class ValueBox : Control
 
     // The HMI's yellow digits of an entry, a little softer on this background.
     private static readonly Color EntryInk = Theme.Hex(0xFDE68A);
+
+    private TextBox? _editor;
+
+    public bool Editing => _editor is not null;
+
+    /// <summary>
+    /// Typing in the box itself, like the HMI's keypad over its entry: Enter keeps the number (<paramref name="commit"/>),
+    /// Escape or clicking elsewhere drops it.
+    /// </summary>
+    public void Edit(string text, Func<string, Task> commit)
+    {
+        if (_editor is not null || IsDisposed)
+        {
+            return;
+        }
+
+        var editor = new TextBox
+        {
+            BorderStyle = BorderStyle.None, BackColor = Theme.Hex(0xFDE68A), ForeColor = Color.Black, Font = Font, TextAlign = HorizontalAlignment.Center,
+            Text = text, MaxLength = 24,
+        };
+        var inset = PageKit.Px(this, 4);
+        editor.Bounds = new Rectangle(inset, Math.Max(0, (Height - editor.PreferredHeight) / 2), Math.Max(1, Width - 2 * inset), editor.PreferredHeight);
+        _editor = editor;
+        Controls.Add(editor);
+        editor.KeyDown += async (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                var typed = editor.Text;
+                StopEditing();
+                await commit(typed);
+            }
+            else if (e.KeyCode == Keys.Escape)
+            {
+                e.SuppressKeyPress = true;
+                StopEditing();
+            }
+        };
+        editor.LostFocus += (_, _) => StopEditing();
+        editor.Focus();
+        editor.SelectAll();
+    }
+
+    private void StopEditing()
+    {
+        if (_editor is not { } editor)
+        {
+            return;
+        }
+
+        _editor = null;
+        BeginInvoke(() =>
+        {
+            Controls.Remove(editor);
+            editor.Dispose();
+            Invalidate();
+        });
+    }
 }
 
 /// <summary>One lamp: the address, its name, on or off.</summary>

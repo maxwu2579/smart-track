@@ -24,11 +24,11 @@ public static class MachineRecipes
 
     /// <summary>The recipe fields: the profile's Setting rows marked In recipe, one per address, in the profile's order.</summary>
     public static IReadOnlyList<MachineItem> Fields(MachineProfile profile) =>
-        profile.Items.Where(item => item.InRecipe && item.Kind == MachineItemKind.Setting && MachineAddress.Parse(item.Address) is not null)
+        profile.Items.Where(item => item.InRecipe && !item.RecipeValue && item.Kind == MachineItemKind.Setting && MachineAddress.Parse(item.Address) is not null)
             .DistinctBy(item => MachineAddress.Parse(item.Address)!.Text).ToList();
 
     /// <summary>The row holding the recipe number (the profile's first Recipe row), or null.</summary>
-    public static MachineItem? NumberRow(MachineProfile profile) => profile.Items.FirstOrDefault(item => item.Kind == MachineItemKind.Recipe);
+    public static MachineItem? NumberRow(MachineProfile profile) => profile.Items.FirstOrDefault(item => item.Kind == MachineItemKind.Recipe && !item.RecipeValue);
 
     /// <summary>Whether recipes are Smart Track's (fields and a number row) rather than the HMI's (a number only).</summary>
     public static bool Kept(MachineProfile profile) => NumberRow(profile) is not null && Fields(profile).Count > 0;
@@ -162,8 +162,7 @@ public sealed class MachineRecipeStore(string directory)
                     return stored.Recipes
                         .Where(recipe => MachineRecipes.NumberProblem(recipe.Number) is null && MachineRecipes.NameProblem(recipe.Name) is null)
                         .DistinctBy(recipe => recipe.Number).OrderBy(recipe => recipe.Number)
-                        .Select(recipe => new MachineRecipeEntry(recipe.Number, recipe.Name.Trim(),
-                            new Dictionary<string, double>(recipe.Values ?? [], StringComparer.Ordinal)))
+                        .Select(recipe => new MachineRecipeEntry(recipe.Number, recipe.Name.Trim(), WithDefaults(profile, recipe.Values)))
                         .ToList();
                 }
             }
@@ -173,6 +172,36 @@ public sealed class MachineRecipeStore(string directory)
         }
 
         return BuiltInProfiles.Recipes(profile);
+    }
+
+    // A value the profile gained after the recipe was saved (FUKA without HMI: the label offset and Setting 3's
+    // MECHANICAL SETTINGS, added in 0.11.34) starts at the built-in recipe's.
+    private static Dictionary<string, double> WithDefaults(MachineProfile profile, Dictionary<string, double>? values)
+    {
+        var all = new Dictionary<string, double>(values ?? [], StringComparer.Ordinal);
+        if (BuiltInProfiles.Recipes(profile).FirstOrDefault() is { } builtIn)
+        {
+            foreach (var (key, value) in builtIn.Values)
+            {
+                all.TryAdd(key, value);
+            }
+        }
+
+        return all;
+    }
+
+    /// <summary>
+    /// A copy of a profile (Copy, or the MACHINE page saved as a profile of your own) takes the recipes of the profile it
+    /// came from, when it has none of its own yet.
+    /// </summary>
+    public void CopyTo(MachineProfile from, MachineProfile to)
+    {
+        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(to);
+        if (PathOf(to) is { } path && !File.Exists(path) && List(from) is { Count: > 0 } recipes)
+        {
+            Save(to, recipes);
+        }
     }
 
     /// <summary>Null when saved, otherwise why not.</summary>

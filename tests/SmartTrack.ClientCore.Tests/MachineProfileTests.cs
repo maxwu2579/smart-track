@@ -28,16 +28,16 @@ public sealed class MachineProfileTests
     }
 
     [Fact]
-    public void Without_the_HMI_Smart_Track_sets_the_motor_speed_and_label_length_and_the_unused_label_offset_is_gone()
+    public void Without_the_HMI_Smart_Track_sets_the_motor_speed_label_length_and_label_offset()
     {
         var profile = BuiltInProfiles.FukaNoHmi;
         Assert.Empty(profile.Problems());
-        Assert.All(profile.Items.Where(item => item.Address is "D160" or "D161"), item =>
+        Assert.All(profile.Items.Where(item => item.Address is "D160" or "D161" or "D166"), item =>
         {
             Assert.Equal(MachineItemKind.Setting, item.Kind);
             Assert.Equal(3, item.Level);
         });
-        Assert.DoesNotContain(profile.Items, item => item.Address is "D166" or "D251");
+        Assert.DoesNotContain(profile.Items, item => item.Address is "D251");
         // With the HMI they are only shown (the HMI writes its own values to D160 and D161 all the time).
         Assert.All(BuiltInProfiles.Fuka.Items.Where(item => item.Address is "D160" or "D161" or "D166"),
             item => Assert.Equal(MachineItemKind.Value, item.Kind));
@@ -312,7 +312,8 @@ public sealed class MachineRecipeTests
         var profile = BuiltInProfiles.FukaNoHmi;
         var recipe = Assert.Single(BuiltInProfiles.Recipes(profile));
         Assert.Equal("1 · FUKA", recipe.Title);
-        Assert.Equal(15, MachineRecipes.Fields(profile).Count);
+        // The HMI's two recipe screens (16 settings) and Setting 3 (30 of Smart Track's own words, $M400..$M429).
+        Assert.Equal(46, MachineRecipes.Fields(profile).Count);
         Assert.True(MachineRecipes.Kept(profile));
         Assert.False(MachineRecipes.Kept(BuiltInProfiles.Fuka));
 
@@ -330,6 +331,9 @@ public sealed class MachineRecipeTests
         Assert.Contains("D134=30", reader.Writes);
         Assert.Equal(["D250=1", "M207=1", "M207=0"], reader.Writes.TakeLast(3));
         Assert.DoesNotContain(reader.Writes, write => write.StartsWith("D150=", StringComparison.Ordinal)); // the HMI's macro overwrote the counters
+        // Setting 3 is kept by Smart Track, never sent to the PLC.
+        Assert.DoesNotContain(reader.Writes, write => write.StartsWith('$'));
+        Assert.Equal(0, monitor.Memory.Read(["$M400"])["$M400"]);
 
         // The machine as loaded: not changed; then the speed is changed on the page: MODIFIED.
         var reading = await monitor.ReadAsync(CancellationToken.None);
@@ -339,6 +343,38 @@ public sealed class MachineRecipeTests
         Assert.Equal(["D160"], MachineRecipes.Changed(profile, recipe, reading).Select(field => field.Address));
         // COPY keeps the machine's values.
         Assert.Equal(6000 * 207.4 / 3200 * 60 / 1000, MachineRecipes.Current(profile, reading)!["D160"], 3);
+    }
+
+    [Fact]
+    public async Task Setting_3_and_the_recipe_page_are_as_on_the_HMI_and_kept_by_Smart_Track()
+    {
+        var profile = BuiltInProfiles.FukaNoHmi;
+        var tabs = MachinePageLayout.Choices(profile);
+        Assert.Equal(["Setting 2", "Setting 3", "Recipe"], tabs.SkipWhile(tab => tab != "Setting 2").Take(3));
+        // MECHANICAL SETTINGS: 1A..1F in $M400..$M405, then 2A in $M406 … 5F in $M429.
+        var mechanical = profile.Items.Where(item => MachineProfile.TabOf(item.Group) == "Setting 3").ToList();
+        Assert.Equal(30, mechanical.Count);
+        Assert.Equal(("1A", "$M400"), (mechanical[0].Name, mechanical[0].Address));
+        Assert.Equal(("2A", "$M406"), (mechanical[6].Name, mechanical[6].Address));
+        Assert.Equal(("5F", "$M429"), (mechanical[29].Name, mechanical[29].Address));
+        // The recipe page: its head, then LABEL DISPENSER (9) and CATCHER DEVICE (7), the recipe's values, not read from the PLC.
+        var page = profile.Items.Where(item => MachineProfile.TabOf(item.Group) == "Recipe").ToList();
+        Assert.Equal(17, page.Count);
+        Assert.True(page.All(item => item.RecipeValue));
+        // The machine's recipe number is still the Main page's row (read from D250), not the page's head.
+        Assert.False(MachineRecipes.NumberRow(profile)!.RecipeValue);
+        Assert.Contains("D250", profile.Words());
+
+        // Setting 3 changes with operating off and nothing connected (only Smart Track's memory is written).
+        var reader = new RecordingReader();
+        using var monitor = new MachineMonitor(reader, TimeProvider.System, new MachineOptions { ControlEnabled = false }, profile);
+        var (command, _) = MachineCommand.Set(mechanical[0], 125);
+        Assert.True((await monitor.SendAsync(command!, CancellationToken.None)).Ok);
+        Assert.Empty(reader.Writes);
+        Assert.Equal(125, monitor.ReadMemory().Of(mechanical[0])!.Number);
+        // A setting of the machine still needs operating allowed.
+        var (speed, _) = MachineCommand.Set(profile.Items.First(item => item.Address == "D160" && !item.RecipeValue), 20);
+        Assert.False((await monitor.SendAsync(speed!, CancellationToken.None)).Ok);
     }
 
     [Fact]

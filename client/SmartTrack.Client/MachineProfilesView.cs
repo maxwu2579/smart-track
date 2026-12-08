@@ -42,16 +42,20 @@ public sealed class MachineProfilesView : OperatorView
     private bool _dirty;
     private bool _loading;
     private readonly MachineAccess? _access;
+    private readonly MachineRecipeStore? _recipes;
+    // The profile the unsaved one was copied from: its recipes go with the copy when it is saved.
+    private MachineProfile? _copiedFrom;
 
     // Changing the profiles is a Machine setting: SYSADMIN once SYSADMIN has a password, like the HMI's system screens.
     private bool Allowed(string what) =>
         _access is null || MachineAccessPrompt.RequireSettings(this, _access, what, _console, _audit);
 
     public MachineProfilesView(MachineMonitor monitor, MachineProfileStore store, ProductionConsole? console = null, AuditReporter? audit = null,
-        MachineAccess? access = null)
+        MachineAccess? access = null, MachineRecipeStore? recipes = null)
     {
         _monitor = monitor;
         _access = access;
+        _recipes = recipes;
         _store = store;
         _console = console;
         _audit = audit;
@@ -442,7 +446,9 @@ public sealed class MachineProfilesView : OperatorView
             return;
         }
 
+        var from = _current;
         ShowProfile(_current with { Id = MachineProfileStore.NewId(), Name = name, BuiltIn = false }, unsaved: true);
+        _copiedFrom = from;
         Say(null, "Copied. Change the rows, then Save profile.");
     }
 
@@ -554,6 +560,12 @@ public sealed class MachineProfilesView : OperatorView
         {
             Say(false, problem);
             return;
+        }
+
+        if (_copiedFrom is { } from)
+        {
+            _recipes?.CopyTo(from, profile);
+            _copiedFrom = null;
         }
 
         _current = profile;

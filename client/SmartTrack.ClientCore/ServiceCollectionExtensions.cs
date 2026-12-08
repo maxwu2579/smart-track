@@ -51,7 +51,8 @@ public static class ServiceCollectionExtensions
             var options = provider.GetRequiredService<MachineSettingsStore>().Load(provider.GetRequiredService<IOptions<MachineOptions>>().Value);
             var time = provider.GetRequiredService<TimeProvider>();
             var profile = provider.GetRequiredService<MachineProfileStore>().Find(options.ProfileId);
-            return new MachineMonitor(MachineMonitor.CreateReader(options, time), time, options, profile);
+            var directory = provider.GetRequiredService<StateDirectoryLock>().Directory;
+            return new MachineMonitor(MachineMonitor.CreateReader(options, time), time, options, profile, new MachineMemory(directory));
         });
         // The alarm history (machine-alarm-history.json), fed by every reading and, while the page is not shown, by its own.
         services.AddSingleton(provider => new MachineAlarmHistory(provider.GetRequiredService<StateDirectoryLock>().Directory));
