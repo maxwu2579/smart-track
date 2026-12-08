@@ -163,9 +163,11 @@ public partial class MainForm : Form
         BuildShell();
 
         AddPage("console", "CONSOLE", consoleView);
+        DeferredPage<MachineView>? machinePage = null;
         if (machineView is not null)
         {
-            AddPage("machine", "MACHINE", new DeferredPage<MachineView>(machineView.Create));
+            machinePage = new DeferredPage<MachineView>(machineView.Create);
+            AddPage("machine", "MACHINE", machinePage);
         }
         AddPage("profiles", "PROFILES", _profilesPage);
         AddPage("batches", "BATCHES", new DeferredPage<BatchesView>(batchesView.Create,
@@ -192,7 +194,18 @@ public partial class MainForm : Form
         }
         if (machineLinkView is not null)
         {
-            _settingsView.Add("machine-link", "MACHINE LINK", new DeferredPage<MachineLinkView>(machineLinkView.Create));
+            // The MACHINE page's layout is edited from here (the page itself is what customers see).
+            _settingsView.Add("machine-link", "MACHINE LINK", new DeferredPage<MachineLinkView>(machineLinkView.Create,
+                link => link.EditPageRequested += async (_, _) =>
+                {
+                    if (machinePage is null)
+                    {
+                        return;
+                    }
+
+                    await ShowPageAsync("machine");
+                    machinePage.Page.StartEditing();
+                }));
         }
         if (machineProfilesView is not null)
         {

@@ -28,6 +28,41 @@ public sealed class MachineProfileTests
     }
 
     [Fact]
+    public void Without_the_HMI_Smart_Track_sets_the_motor_speed_and_label_length_and_the_unused_label_offset_is_gone()
+    {
+        var profile = BuiltInProfiles.FukaNoHmi;
+        Assert.Empty(profile.Problems());
+        Assert.All(profile.Items.Where(item => item.Address is "D160" or "D161"), item =>
+        {
+            Assert.Equal(MachineItemKind.Setting, item.Kind);
+            Assert.Equal(3, item.Level);
+        });
+        Assert.DoesNotContain(profile.Items, item => item.Address is "D166" or "D251");
+        // With the HMI they are only shown (the HMI writes its own values to D160 and D161 all the time).
+        Assert.All(BuiltInProfiles.Fuka.Items.Where(item => item.Address is "D160" or "D161" or "D166"),
+            item => Assert.Equal(MachineItemKind.Value, item.Kind));
+
+        // 20 m/min as the HMI converts it ($M210 × 3200 ÷ 2074 ÷ 6 = 5143 pulses per second), 100 mm as 1543 pulses.
+        var speed = profile.Items.First(item => item.Address == "D160");
+        Assert.Equal(5143, MachineCommand.Set(speed, 20).Command!.Writes.Single().Value);
+        var length = profile.Items.First(item => item.Address == "D161");
+        Assert.Equal(1543, MachineCommand.Set(length, 100).Command!.Writes.Single().Value);
+    }
+
+    [Fact]
+    public void The_recipe_and_the_PPM_are_in_the_top_bar_and_only_numbers_can_be()
+    {
+        foreach (var profile in BuiltInProfiles.All)
+        {
+            Assert.Equal(["D250"], profile.Items.Where(item => item.Bar == MachineBarPlace.Left).Select(item => item.Address));
+            Assert.Equal(["D12"], profile.Items.Where(item => item.Bar == MachineBarPlace.Right).Select(item => item.Address));
+        }
+
+        var lamp = new MachineItem { Name = "Running", Kind = MachineItemKind.Lamp, Address = "M12", Bar = MachineBarPlace.Right };
+        Assert.Contains(MachineProfile.ItemProblems(lamp), problem => problem.Contains("top bar", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Alarms_are_the_bits_of_D100_and_D101_in_HMI_order()
     {
         var reading = MachineReading.Decode(BuiltInProfiles.Fuka, Words(BuiltInProfiles.Fuka, ("D100", 1 << 9), ("D101", 1 << 3)));
@@ -140,7 +175,7 @@ public sealed class MachineProfileTests
 
             Assert.NotNull(store.Save(BuiltInProfiles.Fuka));
             Assert.Null(store.Save(copy));
-            Assert.Equal([BuiltInProfiles.FukaId, copy.Id], store.List().Select(profile => profile.Id));
+            Assert.Equal([BuiltInProfiles.FukaId, BuiltInProfiles.FukaNoHmiId, copy.Id], store.List().Select(profile => profile.Id));
             Assert.Equal(copy.Items, store.Find(copy.Id).Items);
             Assert.Null(store.Delete(copy.Id));
             Assert.Same(BuiltInProfiles.Fuka, store.Find(copy.Id));

@@ -14,7 +14,7 @@ namespace SmartTrack.Client;
 /// SETTING, SETTING 2, ALARMS…), the chosen one takes the whole width, and a strip under the bar always shows the
 /// active alarms with the alarm group's buttons (ALARM RESET, BUZZER RESET). Each group is a
 /// section: switches and buttons on top, then values in boxes like the HMI's (a setting's box is clicked to change
-/// it, a reset has RESET), then alarms (only the active ones) and lamps. EDIT PAGE turns the page into an editor of
+/// it, a reset has RESET), then alarms (only the active ones) and lamps. Settings › Machine link turns the page into an editor of
 /// its profile: each button, box and lamp is clicked to change it or right-clicked to move or delete it, a tab is
 /// right-clicked to rename, move or delete it, + ADD ROW and + TAB add; nothing is read into or written to the PLC from
 /// it, and SAVE keeps the result (a built-in profile is saved as a copy, used from then on). Operating is possible
@@ -64,6 +64,13 @@ public sealed class MachineView : UserControl
         Dock = DockStyle.Top, AutoSize = false, WrapContents = true, BackColor = Theme.Bg, Padding = new Padding(16, 8, 12, 0),
     };
     private readonly List<(string Group, DarkButton Button, IReadOnlyList<MachineItem> Alarms)> _barButtons = [];
+    // The bar above the tabs: the rows marked Top bar, on every tab (FUKA: the recipe on the left, the speed in PPM on the
+    // right, large, where the HMI's MAIN shows it).
+    private readonly TableLayoutPanel _top = new()
+    {
+        Dock = DockStyle.Top, AutoSize = false, ColumnCount = 2, RowCount = 1, BackColor = Theme.Panel, Padding = new Padding(16, 6, 16, 6),
+        Margin = new Padding(0),
+    };
     // The alarm strip under the bar: the alarm group's buttons, then the active alarms (green "No active alarms").
     private readonly FlowLayoutPanel _strip = new()
     {
@@ -126,6 +133,7 @@ public sealed class MachineView : UserControl
 
         Controls.Add(_strip);
         Controls.Add(_bar);
+        Controls.Add(_top);
         Controls.Add(_status);
         Controls.Add(_banner);
         Controls.Add(new PageHeader("Machine", _subtitle));
@@ -162,7 +170,7 @@ public sealed class MachineView : UserControl
             _stripText.MaximumSize = text;
         }
 
-        foreach (var control in new Control[] { _banner, _status, _bar, _strip })
+        foreach (var control in new Control[] { _banner, _status, _top, _bar, _strip })
         {
             var height = control.GetPreferredSize(new Size(Math.Max(1, Width), 0)).Height;
             if (control.Height != height)
@@ -283,7 +291,7 @@ public sealed class MachineView : UserControl
 
         _noValues = new Section("Values");
         _noValues.Add(PageKit.Note(Editing ? "No rows here yet: + TAB adds a tab with its first row."
-            : "This profile has no values, switches or buttons. Add them with EDIT PAGE or in Settings › Machine profiles."));
+            : "This profile has no values, switches or buttons. Add them in Settings › Machine link (Edit the MACHINE page) or Settings › Machine profiles."));
         _noAlarms = new Section("Alarms");
         _noAlarmsNote = _noAlarms.Add(PageKit.Note("This profile lists no alarms."));
         _left = new PageColumn();
@@ -291,11 +299,13 @@ public sealed class MachineView : UserControl
         _content = new PageSplit(_left, _right, 520);
         // Every table, shown or not, innermost first; the columns and the split last.
         _tables = [.. _sections.Values.Concat([_noValues, _noAlarms]).SelectMany(Tables), .. Tables(_content)];
+        BuildTop(profile);
         BuildBar(profile);
         Arrange();
         Controls.Add(_content);
         BuildStrip(profile);
-        // Docked below the header, the banner, the status line, the group bar and the alarm strip.
+        // Docked below the header, the banner, the status line, the top bar, the group bar and the alarm strip.
+        _top.BringToFront();
         _bar.BringToFront();
         _strip.BringToFront();
         _content.BringToFront();
@@ -304,8 +314,67 @@ public sealed class MachineView : UserControl
         ResumeLayout(true);
     }
 
+    // The top bar: the profile's Top bar rows, Left ones on the left, Right ones on the right in large digits. Hidden
+    // while editing and for a profile without such rows.
+    private void BuildTop(MachineProfile profile)
+    {
+        foreach (var control in _top.Controls.Cast<Control>().ToList())
+        {
+            control.Dispose();
+        }
+
+        _top.Controls.Clear();
+        _top.ColumnStyles.Clear();
+        _top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _top.RowStyles.Clear();
+        _top.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var left = profile.Items.Where(item => item.Bar == MachineBarPlace.Left && !item.IsBit).ToList();
+        var right = profile.Items.Where(item => item.Bar == MachineBarPlace.Right && !item.IsBit).ToList();
+        _top.Visible = !Editing && (left.Count > 0 || right.Count > 0);
+        if (!Editing)
+        {
+            _top.Controls.Add(TopValues(left, large: false), 0, 0);
+            _top.Controls.Add(TopValues(right, large: true), 1, 0);
+        }
+    }
+
+    private FlowLayoutPanel TopValues(IReadOnlyList<MachineItem> items, bool large)
+    {
+        var flow = new FlowLayoutPanel
+        {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, BackColor = Theme.Panel, Margin = new Padding(0),
+            Anchor = large ? AnchorStyles.Right : AnchorStyles.Left,
+        };
+        foreach (var item in items)
+        {
+            flow.Controls.Add(new Label
+            {
+                AutoSize = true, Text = item.Name.ToUpperInvariant(), Font = Theme.Body(large ? 12f : 11f, FontStyle.Bold), ForeColor = Theme.Ink2,
+                Anchor = AnchorStyles.Left, Margin = new Padding(large ? PageKit.Px(this, 24) : 0, 0, PageKit.Px(this, 8), 0), UseMnemonic = false,
+            });
+            var value = new Label
+            {
+                AutoSize = true, Text = "—", Font = Theme.Body(large ? 24f : 16f, FontStyle.Bold), ForeColor = Theme.InfoText,
+                Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, PageKit.Px(this, 20), 0), UseMnemonic = false,
+            };
+            flow.Controls.Add(value);
+            _renderers.Add(reading =>
+            {
+                var text = reading?.Of(item)?.Text ?? "—";
+                if (value.Text != text)
+                {
+                    value.Text = text;
+                }
+            });
+        }
+
+        return flow;
+    }
+
     // The group bar: each group the profile shows apart from its alarm groups, then All (with fewer than two groups,
-    // none), then EDIT PAGE, or while editing + TAB, SAVE and CANCEL. Hidden when there is nothing to show.
+    // none), then LOGIN / LOGOUT, or while editing + TAB, + PANEL, SAVE and CANCEL (editing is started from Settings ›
+    // Machine link: this page is the one shown to customers). Hidden when there is nothing to show.
     private void BuildBar(MachineProfile profile)
     {
         foreach (var control in _bar.Controls.Cast<Control>().ToList())
@@ -350,17 +419,8 @@ public sealed class MachineView : UserControl
             _bar.Controls.Add(_levelButton);
         }
 
-        if (!Editable)
+        if (!Editable || !Editing)
         {
-            return;
-        }
-
-        if (!Editing)
-        {
-            var edit = BarButton("EDIT PAGE", ButtonKind.Neutral);
-            edit.Margin = new Padding(tabs && _levelButton is null ? PageKit.Px(this, 24) : 0, 0, 8, 8);
-            edit.Click += (_, _) => StartEditing();
-            _bar.Controls.Add(edit);
             return;
         }
 
@@ -383,9 +443,10 @@ public sealed class MachineView : UserControl
     };
 
     private string LevelText() => _access is null ? ""
-        : $"PASSWORD · {MachineLevels.Name(_access.Level)}";
+        : _access.Level > MachineLevels.Lowest ? $"{MachineLevels.Name(_access.Level)} · LOGOUT" : "LOGIN";
 
-    // The Password screen, like the HMI's: the level now, ENTER / CHANGE PASSWORD, LOW SECURITY, what each level unlocks.
+    // LOGIN asks for a password (the level is the one the password belongs to); LOGOUT goes back to USER1 at once.
+    // With no password set yet, the Password screen (levels, CHANGE PASSWORD) opens instead.
     private void LevelClicked()
     {
         if (_access is null)
@@ -393,7 +454,23 @@ public sealed class MachineView : UserControl
             return;
         }
 
-        MachinePasswordScreen.Show(this, _access, Shown, _console, _audit);
+        if (_access.Level > MachineLevels.Lowest)
+        {
+            _access.Lock();
+            ShowResult(true, "Logged out: back to USER1.");
+            return;
+        }
+
+        if (_access.Passwords.Levels().Count == 0)
+        {
+            MachinePasswordScreen.Show(this, _access, Shown, _console, _audit);
+        }
+        else if (MachineAccessPrompt.Unlock(this, _access, "Enter your password to log in. The password decides the level.", _console, _audit))
+        {
+            ShowResult(true, $"Logged in: {MachineLevels.Name(_access.Level)}. Logged out after {MachineAccess.IdleLimit.TotalMinutes:0} minutes "
+                + "without an operation, or with LOGOUT.");
+        }
+
         Render();
     }
 
@@ -904,8 +981,14 @@ public sealed class MachineView : UserControl
         return menu;
     }
 
-    private void StartEditing()
+    /// <summary>Settings › Machine link's "Edit the MACHINE page": the page becomes its profile's editor (SYSADMIN).</summary>
+    public void StartEditing()
     {
+        if (Editing)
+        {
+            return;
+        }
+
         // Changing the page is a Machine setting: SYSADMIN, like the HMI's system screens.
         if (_access is not null && !MachineAccessPrompt.RequireSettings(this, _access, "Changing the page", _console, _audit))
         {
@@ -1377,9 +1460,33 @@ public sealed class MachineView : UserControl
 
     // --- operations -----------------------------------------------------------------------------------------------
 
+    // Whether a value can be changed now; when not, the status line says why (a yellow box is clicked whatever the state).
+    private bool CanOperate()
+    {
+        if (_sending)
+        {
+            return false;
+        }
+
+        var why = !_monitor.Options.ControlEnabled
+            ? "Operating the machine is off: turn on \"Allow operating the machine\" in Settings › Machine link."
+            : _last is null
+                ? "Not connected to the machine: a value can be changed once the page shows the machine's values."
+                  + (_error.Length > 0 ? " (" + _error + ")" : "")
+                : null;
+        if (why is null)
+        {
+            return true;
+        }
+
+        ShowResult(false, why);
+        MessageBox.Show(this, why, "Cannot change it now", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        return false;
+    }
+
     private async Task ChangeAsync(MachineItem item)
     {
-        if (!Allowed(item))
+        if (!CanOperate() || !Allowed(item))
         {
             return;
         }
@@ -1584,7 +1691,7 @@ public sealed class MachineView : UserControl
                 level.Text = text;
             }
 
-            var kind = _access?.Level > MachineLevels.Lowest ? ButtonKind.Primary : ButtonKind.Neutral;
+            var kind = _access?.Level > MachineLevels.Lowest ? ButtonKind.Start : ButtonKind.Primary;
             if (level.Kind != kind)
             {
                 level.Kind = kind;
@@ -1747,7 +1854,7 @@ internal sealed class ValueBox : Control
         set
         {
             _always = value;
-            Cursor = value || (_entry && _ready) ? Cursors.Hand : Cursors.Default;
+            Cursor = value || _entry ? Cursors.Hand : Cursors.Default;
         }
     }
 
@@ -1764,7 +1871,7 @@ internal sealed class ValueBox : Control
             }
 
             _ready = value;
-            Cursor = _always || (_entry && value) ? Cursors.Hand : Cursors.Default;
+            Cursor = _always || _entry ? Cursors.Hand : Cursors.Default;
             Invalidate();
         }
     }
@@ -1800,7 +1907,8 @@ internal sealed class ValueBox : Control
 
     protected override void OnClick(EventArgs e)
     {
-        if (_always || (_entry && _ready))
+        // An entry is clicked even when it cannot be changed now: the page then says why (not connected, operating off).
+        if (_always || _entry)
         {
             base.OnClick(e);
         }
@@ -1853,7 +1961,8 @@ internal sealed class ValueBox : Control
             e.Graphics.DrawRectangle(pen, half, half, Width - width, Height - width);
         }
 
-        var ink = _value == "—" ? Theme.Ink3 : _entry ? (live ? EntryInk : Theme.Ink2) : Theme.InfoText;
+        // As the HMI: yellow digits can be changed, blue ones are only shown.
+        var ink = _value == "—" ? Theme.Ink3 : _entry ? EntryInk : Theme.InfoText;
         TextRenderer.DrawText(e.Graphics, _value, Font, ClientRectangle, ink,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
     }

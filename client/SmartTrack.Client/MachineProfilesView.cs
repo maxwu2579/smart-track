@@ -167,7 +167,7 @@ public sealed class MachineProfilesView : OperatorView
             Choice("Type", 60, ["", .. Enum.GetNames<MachineDataType>()]), Text("Scale", 45), Text("Decimals", 45), Text("Unit", 40),
             Text("Texts", 160), Text("Minimum", 50), Text("Maximum", 50),
             new DataGridViewCheckBoxColumn { Name = "Confirm", HeaderText = "Confirm", FillWeight = 45 }, Text("Trigger", 50), Text("Status", 50),
-            Choice("Level", 70, [.. MachineLevels.Names]));
+            Choice("Level", 70, [.. MachineLevels.Names]), Choice("Top bar", 50, ["", nameof(MachineBarPlace.Left), nameof(MachineBarPlace.Right)]));
     }
 
     private void ShowProfile(MachineProfile profile, bool unsaved)
@@ -184,7 +184,8 @@ public sealed class MachineProfilesView : OperatorView
                     item.IsBit ? "" : item.Scale.ToString("R", CultureInfo.InvariantCulture),
                     item.IsBit ? "" : item.Decimals.ToString(CultureInfo.InvariantCulture), item.Unit, item.Texts,
                     item.Minimum?.ToString("R", CultureInfo.InvariantCulture) ?? "", item.Maximum?.ToString("R", CultureInfo.InvariantCulture) ?? "",
-                    item.Confirm, item.Trigger, item.Status, MachineLevels.Name(item.Level));
+                    item.Confirm, item.Trigger, item.Status, MachineLevels.Name(item.Level),
+                    item.Bar == MachineBarPlace.None ? "" : item.Bar.ToString());
             }
 
             _grid.ReadOnly = profile.BuiltIn;
@@ -310,6 +311,7 @@ public sealed class MachineProfilesView : OperatorView
                 Scale = Number("Scale") ?? 1, Decimals = (int)Math.Round(Number("Decimals") ?? 0), Unit = Cell("Unit"), Texts = Cell("Texts"),
                 Minimum = Number("Minimum"), Maximum = Number("Maximum"), Confirm = row.Cells["Confirm"].Value is true,
                 Trigger = Cell("Trigger").ToUpperInvariant(), Status = Cell("Status").ToUpperInvariant(), Level = MachineLevels.Parse(Cell("Level")) ?? MachineLevels.Lowest,
+                Bar = Enum.TryParse<MachineBarPlace>(Cell("Top bar"), out var bar) ? bar : MachineBarPlace.None,
             };
             problems.AddRange(MachineProfile.ItemProblems(item).Select(problem => $"{line}: {problem}"));
             items.Add(item);

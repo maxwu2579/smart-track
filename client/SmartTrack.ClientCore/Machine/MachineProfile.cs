@@ -41,6 +41,18 @@ public enum MachineItemKind
     Hold,
 }
 
+/// <summary>Where a number is shown besides its group: in the bar above the tabs, on every tab (left or right).</summary>
+public enum MachineBarPlace
+{
+    None,
+
+    /// <summary>On the left of the top bar (FUKA: the recipe).</summary>
+    Left,
+
+    /// <summary>On the right of the top bar, large (FUKA: the speed in PPM, as the HMI's MAIN shows it top right).</summary>
+    Right,
+}
+
 /// <summary>How a D register's number is stored.</summary>
 public enum MachineDataType
 {
@@ -89,6 +101,9 @@ public sealed record MachineItem
     /// the HMI element's level.
     /// </summary>
     public int Level { get; init; }
+
+    /// <summary>Also shown in the bar above the tabs, on every tab (a number only); None: only in its group.</summary>
+    public MachineBarPlace Bar { get; init; }
 
     [JsonIgnore]
     public bool IsBit => Kind is MachineItemKind.Switch or MachineItemKind.Button or MachineItemKind.Hold or MachineItemKind.Alarm or MachineItemKind.Lamp;
@@ -237,6 +252,11 @@ public sealed record MachineProfile
             {
                 yield return $"the status \"{item.Status}\" must be a bit: M50, X10, Y5, SM400 or D100.3.";
             }
+        }
+
+        if (item.Bar != MachineBarPlace.None && (item.IsBit || !Enum.IsDefined(item.Bar)))
+        {
+            yield return "only a number (Value, Setting, Reset, Recipe) is shown in the top bar.";
         }
 
         if (item.Texts.Length > 0 && ParseTexts(item.Texts) is null)
@@ -666,31 +686,52 @@ public static class BuiltInProfiles
     public static MachineProfile Fuka { get; } = new()
     {
         Id = FukaId,
-        Name = "FUKA MC3 labeller (built in)",
+        Name = "FUKA MC3 labeller, with HMI (built in)",
         BuiltIn = true,
-        Items = BuildFuka(),
+        Items = BuildFuka(hmi: true),
     };
 
-    public static IReadOnlyList<MachineProfile> All { get; } = [Fuka];
+    public const string FukaNoHmiId = "builtin-fuka-mc3-nohmi";
 
-    private static List<MachineItem> BuildFuka()
+    /// <summary>
+    /// The FUKA MC3 labeller run from Smart Track alone, without its HMI. Nothing then writes D160 and D161 but
+    /// Smart Track, so the motor speed (m/min) and the label length (mm) are settings here, converted with the HMI's
+    /// default roller (207.4 mm, 3200 pulses per turn). The label offset is left out: the HMI wrote it to D166, which
+    /// the PLC program never reads. The HMI's recipe row (D251 and M231, loaded by the HMI's macro) is left out too.
+    /// </summary>
+    public static MachineProfile FukaNoHmi { get; } = new()
+    {
+        Id = FukaNoHmiId,
+        Name = "FUKA MC3 labeller, no HMI (built in)",
+        BuiltIn = true,
+        Items = BuildFuka(hmi: false),
+    };
+
+    public static IReadOnlyList<MachineProfile> All { get; } = [Fuka, FukaNoHmi];
+
+    private static List<MachineItem> BuildFuka(bool hmi)
     {
         // Encoder pulses (X0) to mm, as the HMI shows D164, D170 and D174.
         const double encoderMm = 0.0558;
         // Dispenser roller (the HMI's defaults): 207.4 mm per 3200 pulses; D160 is pulses per second.
         const double rollerMm = 207.4 / 3200;
         const string sep = MachineProfile.PanelSeparator;
-        MachineItem Recipe(string group) => Item(group, "Recipe no.", MachineItemKind.Value, "D250");
+        MachineItem Recipe(string group) => Item(group, "Recipe no.", MachineItemKind.Value, "D250") with { Bar = MachineBarPlace.Left };
         MachineItem Dispense(string group) => Item(group, "DISPENSE", MachineItemKind.Button, "M410") with { Confirm = true };
         MachineItem Label(string group) => Item(group, "LABEL", MachineItemKind.Switch, "M400") with { Confirm = true };
         MachineItem ProductOffset(string group) =>
             Item(group, "Product offset", MachineItemKind.Setting, "D164") with { Scale = encoderMm, Decimals = 1, Unit = "mm", Minimum = 0, Maximum = 1000 };
         MachineItem LabelOffset(string group) =>
             Item(group, "Label offset, set on HMI", MachineItemKind.Value, "D166") with { Scale = rollerMm, Decimals = 1, Unit = "mm" };
-        MachineItem MotorSpeed(string group) =>
-            Item(group, "Motor speed, set on HMI", MachineItemKind.Value, "D160") with { Scale = rollerMm * 60 / 1000, Decimals = 1, Unit = "m/min" };
-        MachineItem LabelLength(string group, string name) =>
-            Item(group, name, MachineItemKind.Value, "D161") with { Scale = rollerMm, Decimals = 1, Unit = "mm" };
+        // With the HMI: shown only (the HMI writes its own values to D160 and D161 all the time). Without: changed here.
+        // D160 is 16-bit pulses per second: at most 32767, about 127 m/min; D161 at most about 2123 mm.
+        MachineItem MotorSpeed(string group) => hmi
+            ? Item(group, "Motor speed, set on HMI", MachineItemKind.Value, "D160") with { Scale = rollerMm * 60 / 1000, Decimals = 1, Unit = "m/min" }
+            : Item(group, "Motor speed", MachineItemKind.Setting, "D160")
+                with { Scale = rollerMm * 60 / 1000, Decimals = 2, Unit = "m/min", Minimum = 0, Maximum = 100, Level = 3 };
+        MachineItem LabelLength(string group, string name) => hmi
+            ? Item(group, name + ", set on HMI", MachineItemKind.Value, "D161") with { Scale = rollerMm, Decimals = 1, Unit = "mm" }
+            : Item(group, name, MachineItemKind.Setting, "D161") with { Scale = rollerMm, Decimals = 1, Unit = "mm", Minimum = 0, Maximum = 2000, Level = 3 };
 
         // MAIN (HMI screen 1): MAIN MENU with the recipe, counters and offsets, AUTO AXIS beside it, the switches under them.
         const string mainMenu = "Main" + sep + "Main menu";
@@ -706,7 +747,8 @@ public static class BuiltInProfiles
             Item(mainMenu, "Label counter", MachineItemKind.Reset, "D132") with { Type = MachineDataType.Int32, Confirm = true },
             ProductOffset(mainMenu),
             LabelOffset(mainMenu),
-            Item(mainMenu, "Speed", MachineItemKind.Value, "D12") with { Unit = "PPM" },
+            // Products per minute (PLC step 402: 6000 ÷ the cycle time D10), top right on the HMI's MAIN: on every tab here.
+            Item(mainMenu, "Speed", MachineItemKind.Value, "D12") with { Unit = "PPM", Bar = MachineBarPlace.Right },
             // NG Function: on a camera NG, reject the product (M420 off) or stop the machine (on; PLC step 343).
             Item(mainMenu, "NG function", MachineItemKind.Switch, "M420") with { Confirm = true, Texts = "0=Reject product;1=Stop machine" },
             Item(mainMenu, "Running", MachineItemKind.Lamp, "M12"),
@@ -738,7 +780,7 @@ public static class BuiltInProfiles
             ProductOffset(dispense),
             LabelOffset(dispense),
             MotorSpeed(dispense),
-            LabelLength(dispense, "Label length, set on HMI"),
+            LabelLength(dispense, "Label length"),
             Item(dispense, "Acceleration", MachineItemKind.Setting, "D134") with { Scale = 0.001, Decimals = 3, Unit = "s", Minimum = 0, Maximum = 10 },
             Item(dispense, "Next cycle delay", MachineItemKind.Setting, "D168") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 100 },
             Item(reject, "Reject delay on", MachineItemKind.Setting, "D170") with { Scale = encoderMm, Decimals = 1, Unit = "mm", Minimum = 0, Maximum = 1000 },
@@ -859,7 +901,7 @@ public static class BuiltInProfiles
         items.Add(Item(system, "Camera delay off", MachineItemKind.Setting, "D355") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 600 });
         items.Add(LabelOffset(roller));
         items.Add(MotorSpeed(roller));
-        items.Add(LabelLength(roller, "Max label length, set on HMI"));
+        items.Add(LabelLength(roller, "Max label length"));
         // DISPENSER ROLLER SETTING's "Weight Adjust": the load cell's factor (PLC step 1031, D227 = input × D400).
         items.Add(Item(roller, "Weight adjust", MachineItemKind.Setting, "D400") with { Type = MachineDataType.Float, Decimals = 0, Minimum = 0, Maximum = 200 });
 
@@ -890,6 +932,12 @@ public static class BuiltInProfiles
             ["D140"] = 5, ["D142"] = 5, ["D200"] = 5, ["D202"] = 5, ["D204"] = 5,
             ["D150"] = 7, ["D152"] = 7, ["D190"] = 7, ["D192"] = 7, ["D355"] = 7, ["D400"] = 7,
         };
+        // Without the HMI: no label offset (D166 is not read by the PLC) and no HMI recipe row.
+        if (!hmi)
+        {
+            items.RemoveAll(item => item.Address is "D166" or "D251");
+        }
+
         return items.Select(item => item.Writes && levels.TryGetValue(item.Address, out var level) ? item with { Level = level } : item).ToList();
     }
 

@@ -6,8 +6,8 @@ using SmartTrack.ClientCore.Production;
 namespace SmartTrack.Client;
 
 /// <summary>
-/// The Machine page's Password screen, like the HMI's (screen 211): the level now, ENTER PASSWORD, CHANGE PASSWORD and
-/// LOW SECURITY (back to USER1), then the levels 0 >> USER1 … 7 >> SYSADMIN, each with whether it has a password and what
+/// The Machine page's Password screen, like the HMI's (screen 211): the level now, LOGIN, CHANGE PASSWORD and
+/// LOGOUT (back to USER1), then the levels 0 >> USER1 … 7 >> SYSADMIN, each with whether it has a password and what
 /// it unlocks in the profile shown (the rows needing exactly that level; a level also unlocks those below it).
 /// </summary>
 internal sealed class MachinePasswordScreen : Form
@@ -41,9 +41,9 @@ internal sealed class MachinePasswordScreen : Form
         ShowInTaskbar = false;
         Font = Theme.Body(10f);
 
-        var enter = new DarkButton("ENTER PASSWORD", ButtonKind.Primary) { AutoSize = true, TouchHeight = 44 };
+        var enter = new DarkButton("LOGIN", ButtonKind.Primary) { AutoSize = true, TouchHeight = 44 };
         var change = new DarkButton("CHANGE PASSWORD", ButtonKind.Neutral) { AutoSize = true, TouchHeight = 44 };
-        var low = new DarkButton("LOW SECURITY", ButtonKind.Neutral) { AutoSize = true, TouchHeight = 44 };
+        var low = new DarkButton("LOGOUT", ButtonKind.Neutral) { AutoSize = true, TouchHeight = 44 };
         var close = new DarkButton("Close", ButtonKind.Neutral) { AutoSize = true, TouchHeight = 44, DialogResult = DialogResult.Cancel };
         enter.Click += (_, _) => EnterPassword();
         change.Click += (_, _) => Change();
@@ -68,7 +68,7 @@ internal sealed class MachinePasswordScreen : Form
         {
             AutoSize = true, ForeColor = Theme.Ink3, UseMnemonic = false, MaximumSize = new Size(Px(1000), 0),
             Text = $"A password unlocks its level and the ones below it. Back to USER1 after {MachineAccess.IdleLimit.TotalMinutes:0} minutes "
-                + "without an operation, or with LOW SECURITY. A function above the level asks for a password when it is used.",
+                + "without an operation, or with LOGOUT. A function above the level asks for a password when it is used.",
         });
         layout.Controls.Add(PageKit.Buttons(enter, change, low, close));
         layout.Controls.Add(_message);
@@ -116,7 +116,7 @@ internal sealed class MachinePasswordScreen : Form
                 .Select(group => $"{group.Key}: {string.Join(", ", group.Select(item => item.Name))}"));
             if (level == MachineLevels.Top)
             {
-                unlocks = (rows.Count == 0 ? "" : unlocks + "\n") + "Settings › Machine link, Machine profiles, EDIT PAGE, the passwords.";
+                unlocks = (rows.Count == 0 ? "" : unlocks + "\n") + "Settings › Machine link, Machine profiles, editing the MACHINE page, the passwords.";
             }
 
             var password = level == MachineLevels.Lowest ? "none needed" : set.Contains(level) ? "set" : "not set";
@@ -157,9 +157,9 @@ internal sealed class MachinePasswordScreen : Form
             return;
         }
 
-        if (MachineAccessPrompt.Unlock(this, _access, "Enter a password to unlock its level.", _console, _audit))
+        if (MachineAccessPrompt.Unlock(this, _access, "Enter your password to log in. The password decides the level.", _console, _audit))
         {
-            Say(true, $"Unlocked: {MachineLevels.Name(_access.Level)}.");
+            Say(true, $"Logged in: {MachineLevels.Name(_access.Level)}.");
         }
     }
 

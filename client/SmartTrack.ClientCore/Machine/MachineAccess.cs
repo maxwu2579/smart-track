@@ -7,7 +7,7 @@ namespace SmartTrack.ClientCore.Machine;
 /// <summary>
 /// The password levels of the Machine page, as on the machine's Delta HMI (its Password screen): 0 USER1 (no password)
 /// up to 7 SYSADMIN. A row of a machine profile needs its <see cref="MachineItem.Level"/> to be operated; changing the
-/// Machine settings (Machine link, Machine profiles, EDIT PAGE) needs SYSADMIN, like the HMI's system screens.
+/// Machine settings (Machine link, Machine profiles, editing the MACHINE page) needs SYSADMIN, like the HMI's system screens.
 /// </summary>
 public static class MachineLevels
 {
@@ -243,7 +243,7 @@ public sealed class MachineAccess(MachinePasswordStore passwords, TimeProvider t
     public bool Allows(int level) => level <= MachineLevels.Lowest || Level >= level;
 
     /// <summary>
-    /// The Machine settings (Machine link, Machine profiles, EDIT PAGE, the passwords) may be changed: SYSADMIN, or anyone
+    /// The Machine settings (Machine link, Machine profiles, editing the MACHINE page, the passwords) may be changed: SYSADMIN, or anyone
     /// while SYSADMIN has no password (so that one can be set).
     /// </summary>
     public bool AllowsSettings => !passwords.IsSet(MachineLevels.Top) || Level >= MachineLevels.Top;
@@ -301,7 +301,7 @@ public sealed class MachineAccess(MachinePasswordStore passwords, TimeProvider t
         }
 
         Changed?.Invoke(this, EventArgs.Empty);
-        return (level, $"Unlocked: {MachineLevels.Name(level.Value)}.");
+        return (level, $"Logged in: {MachineLevels.Name(level.Value)}.");
     }
 
     public void Lock()

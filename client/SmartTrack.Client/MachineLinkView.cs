@@ -59,9 +59,13 @@ public sealed class MachineLinkView : OperatorView
     private readonly TextBox _passwordAgain = NewBox();
     private readonly Button _setPassword = NewButton("Set password");
     private readonly Button _removePassword = NewButton("Remove password");
-    private readonly Button _lock = NewButton("Lock");
+    private readonly Button _lock = NewButton("Log out");
+    private readonly Button _editPage = NewButton("Edit the MACHINE page");
     private readonly Label _passwordResult = NewText("", 900, bold: true);
     private bool _busy;
+
+    /// <summary>"Edit the MACHINE page" was pressed: the main window shows the Machine page as its profile's editor.</summary>
+    public event EventHandler? EditPageRequested;
 
     public MachineLinkView(MachineMonitor monitor, MachineSettingsStore store, MachineProfileStore profiles, ProductionConsole? console = null,
         AuditReporter? audit = null, MachineAccess? access = null)
@@ -99,6 +103,13 @@ public sealed class MachineLinkView : OperatorView
         link.Add(_result);
         link.Add(PageKit.Note("Test connection only reads."));
 
+        // The page's layout is changed here, not on the MACHINE page itself: that page is the one customers see.
+        var page = left.Add(new Section("Layout of the MACHINE page"));
+        page.Add(PageKit.Note("Opens the MACHINE page as the editor of the profile in use: tabs, panels, buttons, boxes and lamps are "
+            + "added, moved, changed or deleted there, then SAVE or CANCEL. Nothing is written to the PLC while editing. Needs SYSADMIN."));
+        page.Add(PageKit.Buttons(_editPage)).WrapContents = false;
+        _editPage.Click += (_, _) => EditPageRequested?.Invoke(this, EventArgs.Empty);
+
         var probe = left.Add(new Section("Read / write test"));
         probe.Add(PageKit.Note("Read any address with the saved connection: D100 (register), D100.3 (bit 3 of D100), M12, X10, Y5. "
             + "Write a number to a D register or 0 / 1 to an M bit, or Press an M bit (1, held 0.3 s, then 0). Writing needs "
@@ -114,10 +125,11 @@ public sealed class MachineLinkView : OperatorView
         {
             var passwords = right.Add(new Section("Passwords (levels as on the HMI)"));
             passwords.Add(_passwordState);
-            passwords.Add(PageKit.Note("Like the HMI's Password screen: each row of the MACHINE page needs a level (EDIT PAGE shows it); a "
-                + "row above the unlocked level asks for a password. USER1 needs none. One password per level: it unlocks that level and "
-                + "the ones below. Locked again after 30 minutes without an operation, or with LOCK. Set SYSADMIN first: from then on this "
-                + "page, Machine profiles and EDIT PAGE need SYSADMIN, and a password is changed by its level or a higher one (a "
+            passwords.Add(PageKit.Note("Like the HMI's Password screen: each row of the MACHINE page needs a level (the page's editor shows "
+                + "it); a row above the logged-in level asks for a password. USER1 needs none. One password per level: LOGIN on the MACHINE "
+                + "page with it gives that level and the ones below. Logged out after 30 minutes without an operation, or with LOGOUT. Set "
+                + "SYSADMIN first: from then on this page, Machine profiles and editing the MACHINE page need SYSADMIN, and a password is "
+                + "changed by its level or a higher one (a "
                 + "SUPERVISOR changes the SUPERVISOR, USER3 and USER2 passwords). Forgotten passwords: delete "
                 + "machine-passwords.json in the client state folder."));
             for (var level = MachineLevels.Lowest + 1; level <= MachineLevels.Top; level++)
@@ -139,7 +151,7 @@ public sealed class MachineLinkView : OperatorView
             _lock.Click += (_, _) =>
             {
                 access.Lock();
-                Password(true, "Locked: back to USER1.");
+                Password(true, "Logged out: back to USER1.");
             };
             access.Changed += AccessChanged;
         }
@@ -198,7 +210,7 @@ public sealed class MachineLinkView : OperatorView
         }
 
         var set = _access.Passwords.Levels();
-        _passwordState.Text = $"Unlocked now: {MachineLevels.Name(_access.Level)}. Passwords set: "
+        _passwordState.Text = $"Logged in now: {MachineLevels.Name(_access.Level)}. Passwords set: "
             + (set.Count == 0 ? "none (only USER1 rows can be operated)." : string.Join(", ", set.Select(MachineLevels.Name)) + ".")
             + (_access.SettingsProtected ? "" : " SYSADMIN has no password: these settings are open to everyone.");
         _passwordState.ForeColor = _access.SettingsProtected ? Theme.GoodText : Theme.WarnText;

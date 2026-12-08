@@ -51,7 +51,7 @@ internal static class MachineAccessPrompt
         var problem = "";
         while (true)
         {
-            var typed = Ask(owner, "Enter password", message, problem);
+            var typed = Ask(owner, "Login", message, problem);
             if (typed is null)
             {
                 return false;
@@ -133,7 +133,7 @@ internal static class MachineAccessPrompt
     }
 
     /// <summary>A password typed in a masked box, or null when cancelled.</summary>
-    public static string? Ask(IWin32Window owner, string title, string message, string problem = "", string okText = "Unlock")
+    public static string? Ask(IWin32Window owner, string title, string message, string problem = "", string okText = "Login")
     {
         using var form = new Form
         {
