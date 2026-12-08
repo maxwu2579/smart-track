@@ -1114,6 +1114,26 @@ public sealed class MachineView : UserControl
                     await SendAsync(MachineCommand.Press(item), item.Confirm ? $"Press {item.Title}?" : null);
                 }
             };
+            if (item.Status.Length > 0)
+            {
+                // As on the HMI: HOME turns into HOMING... (green) while the PLC does it.
+                _renderers.Add(reading =>
+                {
+                    var on = reading?.Of(item)?.On == true;
+                    var text = on ? item.TextMap.GetValueOrDefault(1, item.Name) : item.TextMap.GetValueOrDefault(0, item.Name);
+                    if (button.Text != text)
+                    {
+                        button.Text = text;
+                    }
+
+                    var kind = on ? ButtonKind.Start : ButtonKind.Neutral;
+                    if (button.Kind != kind)
+                    {
+                        button.Kind = kind;
+                    }
+                });
+            }
+
             return button;
         }
 

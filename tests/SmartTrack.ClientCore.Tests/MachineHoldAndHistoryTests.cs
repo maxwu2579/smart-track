@@ -139,6 +139,20 @@ public sealed class MachineHoldAndHistoryTests : IDisposable
         Assert.Empty(BuiltInProfiles.Fuka.Problems());
     }
 
+    [Fact]
+    public void A_button_shows_its_status_bit_as_the_HMI_does()
+    {
+        var home = BuiltInProfiles.Fuka.Items.First(item => item.Name == "HOME" && item.Address == "M200");
+        Assert.Equal("M50", home.Status);
+        var profile = new MachineProfile { Name = "t", Items = [home] };
+        Assert.Contains("M48", profile.Words());
+        Assert.True(MachineReading.Decode(profile, new Dictionary<string, short> { ["M48"] = 1 << 2, ["M192"] = 0 }).Of(home)!.On);
+        Assert.False(MachineReading.Decode(profile, new Dictionary<string, short> { ["M48"] = 0, ["M192"] = 1 << 8 }).Of(home)!.On);
+        Assert.NotEmpty(MachineProfile.ItemProblems(home with { Status = "D50" }));
+        Assert.NotEmpty(MachineProfile.ItemProblems(Jog with { Status = "M50" }));
+        Assert.Equal(6, BuiltInProfiles.Fuka.Items.Count(item => item.Status.Length > 0 && MachineProfile.TabOf(item.Group) == "Auto axis") - 2);
+    }
+
     private static readonly MachineItem Low = new() { Name = "Top Label Low Alarm", Kind = MachineItemKind.Alarm, Address = "D100.9" };
     private static readonly MachineItem Stop = new() { Name = "Emergency Stop", Kind = MachineItemKind.Alarm, Address = "D100.6" };
     private static readonly MachineProfile Alarms = new() { Name = "t", Items = [Low, Stop, Jog] };

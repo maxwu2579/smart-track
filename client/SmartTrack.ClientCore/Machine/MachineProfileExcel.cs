@@ -12,7 +12,7 @@ namespace SmartTrack.ClientCore.Machine;
 public static class MachineProfileExcel
 {
     public static readonly IReadOnlyList<string> Columns =
-        ["Group", "Name", "Kind", "Address", "Type", "Scale", "Decimals", "Unit", "Texts", "Minimum", "Maximum", "Confirm", "Trigger", "Level"];
+        ["Group", "Name", "Kind", "Address", "Type", "Scale", "Decimals", "Unit", "Texts", "Minimum", "Maximum", "Confirm", "Trigger", "Level", "Status"];
 
     private static readonly XNamespace Main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     private static readonly XNamespace Rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -40,6 +40,8 @@ public static class MachineProfileExcel
         ("Minimum / Maximum", "Allowed range of a Setting, in shown units. Empty: no limit beyond the register."),
         ("Confirm", "Yes: Smart Track asks before doing it (Setting, Reset, Switch, Button, Recipe). A Hold always asks once before jogging."),
         ("Trigger", "For a Setting or a Recipe: an M bit pressed after the value is written (FUKA: Recipe D251, Trigger M231). Empty: none."),
+        ("Status", "For a Button: a bit read to show what the press started, like an HMI button reading another bit than it writes "
+            + "(FUKA: HOME presses M200 and shows HOMING... while M50 is on; Texts 1=HOMING...). Empty: none."),
         ("Level", "The password level needed to operate it, as on the HMI: USER1 (empty: no password), USER2, USER3, SUPERVISOR, ENGINEER, "
             + "ADMIN, DEVICE, SYSADMIN (or 0..7). The passwords are set in Settings › Machine link."),
     ];
@@ -67,7 +69,7 @@ public static class MachineProfileExcel
     [
         item.Group, item.Name, item.Kind.ToString(), item.Address, item.IsBit ? "" : item.Type.ToString(),
         item.IsBit ? null : item.Scale, item.IsBit ? null : item.Decimals, item.Unit, item.Texts, item.Minimum, item.Maximum,
-        item.Confirm ? "Yes" : "No", item.Trigger, MachineLevels.Name(item.Level),
+        item.Confirm ? "Yes" : "No", item.Trigger, MachineLevels.Name(item.Level), item.Status,
     ];
 
     private static List<IReadOnlyList<object?>> HelpRows()
@@ -238,7 +240,7 @@ public static class MachineProfileExcel
             {
                 Group = Cell("Group"), Name = Cell("Name"), Kind = kind, Address = Cell("Address").ToUpperInvariant(), Type = type,
                 Scale = Number("Scale") ?? 1, Decimals = (int)Math.Round(Number("Decimals") ?? 0), Unit = Cell("Unit"), Texts = Cell("Texts"),
-                Minimum = Number("Minimum"), Maximum = Number("Maximum"), Confirm = confirm, Trigger = Cell("Trigger").ToUpperInvariant(),
+                Minimum = Number("Minimum"), Maximum = Number("Maximum"), Confirm = confirm, Trigger = Cell("Trigger").ToUpperInvariant(), Status = Cell("Status").ToUpperInvariant(),
                 Level = level,
             };
             problems.AddRange(MachineProfile.ItemProblems(item).Select(problem => $"{line}: {problem}"));

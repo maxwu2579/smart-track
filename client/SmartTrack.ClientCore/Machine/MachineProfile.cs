@@ -78,6 +78,13 @@ public sealed record MachineItem
     public string Trigger { get; init; } = "";
 
     /// <summary>
+    /// For a Button: a bit read to show what the press started, like an HMI button that reads another bit than it
+    /// writes (FUKA: HOME writes M200 and shows "HOMING..." while M50 is on). While it is on, the button is green and
+    /// shows its text for 1 (<see cref="Texts"/> "1=HOMING..."). Empty: none.
+    /// </summary>
+    public string Status { get; init; } = "";
+
+    /// <summary>
     /// The password level needed to operate the row (<see cref="MachineLevels"/>: 0 USER1, no password … 7 SYSADMIN), as
     /// the HMI element's level.
     /// </summary>
@@ -220,6 +227,18 @@ public sealed record MachineProfile
             yield return "the unit must be at most 16 visible characters.";
         }
 
+        if (item.Status.Length > 0)
+        {
+            if (item.Kind != MachineItemKind.Button)
+            {
+                yield return "only a Button has a status bit.";
+            }
+            else if (MachineAddress.Parse(item.Status) is not { } status || status.IsWord)
+            {
+                yield return $"the status \"{item.Status}\" must be a bit: M50, X10, Y5, SM400 or D100.3.";
+            }
+        }
+
         if (item.Texts.Length > 0 && ParseTexts(item.Texts) is null)
         {
             yield return "texts must look like 0=Off;1=On (a whole number, =, a text; separated by ;).";
@@ -295,6 +314,11 @@ public sealed record MachineProfile
 
         foreach (var item in Items)
         {
+            if (item.Kind == MachineItemKind.Button && MachineAddress.Parse(item.Status) is { IsWord: false } status)
+            {
+                Add(status.Bit is not null ? status.WordName : status.BlockName);
+            }
+
             if (MachineAddress.Parse(item.Address) is not { } address)
             {
                 continue;
@@ -461,6 +485,12 @@ public sealed record MachineReading(MachineProfile Profile, IReadOnlyList<Machin
 
             if (item.IsBit)
             {
+                // A button with a status bit shows that bit (HOMING...), not the bit it presses.
+                if (item.Kind == MachineItemKind.Button && MachineAddress.Parse(item.Status) is { IsWord: false } status)
+                {
+                    address = status;
+                }
+
                 var word = address.Bit is not null ? Word(address.WordName) : Word(address.BlockName);
                 values.Add(new(item, null, (word & (1 << address.BitInWord)) != 0));
                 continue;
@@ -660,8 +690,9 @@ public static class BuiltInProfiles
             Item("Main", "BTJD FORCED", MachineItemKind.Switch, "M414") with { Confirm = true },
             Item("Main", "NG function", MachineItemKind.Switch, "M420") with { Confirm = true, Texts = "0=Reject product;1=Stop machine" },
             // HOME ALL / MOVE ALL: rising edge of M208 / M207 (PLC steps 953 and 974), while the machine is OK.
-            Item("Main", "HOME ALL", MachineItemKind.Button, "M208") with { Confirm = true },
-            Item("Main", "MOVE ALL", MachineItemKind.Button, "M207") with { Confirm = true },
+            // The HMI buttons show HOMING... / MOVING... while the PLC does it (M70 / M71).
+            Item("Main", "HOME ALL", MachineItemKind.Button, "M208") with { Confirm = true, Status = "M70", Texts = "1=HOMING..." },
+            Item("Main", "MOVE ALL", MachineItemKind.Button, "M207") with { Confirm = true, Status = "M71", Texts = "1=MOVING..." },
             Item("Main", "Recipe no.", MachineItemKind.Value, "D250"),
             // Auto load Recipe (PLC step 1004): D251 differs from D250 and M231 rises, so M230 is set; the HMI's macro then
             // loads recipe D251 from its own recipe table, moves the axes and sets D250.
@@ -680,6 +711,8 @@ public static class BuiltInProfiles
             Item("Setting", "Product offset", MachineItemKind.Setting, "D164") with { Scale = encoderMm, Decimals = 1, Unit = "mm", Minimum = 0, Maximum = 1000 },
             Item("Setting", "Motor speed, set on HMI", MachineItemKind.Value, "D160") with { Scale = rollerMm * 60 / 1000, Decimals = 1, Unit = "m/min" },
             Item("Setting", "Label length, set on HMI", MachineItemKind.Value, "D161") with { Scale = rollerMm, Decimals = 1, Unit = "mm" },
+            // HMI SystemSetting2 shows it beside the Label Offset entry: the offset the recipe sent to the PLC (D160..D169 block).
+            Item("Setting", "Label offset, set on HMI", MachineItemKind.Value, "D166") with { Scale = rollerMm, Decimals = 1, Unit = "mm" },
             Item("Setting", "Acceleration", MachineItemKind.Setting, "D134") with { Scale = 0.001, Decimals = 3, Unit = "s", Minimum = 0, Maximum = 10 },
             Item("Setting", "Next cycle delay", MachineItemKind.Setting, "D168") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 100 },
             Item("Setting", "Reject delay on", MachineItemKind.Setting, "D170") with { Scale = encoderMm, Decimals = 1, Unit = "mm", Minimum = 0, Maximum = 1000 },
@@ -721,25 +754,27 @@ public static class BuiltInProfiles
                 with { Type = MachineDataType.Int32, Scale = axisMm, Decimals = 2, Unit = unit, Minimum = 0, Maximum = maximum };
         const string axisStates = "0=Axis position reached;1=Axis homed;2=Axis homing;3=Axis moving to position;4=Axis jogging;5=Axis stopped;"
             + "6=Axis moving to offset;7=Axis offset reached";
-        items.Add(Item("Auto axis", "HOME ALL", MachineItemKind.Button, "M208") with { Confirm = true });
-        items.Add(Item("Auto axis", "MOVE ALL", MachineItemKind.Button, "M207") with { Confirm = true });
+        items.Add(Item("Auto axis", "HOME ALL", MachineItemKind.Button, "M208") with { Confirm = true, Status = "M70", Texts = "1=HOMING..." });
+        items.Add(Item("Auto axis", "MOVE ALL", MachineItemKind.Button, "M207") with { Confirm = true, Status = "M71", Texts = "1=MOVING..." });
         // "SAVE AXIS TO RECIPE" (PLC step 941): copies the three positions into the move distances (D262, D272, D282);
         // the recipe itself is then saved on the HMI.
         items.Add(Item("Auto axis", "SAVE AXIS TO RECIPE", MachineItemKind.Button, "M206") with { Confirm = true });
         items.Add(Axis("Auto axis", "HOMING SPEED", "D266", 10, "mm/s"));
         items.Add(Axis("Auto axis", "JOG SPEED", "D268", 10, "mm/s"));
         (string Panel, int Position, int State, string Home, string Move, string Toward, string TowardBit, string Away, string AwayBit,
-            int Speed, int Distance, string Sensor, string Limit)[] axes =
+            int Speed, int Distance, string Sensor, string Limit, string Homing, string Moving)[] axes =
         [
-            ("Vertical Axis", 20, 45, "M200", "M202", "Jog Up", "M61", "Jog Down", "M60", 260, 262, "X14", "M30"),
-            ("Horizontal Axis", 30, 46, "M201", "M203", "Jog Back", "M63", "Jog Front", "M62", 270, 272, "X15", "M31"),
-            ("Centering Horizontal Axis", 50, 47, "M205", "M204", "Jog Open", "M65", "Jog Close", "M64", 280, 282, "X16", "M32"),
+            ("Vertical Axis", 20, 45, "M200", "M202", "Jog Up", "M61", "Jog Down", "M60", 260, 262, "X14", "M30", "M50", "M55"),
+            ("Horizontal Axis", 30, 46, "M201", "M203", "Jog Back", "M63", "Jog Front", "M62", 270, 272, "X15", "M31", "M51", "M56"),
+            ("Centering Horizontal Axis", 50, 47, "M205", "M204", "Jog Open", "M65", "Jog Close", "M64", 280, 282, "X16", "M32", "M52", "M57"),
         ];
         foreach (var axis in axes)
         {
             var group = "Auto axis" + MachineProfile.PanelSeparator + axis.Panel;
-            items.Add(Item(group, "HOME", MachineItemKind.Button, axis.Home) with { Confirm = true });
-            items.Add(Item(group, "MOVE TO POS.", MachineItemKind.Button, axis.Move) with { Confirm = true });
+            // HOMING... / MOVING... while the PLC does it, as the HMI buttons (they read M50..M52 / M55..M57).
+            items.Add(Item(group, "HOME", MachineItemKind.Button, axis.Home) with { Confirm = true, Status = axis.Homing, Texts = "1=HOMING..." });
+            items.Add(Item(group, "MOVE TO POS.", MachineItemKind.Button, axis.Move)
+                with { Confirm = true, Status = axis.Moving, Texts = "1=MOVING..." });
             items.Add(Item(group, axis.Toward, MachineItemKind.Hold, axis.TowardBit));
             items.Add(Item(group, axis.Away, MachineItemKind.Hold, axis.AwayBit));
             items.Add(Item(group, "State", MachineItemKind.Value, $"D{axis.State}") with { Texts = axisStates });

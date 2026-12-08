@@ -38,6 +38,7 @@ internal sealed class MachineItemDialog : Form
     private readonly TextBox _maximum = Box();
     private readonly TextBox _texts = Box();
     private readonly TextBox _trigger = Box();
+    private readonly TextBox _status = Box();
     private readonly DarkCombo _level = new();
     private readonly CheckBox _confirm = new()
     {
@@ -100,6 +101,7 @@ internal sealed class MachineItemDialog : Form
         _maximum.Text = item.Maximum?.ToString("0.##########", CultureInfo.InvariantCulture) ?? "";
         _texts.Text = item.Texts;
         _trigger.Text = item.Trigger;
+        _status.Text = item.Status;
         _confirm.Checked = item.Confirm;
         foreach (var (name, index) in MachineLevels.Names.Select((name, index) => (name, index)))
         {
@@ -118,7 +120,8 @@ internal sealed class MachineItemDialog : Form
         static bool Always(MachineItemKind kind) => true;
         static bool Number(MachineItemKind kind) => kind is not (MachineItemKind.Switch or MachineItemKind.Button or MachineItemKind.Hold or MachineItemKind.Alarm or MachineItemKind.Lamp);
         static bool Bounded(MachineItemKind kind) => kind is MachineItemKind.Setting or MachineItemKind.Recipe;
-        static bool Named(MachineItemKind kind) => kind is MachineItemKind.Value or MachineItemKind.Switch;
+        static bool Named(MachineItemKind kind) => kind is MachineItemKind.Value or MachineItemKind.Switch or MachineItemKind.Button;
+        static bool Pressed(MachineItemKind kind) => kind == MachineItemKind.Button;
         Field(layout, 0, 0, "Tab", _group, Always);
         Field(layout, 0, 2, "Name", _name, Always);
         Field(layout, 1, 0, "Kind", _kind, Always, span: 3);
@@ -147,31 +150,38 @@ internal sealed class MachineItemDialog : Form
         layout.SetColumnSpan(triggerHelp, 2);
         _fields.Add((triggerHelp, kind => Bounded(kind) || Named(kind)));
         static bool Operated(MachineItemKind kind) => kind is not (MachineItemKind.Alarm or MachineItemKind.Lamp or MachineItemKind.Value);
-        Field(layout, 9, 0, "Level", _level, Operated);
+        Field(layout, 9, 0, "Status", _status, Pressed);
+        var statusHelp = Note();
+        statusHelp.MaximumSize = new Size(Px(420), 0);
+        statusHelp.Text = "Bit read to show what the press started (FUKA HOME: M50, with Texts 1=HOMING...). Empty: none.";
+        layout.Controls.Add(statusHelp, 2, 9);
+        layout.SetColumnSpan(statusHelp, 2);
+        _fields.Add((statusHelp, Pressed));
+        Field(layout, 10, 0, "Level", _level, Operated);
         var levelHelp = Note();
         levelHelp.MaximumSize = new Size(Px(420), 0);
         levelHelp.Text = "Password level needed to operate it, as the HMI element's level. Passwords: Settings › Machine link.";
-        layout.Controls.Add(levelHelp, 2, 9);
+        layout.Controls.Add(levelHelp, 2, 10);
         layout.SetColumnSpan(levelHelp, 2);
         _fields.Add((levelHelp, Operated));
-        layout.Controls.Add(_confirm, 1, 10);
+        layout.Controls.Add(_confirm, 1, 11);
         layout.SetColumnSpan(_confirm, 3);
         _fields.Add((_confirm, Operated));
-        layout.Controls.Add(_problems, 1, 11);
+        layout.Controls.Add(_problems, 1, 12);
         layout.SetColumnSpan(_problems, 3);
 
         var ok = new DarkButton("Apply", ButtonKind.Primary) { AutoSize = true };
         var cancel = new DarkButton("Cancel", ButtonKind.Neutral) { AutoSize = true, DialogResult = DialogResult.Cancel };
         ok.Click += (_, _) => Apply();
         var buttons = PageKit.Buttons(ok, cancel);
-        layout.Controls.Add(buttons, 1, 12);
+        layout.Controls.Add(buttons, 1, 13);
         layout.SetColumnSpan(buttons, 3);
         var after = new Label
         {
             AutoSize = true, MaximumSize = new Size(Px(900), 0), ForeColor = Theme.Ink3, Font = Theme.Body(9.5f), Margin = new Padding(0, 8, 0, 0),
             Text = "The change is kept on this page until you press SAVE; nothing is written to the PLC while editing.", UseMnemonic = false,
         };
-        layout.Controls.Add(after, 1, 13);
+        layout.Controls.Add(after, 1, 14);
         layout.SetColumnSpan(after, 3);
         Controls.Add(layout);
         AcceptButton = ok;
@@ -275,7 +285,8 @@ internal sealed class MachineItemDialog : Form
             Unit = number ? _unit.Text.Trim() : "",
             Minimum = bounded ? Read(_minimum, "Minimum", optional: true) : null,
             Maximum = bounded ? Read(_maximum, "Maximum", optional: true) : null,
-            Texts = kind is MachineItemKind.Value or MachineItemKind.Switch ? _texts.Text.Trim() : "",
+            Texts = kind is MachineItemKind.Value or MachineItemKind.Switch or MachineItemKind.Button ? _texts.Text.Trim() : "",
+            Status = kind == MachineItemKind.Button ? _status.Text.Trim().ToUpperInvariant() : "",
             Trigger = bounded ? _trigger.Text.Trim().ToUpperInvariant() : "",
             Confirm = kind is not (MachineItemKind.Alarm or MachineItemKind.Lamp or MachineItemKind.Value) && _confirm.Checked,
             Level = kind is MachineItemKind.Alarm or MachineItemKind.Lamp or MachineItemKind.Value ? 0 : Math.Max(0, _level.SelectedIndex),
