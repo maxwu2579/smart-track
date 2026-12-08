@@ -306,6 +306,87 @@ public sealed class MachineRecipeTests
         Assert.Equal(["D251=7", "M231=1", "M231=0"], reader.Writes);
     }
 
+    [Fact]
+    public async Task Smart_Tracks_recipe_writes_every_value_and_the_number_then_presses_MOVE_ALL()
+    {
+        var profile = BuiltInProfiles.FukaNoHmi;
+        var recipe = Assert.Single(BuiltInProfiles.Recipes(profile));
+        Assert.Equal("1 · FUKA", recipe.Title);
+        Assert.Equal(15, MachineRecipes.Fields(profile).Count);
+        Assert.True(MachineRecipes.Kept(profile));
+        Assert.False(MachineRecipes.Kept(BuiltInProfiles.Fuka));
+
+        var reader = new RecordingReader();
+        using var monitor = new MachineMonitor(reader, TimeProvider.System, Options(), profile);
+        var (command, problem) = MachineRecipes.Load(profile, recipe);
+        Assert.Null(problem);
+
+        var result = await monitor.SendAsync(command!, CancellationToken.None);
+
+        Assert.True(result.Ok, result.Message);
+        // Motor speed 20 m/min and label length 100 mm in pulses, acceleration 30 ms, then the number, then MOVE ALL.
+        Assert.Contains("D160=5143", reader.Writes);
+        Assert.Contains("D161=1543", reader.Writes);
+        Assert.Contains("D134=30", reader.Writes);
+        Assert.Equal(["D250=1", "M207=1", "M207=0"], reader.Writes.TakeLast(3));
+        Assert.DoesNotContain(reader.Writes, write => write.StartsWith("D150=", StringComparison.Ordinal)); // the HMI's macro overwrote the counters
+
+        // The machine as loaded: not changed; then the speed is changed on the page: MODIFIED.
+        var reading = await monitor.ReadAsync(CancellationToken.None);
+        Assert.Empty(MachineRecipes.Changed(profile, recipe, reading));
+        await reader.WriteAsync([("D160", 6000)], CancellationToken.None);
+        reading = await monitor.ReadAsync(CancellationToken.None);
+        Assert.Equal(["D160"], MachineRecipes.Changed(profile, recipe, reading).Select(field => field.Address));
+        // COPY keeps the machine's values.
+        Assert.Equal(6000 * 207.4 / 3200 * 60 / 1000, MachineRecipes.Current(profile, reading)!["D160"], 3);
+    }
+
+    [Fact]
+    public void A_missing_value_or_number_is_refused_and_the_product_loads_its_recipe_from_the_list()
+    {
+        var profile = BuiltInProfiles.FukaNoHmi;
+        var recipe = BuiltInProfiles.Recipes(profile)[0];
+        var partial = recipe with { Values = recipe.Values.Where(pair => pair.Key != "D161").ToDictionary() };
+        Assert.Contains("Label length", MachineRecipes.Load(profile, partial).Problem, StringComparison.Ordinal);
+
+        var offer = MachineRecipe.For(Options(), profile, Product, [Detail("MachineRecipe", "1")], [recipe]);
+        Assert.Equal("M207", offer.Command!.Trigger);
+        Assert.Contains("no recipe 2", MachineRecipe.For(Options(), profile, Product, [Detail("MachineRecipe", "2")], [recipe]).Message,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Recipes_are_kept_per_profile_and_a_profile_without_a_file_starts_with_its_built_in_ones()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"machine-recipes-{Guid.NewGuid():N}");
+        try
+        {
+            var store = new MachineRecipeStore(folder);
+            var profile = BuiltInProfiles.FukaNoHmi;
+            Assert.Equal(["1 · FUKA"], store.List(profile).Select(recipe => recipe.Title));
+            Assert.Empty(store.List(BuiltInProfiles.Fuka));
+
+            var second = new MachineRecipeEntry(2, "FUKA changed", new Dictionary<string, double> { ["D160"] = 25 });
+            Assert.Null(store.Save(profile, [.. store.List(profile), second]));
+            Assert.Equal(["1 · FUKA", "2 · FUKA changed"], store.List(profile).Select(recipe => recipe.Title));
+            Assert.Equal(25, store.List(profile)[1].Values["D160"]);
+
+            Assert.NotNull(store.Save(profile, [second, second]));
+            Assert.NotNull(store.Save(profile, [second with { Number = 0 }]));
+            Assert.NotNull(store.Save(profile, [second with { Name = " " }]));
+            // Every recipe deleted: none, not the built-in one again.
+            Assert.Null(store.Save(profile, []));
+            Assert.Empty(store.List(profile));
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+    }
+
     private sealed class RecordingReader : IMachineWordReader
     {
         private readonly Dictionary<string, short> _words = new(StringComparer.Ordinal);

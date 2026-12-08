@@ -46,6 +46,11 @@ internal sealed class MachineItemDialog : Form
         Text = "Ask before doing it (switch, button, reset, setting)", AutoSize = true, ForeColor = Theme.Ink, Font = Theme.Body(10f),
         Margin = new Padding(0, 6, 0, 6), UseMnemonic = false,
     };
+    private readonly CheckBox _inRecipe = new()
+    {
+        Text = "Kept in Smart Track's recipes (a machine without HMI)", AutoSize = true, ForeColor = Theme.Ink, Font = Theme.Body(10f),
+        Margin = new Padding(0, 6, 0, 6), UseMnemonic = false,
+    };
     private readonly Label _problems = new()
     {
         AutoSize = true, ForeColor = Theme.BadText, Font = Theme.Body(10f), Margin = new Padding(0, 6, 0, 6), UseMnemonic = false, Visible = false,
@@ -104,6 +109,7 @@ internal sealed class MachineItemDialog : Form
         _trigger.Text = item.Trigger;
         _status.Text = item.Status;
         _confirm.Checked = item.Confirm;
+        _inRecipe.Checked = item.InRecipe;
         foreach (var (name, index) in MachineLevels.Names.Select((name, index) => (name, index)))
         {
             _level.Items.Add($"{index} {name}{(index == 0 ? " (no password)" : "")}");
@@ -177,21 +183,24 @@ internal sealed class MachineItemDialog : Form
         layout.Controls.Add(_confirm, 1, 12);
         layout.SetColumnSpan(_confirm, 3);
         _fields.Add((_confirm, Operated));
-        layout.Controls.Add(_problems, 1, 13);
+        layout.Controls.Add(_inRecipe, 1, 13);
+        layout.SetColumnSpan(_inRecipe, 3);
+        _fields.Add((_inRecipe, kind => kind == MachineItemKind.Setting));
+        layout.Controls.Add(_problems, 1, 14);
         layout.SetColumnSpan(_problems, 3);
 
         var ok = new DarkButton("Apply", ButtonKind.Primary) { AutoSize = true };
         var cancel = new DarkButton("Cancel", ButtonKind.Neutral) { AutoSize = true, DialogResult = DialogResult.Cancel };
         ok.Click += (_, _) => Apply();
         var buttons = PageKit.Buttons(ok, cancel);
-        layout.Controls.Add(buttons, 1, 14);
+        layout.Controls.Add(buttons, 1, 15);
         layout.SetColumnSpan(buttons, 3);
         var after = new Label
         {
             AutoSize = true, MaximumSize = new Size(Px(900), 0), ForeColor = Theme.Ink3, Font = Theme.Body(9.5f), Margin = new Padding(0, 8, 0, 0),
             Text = "The change is kept on this page until you press SAVE; nothing is written to the PLC while editing.", UseMnemonic = false,
         };
-        layout.Controls.Add(after, 1, 15);
+        layout.Controls.Add(after, 1, 16);
         layout.SetColumnSpan(after, 3);
         Controls.Add(layout);
         AcceptButton = ok;
@@ -301,6 +310,7 @@ internal sealed class MachineItemDialog : Form
             Confirm = kind is not (MachineItemKind.Alarm or MachineItemKind.Lamp or MachineItemKind.Value) && _confirm.Checked,
             Level = kind is MachineItemKind.Alarm or MachineItemKind.Lamp or MachineItemKind.Value ? 0 : Math.Max(0, _level.SelectedIndex),
             Bar = number ? (MachineBarPlace)Math.Max(0, _bar.SelectedIndex) : MachineBarPlace.None,
+            InRecipe = kind == MachineItemKind.Setting && _inRecipe.Checked,
         };
         problems.AddRange(MachineProfile.ItemProblems(item).Select(problem => char.ToUpperInvariant(problem[0]) + problem[1..]));
         if (problems.Count > 0)

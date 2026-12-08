@@ -13,7 +13,12 @@ public static class MachineRecipe
     /// <summary>The outcome: <see cref="Command"/> to offer, or <see cref="Message"/> saying why not (null: say nothing).</summary>
     public sealed record Offer(MachineCommand? Command, long? Recipe, string? Message);
 
-    public static Offer For(MachineOptions options, MachineProfile profile, ProductResponse product, IEnumerable<CustomFieldResponse> fields)
+    /// <summary>
+    /// The offer for <paramref name="product"/>. A profile keeping its recipes in Smart Track (<see cref="MachineRecipes.Kept"/>)
+    /// loads the recipe of that number from <paramref name="recipes"/>; otherwise only the number is written, for the HMI.
+    /// </summary>
+    public static Offer For(MachineOptions options, MachineProfile profile, ProductResponse product, IEnumerable<CustomFieldResponse> fields,
+        IReadOnlyList<MachineRecipeEntry>? recipes = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(profile);
@@ -46,6 +51,18 @@ public static class MachineRecipe
         if (!long.TryParse(detail.Value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var recipe))
         {
             return new(null, null, $"Product {product.Code}'s {options.RecipeDetail} is \"{detail.Value}\", not a recipe number: the machine recipe was not changed.");
+        }
+
+        if (MachineRecipes.Kept(profile))
+        {
+            if (recipe is < MachineRecipes.MinNumber or > MachineRecipes.MaxNumber
+                || recipes?.FirstOrDefault(entry => entry.Number == recipe) is not { } entry)
+            {
+                return new(null, recipe, $"Machine recipe {recipe} not loaded: there is no recipe {recipe} in Smart Track (RECIPE on the MACHINE page).");
+            }
+
+            var (load, loadProblem) = MachineRecipes.Load(profile, entry);
+            return load is null ? new(null, recipe, $"Machine recipe {recipe} not loaded: {loadProblem}") : new(load, recipe, null);
         }
 
         var (command, problem) = MachineCommand.Set(row, recipe);

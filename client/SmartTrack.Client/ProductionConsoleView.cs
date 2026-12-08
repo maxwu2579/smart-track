@@ -29,6 +29,7 @@ public sealed class ProductionConsoleView : OperatorView
     private readonly ProductionConsole _console;
     private readonly AuditReporter? _audit;
     private readonly SmartTrack.ClientCore.Machine.MachineMonitor? _machine;
+    private readonly SmartTrack.ClientCore.Machine.MachineRecipeStore? _recipes;
     private bool _offeringRecipe;
     private readonly SapApiClient? _sap;
     private long _sapGeneration;
@@ -211,8 +212,10 @@ public sealed class ProductionConsoleView : OperatorView
         Microsoft.Extensions.Logging.ILogger<ProductionConsoleView>? logger = null,
         AuditReporter? audit = null,
         SapApiClient? sap = null,
-        SmartTrack.ClientCore.Machine.MachineMonitor? machine = null)
+        SmartTrack.ClientCore.Machine.MachineMonitor? machine = null,
+        SmartTrack.ClientCore.Machine.MachineRecipeStore? recipes = null)
     {
+        _recipes = recipes;
         _sap = sap;
         _machine = machine;
         _rejectDriver = rejectDriver;
@@ -1091,7 +1094,9 @@ public sealed class ProductionConsoleView : OperatorView
                 return;
             }
 
-            var offer = SmartTrack.ClientCore.Machine.MachineRecipe.For(machine.Options, machine.Profile, product, fields.Value!.Items);
+            var profile = machine.Profile;
+            var kept = SmartTrack.ClientCore.Machine.MachineRecipes.Kept(profile);
+            var offer = SmartTrack.ClientCore.Machine.MachineRecipe.For(machine.Options, profile, product, fields.Value!.Items, _recipes?.List(profile));
             if (offer.Command is not { } command)
             {
                 if (offer.Message is { } message)
@@ -1103,8 +1108,10 @@ public sealed class ProductionConsoleView : OperatorView
 
             var where = machine.IsSimulated ? "the simulated machine (no machine connected)" : "the machine";
             if (MessageBox.Show(this,
-                    $"Product {product.Code} uses machine recipe {offer.Recipe}.\n\nLoad recipe {offer.Recipe} on {where} now? The machine loads "
-                    + "it from its HMI recipe table and may move its axes to the recipe positions.",
+                    $"Product {product.Code} uses machine recipe {offer.Recipe}.\n\nLoad recipe {offer.Recipe} on {where} now? "
+                    + (kept
+                        ? "The machine's values are replaced by the recipe's, and the axes move to the recipe's positions."
+                        : "The machine loads it from its HMI recipe table and may move its axes to the recipe positions."),
                     "Machine recipe", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1) != DialogResult.Yes
                 || IsDisposed || _console.Product?.Id != product.Id)
             {
@@ -1118,7 +1125,9 @@ public sealed class ProductionConsoleView : OperatorView
             if (!IsDisposed)
             {
                 Say(result.Ok
-                    ? ConsoleResult.Done($"Machine recipe {offer.Recipe} sent for product {product.Code}. The machine's HMI loads it in a few seconds.")
+                    ? ConsoleResult.Done(kept
+                        ? $"Machine recipe {offer.Recipe} loaded for product {product.Code}."
+                        : $"Machine recipe {offer.Recipe} sent for product {product.Code}. The machine's HMI loads it in a few seconds.")
                     : ConsoleResult.Refused(result.Message));
             }
         }

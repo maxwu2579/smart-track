@@ -242,7 +242,7 @@ public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time
                 if (!expect(await reader.ReadAsync(command.CheckWords, cancellationToken).ConfigureAwait(false)))
                 {
                     return new(command, false, $"{command.Text} — sent, but the PLC does not show it. Its program may have changed it "
-                        + "back at once (an interlock, or a value the program writes itself). Check the HMI.");
+                        + "back at once (an interlock, or a value the program writes itself). Check on the machine.");
                 }
             }
 

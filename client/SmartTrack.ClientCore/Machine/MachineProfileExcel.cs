@@ -12,7 +12,7 @@ namespace SmartTrack.ClientCore.Machine;
 public static class MachineProfileExcel
 {
     public static readonly IReadOnlyList<string> Columns =
-        ["Group", "Name", "Kind", "Address", "Type", "Scale", "Decimals", "Unit", "Texts", "Minimum", "Maximum", "Confirm", "Trigger", "Level", "Status", "Top bar"];
+        ["Group", "Name", "Kind", "Address", "Type", "Scale", "Decimals", "Unit", "Texts", "Minimum", "Maximum", "Confirm", "Trigger", "Level", "Status", "Top bar", "In recipe"];
 
     private static readonly XNamespace Main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     private static readonly XNamespace Rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -44,6 +44,8 @@ public static class MachineProfileExcel
             + "(FUKA: HOME presses M200 and shows HOMING... while M50 is on; Texts 1=HOMING...). Empty: none."),
         ("Top bar", "Left or Right: the number is also shown in the bar above the tabs, on every tab (FUKA: the recipe on the left, "
             + "the speed in PPM on the right, large). Empty: only in its group."),
+        ("In recipe", "Yes: a Setting kept in Smart Track's recipes (RECIPE on the MACHINE page: LOAD TO MAIN writes it, COPY keeps "
+            + "the machine's value). For a machine without HMI; the profile then needs a Recipe row for the recipe number."),
         ("Level", "The password level needed to operate it, as on the HMI: USER1 (empty: no password), USER2, USER3, SUPERVISOR, ENGINEER, "
             + "ADMIN, DEVICE, SYSADMIN (or 0..7). The passwords are set in Settings › Machine link."),
     ];
@@ -72,7 +74,7 @@ public static class MachineProfileExcel
         item.Group, item.Name, item.Kind.ToString(), item.Address, item.IsBit ? "" : item.Type.ToString(),
         item.IsBit ? null : item.Scale, item.IsBit ? null : item.Decimals, item.Unit, item.Texts, item.Minimum, item.Maximum,
         item.Confirm ? "Yes" : "No", item.Trigger, MachineLevels.Name(item.Level), item.Status,
-        item.Bar == MachineBarPlace.None ? "" : item.Bar.ToString(),
+        item.Bar == MachineBarPlace.None ? "" : item.Bar.ToString(), item.InRecipe ? "Yes" : "",
     ];
 
     private static List<IReadOnlyList<object?>> HelpRows()
@@ -252,7 +254,7 @@ public static class MachineProfileExcel
                 Group = Cell("Group"), Name = Cell("Name"), Kind = kind, Address = Cell("Address").ToUpperInvariant(), Type = type,
                 Scale = Number("Scale") ?? 1, Decimals = (int)Math.Round(Number("Decimals") ?? 0), Unit = Cell("Unit"), Texts = Cell("Texts"),
                 Minimum = Number("Minimum"), Maximum = Number("Maximum"), Confirm = confirm, Trigger = Cell("Trigger").ToUpperInvariant(), Status = Cell("Status").ToUpperInvariant(),
-                Level = level, Bar = bar,
+                Level = level, Bar = bar, InRecipe = Cell("In recipe").ToLowerInvariant() is "yes" or "y" or "true" or "1" or "是",
             };
             problems.AddRange(MachineProfile.ItemProblems(item).Select(problem => $"{line}: {problem}"));
             items.Add(item);

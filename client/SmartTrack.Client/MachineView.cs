@@ -94,6 +94,9 @@ public sealed class MachineView : UserControl
     // The alarm history (HISTORY in the alarm strip), recorded by MachineAlarmWatch.
     private readonly MachineAlarmHistory? _history;
     private DarkButton? _levelButton;
+    // Smart Track's recipes (a machine without its HMI): the store, and its recipes as last read (names on the page).
+    private readonly MachineRecipeStore? _recipeStore;
+    private IReadOnlyList<MachineRecipeEntry> _recipeList = [];
     // The width the values, buttons and lamps were laid out for (see Available).
     private int _width = 1;
     private bool _relayout;
@@ -116,9 +119,10 @@ public sealed class MachineView : UserControl
 
     public MachineView(MachineMonitor monitor, IOptions<MachineOptions> options, ProductionConsole? console = null, AuditReporter? audit = null,
         MachinePageChoiceStore? choices = null, MachineProfileStore? profiles = null, MachineSettingsStore? settings = null,
-        MachineAccess? access = null, MachineAlarmHistory? history = null)
+        MachineAccess? access = null, MachineAlarmHistory? history = null, MachineRecipeStore? recipes = null)
     {
         _monitor = monitor;
+        _recipeStore = recipes;
         _access = access;
         _history = history;
         _choices = choices;
@@ -265,6 +269,7 @@ public sealed class MachineView : UserControl
 
         _menus.Clear();
         var profile = Shown;
+        _recipeList = _recipeStore?.List(_monitor.Profile) ?? [];
         _choice = MachinePageLayout.Normalize(profile, Editing ? _choice : _choices?.Load(profile.Id), Editing);
         _width = Available(_choice);
         foreach (var (name, items) in profile.Groups())
@@ -361,10 +366,19 @@ public sealed class MachineView : UserControl
             flow.Controls.Add(value);
             _renderers.Add(reading =>
             {
-                var text = reading?.Of(item)?.Text ?? "—";
+                var shown = reading?.Of(item);
+                var changed = false;
+                var text = shown is null ? "—" : item.Kind == MachineItemKind.Recipe && RecipesKept ? RecipeText(shown, reading!, out changed) : shown.Text;
                 if (value.Text != text)
                 {
                     value.Text = text;
+                }
+
+                // A recipe changed on the machine since it was loaded or copied: orange, as not saved.
+                var colour = changed ? Theme.Amber : Theme.InfoText;
+                if (value.ForeColor != colour)
+                {
+                    value.ForeColor = colour;
                 }
             });
         }
@@ -410,11 +424,20 @@ public sealed class MachineView : UserControl
             _bar.Controls.Add(button);
         }
 
+        // RECIPE, like the HMI's recipe screens, for recipes kept by Smart Track.
+        var recipe = !Editing && RecipesKept ? BarButton("RECIPE", ButtonKind.Neutral) : null;
+        if (recipe is not null)
+        {
+            recipe.Margin = new Padding(tabs ? PageKit.Px(this, 24) : 0, 0, 8, 8);
+            recipe.Click += (_, _) => OpenRecipes();
+            _bar.Controls.Add(recipe);
+        }
+
         _levelButton = null;
         if (_access is not null)
         {
             _levelButton = BarButton(LevelText(), ButtonKind.Neutral);
-            _levelButton.Margin = new Padding(tabs ? PageKit.Px(this, 24) : 0, 0, 8, 8);
+            _levelButton.Margin = new Padding(tabs && recipe is null ? PageKit.Px(this, 24) : 0, 0, 8, 8);
             _levelButton.Click += (_, _) => LevelClicked();
             _bar.Controls.Add(_levelButton);
         }
@@ -723,14 +746,22 @@ public sealed class MachineView : UserControl
                 var entry = item.Kind is MachineItemKind.Setting or MachineItemKind.Recipe;
                 var box = new ValueBox(entry) { Margin = new Padding(0, 4, 12, 4) };
                 table.Controls.Add(box, first + 1, row);
-                _renderers.Add(reading => box.Value = reading?.Of(item) is { } value ? Plain(value) : "—");
+                var kept = item.Kind == MachineItemKind.Recipe && RecipesKept;
+                _renderers.Add(reading => box.Value = reading?.Of(item) is { } value ? kept ? RecipeText(value, reading, out _) : Plain(value) : "—");
                 if (entry)
                 {
                     _boxes.Add(box);
                     box.Click += async (_, _) => await ChangeAsync(item);
                 }
 
-                if (item.Kind is MachineItemKind.Reset or MachineItemKind.Recipe)
+                if (kept)
+                {
+                    // Smart Track's recipes open whatever the connection (they are changed without the machine too).
+                    var button = new DarkButton("RECIPE…", ButtonKind.Neutral, 9.5f) { AutoSize = true, TouchHeight = 36, Margin = new Padding(0, 2, 0, 2) };
+                    button.Click += (_, _) => OpenRecipes();
+                    table.Controls.Add(button, first + 2, row);
+                }
+                else if (item.Kind is MachineItemKind.Reset or MachineItemKind.Recipe)
                 {
                     var button = Small(item.Kind == MachineItemKind.Recipe ? "LOAD…" : "RESET");
                     button.Click += async (_, _) => await (item.Kind == MachineItemKind.Reset ? ResetAsync(item) : ChangeAsync(item));
@@ -1460,8 +1491,72 @@ public sealed class MachineView : UserControl
 
     // --- operations -----------------------------------------------------------------------------------------------
 
+    // Recipes kept by Smart Track (the profile has a Recipe row and settings In recipe), not by the machine's HMI.
+    private bool RecipesKept => _recipeStore is not null && MachineRecipes.Kept(_monitor.Profile);
+
+    // "3 · FUKA", "3 · FUKA · MODIFIED" when the machine's values are no longer the recipe's, "3 · not in the list".
+    private string RecipeText(MachineItemValue value, MachineReading reading, out bool changed)
+    {
+        changed = false;
+        if (value.Number is not { } number || Math.Abs(number - Math.Round(number)) > 1e-9)
+        {
+            return value.Text;
+        }
+
+        var shown = ((long)Math.Round(number)).ToString(CultureInfo.InvariantCulture);
+        if (_recipeList.FirstOrDefault(recipe => recipe.Number == number) is not { } entry)
+        {
+            return number == 0 ? $"{shown} · none loaded" : $"{shown} · not in the list";
+        }
+
+        changed = MachineRecipes.Changed(_monitor.Profile, entry, reading).Count > 0;
+        return changed ? $"{entry.Title} · MODIFIED" : entry.Title;
+    }
+
+    // RECIPE: Smart Track's recipes, on the machine's recipe; the page then shows the recipes' names again.
+    private void OpenRecipes()
+    {
+        if (_recipeStore is null || !RecipesKept)
+        {
+            return;
+        }
+
+        var profile = _monitor.Profile;
+        var row = MachineRecipes.NumberRow(profile)!;
+        var current = _last?.Of(row)?.Number is { } number ? (int?)(int)Math.Round(number) : null;
+        MachineRecipesDialog.Show(this, profile, _recipeStore, new MachineRecipesDialog.Hooks(
+            () => _last is { } last && ReferenceEquals(last.Profile, _monitor.Profile) ? last : null,
+            (owner, what) => _access is null || MachineAccessPrompt.Require(owner, _access, row.Level, what, _console, _audit),
+            owner => CanOperate(owner),
+            async recipe =>
+            {
+                var (command, problem) = MachineRecipes.Load(_monitor.Profile, recipe);
+                if (command is null)
+                {
+                    return (false, problem ?? "The recipe cannot be loaded.");
+                }
+
+                if (_sending)
+                {
+                    return (false, "Another operation is still being sent. Try again in a moment.");
+                }
+
+                await SendAsync(command, null);
+                return (_resultOk, _result);
+            },
+            fields =>
+            {
+                if (_console?.Factory is { } factory)
+                {
+                    _audit?.ReportSettingsChanged(factory.Id, "machine", fields);
+                }
+            }), current);
+        _recipeList = _recipeStore.List(_monitor.Profile);
+        Render();
+    }
+
     // Whether a value can be changed now; when not, the status line says why (a yellow box is clicked whatever the state).
-    private bool CanOperate()
+    private bool CanOperate(IWin32Window? owner = null)
     {
         if (_sending)
         {
@@ -1480,12 +1575,18 @@ public sealed class MachineView : UserControl
         }
 
         ShowResult(false, why);
-        MessageBox.Show(this, why, "Cannot change it now", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        MessageBox.Show(owner ?? this, why, "Cannot change it now", MessageBoxButtons.OK, MessageBoxIcon.Information);
         return false;
     }
 
     private async Task ChangeAsync(MachineItem item)
     {
+        if (item.Kind == MachineItemKind.Recipe && RecipesKept)
+        {
+            OpenRecipes();
+            return;
+        }
+
         if (!CanOperate() || !Allowed(item))
         {
             return;

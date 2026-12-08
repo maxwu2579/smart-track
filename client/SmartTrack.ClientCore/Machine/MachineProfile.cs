@@ -105,6 +105,12 @@ public sealed record MachineItem
     /// <summary>Also shown in the bar above the tabs, on every tab (a number only); None: only in its group.</summary>
     public MachineBarPlace Bar { get; init; }
 
+    /// <summary>
+    /// A Setting kept in Smart Track's recipes (<see cref="MachineRecipes"/>): loaded with a recipe, kept by COPY. Only
+    /// for a machine without its HMI, whose recipes the HMI kept in its own memory.
+    /// </summary>
+    public bool InRecipe { get; init; }
+
     [JsonIgnore]
     public bool IsBit => Kind is MachineItemKind.Switch or MachineItemKind.Button or MachineItemKind.Hold or MachineItemKind.Alarm or MachineItemKind.Lamp;
 
@@ -257,6 +263,11 @@ public sealed record MachineProfile
         if (item.Bar != MachineBarPlace.None && (item.IsBit || !Enum.IsDefined(item.Bar)))
         {
             yield return "only a number (Value, Setting, Reset, Recipe) is shown in the top bar.";
+        }
+
+        if (item.InRecipe && item.Kind != MachineItemKind.Setting)
+        {
+            yield return "only a Setting is kept in a recipe.";
         }
 
         if (item.Texts.Length > 0 && ParseTexts(item.Texts) is null)
@@ -716,7 +727,12 @@ public static class BuiltInProfiles
         // Dispenser roller (the HMI's defaults): 207.4 mm per 3200 pulses; D160 is pulses per second.
         const double rollerMm = 207.4 / 3200;
         const string sep = MachineProfile.PanelSeparator;
-        MachineItem Recipe(string group) => Item(group, "Recipe no.", MachineItemKind.Value, "D250") with { Bar = MachineBarPlace.Left };
+        // With the HMI: the number of the recipe the HMI loaded. Without: Smart Track's recipes (RECIPE on the page) are
+        // loaded here: the recipe's settings and D250, then M207 (MOVE ALL), as the HMI's LOAD TO MAIN did.
+        MachineItem Recipe(string group) => hmi
+            ? Item(group, "Recipe no.", MachineItemKind.Value, "D250") with { Bar = MachineBarPlace.Left }
+            : Item(group, "Recipe", MachineItemKind.Recipe, "D250")
+                with { Bar = MachineBarPlace.Left, Trigger = "M207", Minimum = MachineRecipes.MinNumber, Maximum = MachineRecipes.MaxNumber, Confirm = true, Level = 3 };
         MachineItem Dispense(string group) => Item(group, "DISPENSE", MachineItemKind.Button, "M410") with { Confirm = true };
         MachineItem Label(string group) => Item(group, "LABEL", MachineItemKind.Switch, "M400") with { Confirm = true };
         MachineItem ProductOffset(string group) =>
@@ -932,13 +948,47 @@ public static class BuiltInProfiles
             ["D140"] = 5, ["D142"] = 5, ["D200"] = 5, ["D202"] = 5, ["D204"] = 5,
             ["D150"] = 7, ["D152"] = 7, ["D190"] = 7, ["D192"] = 7, ["D355"] = 7, ["D400"] = 7,
         };
-        // Without the HMI: no label offset (D166 is not read by the PLC) and no HMI recipe row.
+        // Without the HMI: no label offset (D166 is not read by the PLC) and no HMI recipe row; the settings of the HMI's
+        // two recipe screens (LABEL DISPENSER and CATCHER DEVICE) are kept in Smart Track's recipes.
         if (!hmi)
         {
             items.RemoveAll(item => item.Address is "D166" or "D251");
+            var recipeFields = RecipeFields;
+            items = items.Select(item => item.Kind == MachineItemKind.Setting && recipeFields.Contains(item.Address) ? item with { InRecipe = true } : item)
+                .ToList();
         }
 
         return items.Select(item => item.Writes && levels.TryGetValue(item.Address, out var level) ? item with { Level = level } : item).ToList();
+    }
+
+    // The HMI's recipe screens: LABEL DISPENSER (product offset, motor speed, label length, acceleration, next cycle
+    // delay, reject delays, camera delay) and CATCHER DEVICE (the three axis positions, the weight settings).
+    // A property, not a field: the profiles above are built before the fields below them are set.
+    private static HashSet<string> RecipeFields => new(StringComparer.Ordinal)
+    {
+        "D164", "D160", "D161", "D134", "D168", "D170", "D172", "D174", "D262", "D272", "D282", "D234", "D232", "D238", "D239",
+    };
+
+    /// <summary>
+    /// A profile's recipes before any were saved: FUKA without HMI starts with recipe 1 "FUKA" holding the HMI's default
+    /// values (its start-up macro: 20 m/min, 100 mm labels, 0.030 s acceleration; the rest 0), to be replaced by COPY at
+    /// the machine. Other profiles start with none.
+    /// </summary>
+    public static IReadOnlyList<MachineRecipeEntry> Recipes(MachineProfile profile)
+    {
+        if (profile.Id != FukaNoHmiId)
+        {
+            return [];
+        }
+
+        var values = MachineRecipes.Fields(profile).ToDictionary(MachineRecipes.Key, field => field.Address switch
+        {
+            "D160" => 20.0,
+            "D161" => 100.0,
+            "D134" => 0.03,
+            _ => 0.0,
+        }, StringComparer.Ordinal);
+        return [new MachineRecipeEntry(1, "FUKA", values)];
     }
 
     private static MachineItem Item(string group, string name, MachineItemKind kind, string address) =>
