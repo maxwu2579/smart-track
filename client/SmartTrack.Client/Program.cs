@@ -165,6 +165,21 @@ internal static class Program
                     splash.Finish();
                     // The machine's alarm history is recorded while Smart Track runs, whatever page is shown.
                     host.Services.GetRequiredService<SmartTrack.ClientCore.Machine.MachineAlarmWatch>().Start();
+                    // The machine lock (licence code) is kept while Smart Track runs; each write of D240..D242 is logged and audited.
+                    var machineLock = host.Services.GetRequiredService<SmartTrack.ClientCore.Machine.MachineLockWatch>();
+                    machineLock.Wrote += (_, written) =>
+                    {
+                        logger.LogInformation("Machine lock: {Writes} {Result}. {Message}",
+                            string.Join(", ", written.Writes.Select(write => $"{write.Device}={write.Value}")), written.Ok ? "written" : "not written", written.Message);
+                        var year = written.Writes.Where(write => write.Device == SmartTrack.ClientCore.Machine.MachineLock.YearRegister).Select(write => (long?)write.Value).FirstOrDefault();
+                        if (year is not null
+                            && host.Services.GetService<SmartTrack.ClientCore.Api.AuditReporter>() is { } audit
+                            && host.Services.GetService<SmartTrack.ClientCore.Production.ProductionConsole>()?.Factory is { } factory)
+                        {
+                            audit.ReportMachineWrite(factory.Id, SmartTrack.ClientCore.Machine.MachineLock.YearRegister, "lock", year, written.Ok, false);
+                        }
+                    };
+                    machineLock.Start();
                 };
                 Application.Run(mainForm);
             }

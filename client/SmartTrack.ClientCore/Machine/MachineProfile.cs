@@ -638,6 +638,11 @@ public sealed record MachineCommand(
     public static (MachineCommand? Command, string? Problem) TestWrite(MachineAddress address, long value)
     {
         ArgumentNullException.ThrowIfNull(address);
+        if (MachineLock.Protected(address.WordName))
+        {
+            return (null, MachineLock.ProtectedProblem);
+        }
+
         if (address is { IsWord: true, Device: "D" })
         {
             if (value is < short.MinValue or > short.MaxValue)

@@ -96,6 +96,16 @@ public sealed class MachineView : UserControl
     private DarkButton? _levelButton;
     // Smart Track's recipes (a machine without its HMI): the store, and its recipes as last read (names on the page).
     private readonly MachineRecipeStore? _recipeStore;
+    // The licence (machine lock): its reminder or lock bar under the page header, with ENTER CODE.
+    private readonly MachineLockWatch? _lock;
+    private readonly TableLayoutPanel _lockBar = new()
+    {
+        Dock = DockStyle.Top, AutoSize = false, ColumnCount = 2, RowCount = 1, Padding = new Padding(16, 6, 16, 6), Visible = false,
+    };
+    private readonly Label _lockText = new()
+    {
+        AutoSize = true, Anchor = AnchorStyles.Left, Font = Theme.Body(13f, FontStyle.Bold), UseMnemonic = false, Margin = new Padding(0, 4, 16, 4),
+    };
     private IReadOnlyList<MachineRecipeEntry> _recipeList = [];
     // The width the values, buttons and lamps were laid out for (see Available).
     private int _width = 1;
@@ -119,9 +129,10 @@ public sealed class MachineView : UserControl
 
     public MachineView(MachineMonitor monitor, IOptions<MachineOptions> options, ProductionConsole? console = null, AuditReporter? audit = null,
         MachinePageChoiceStore? choices = null, MachineProfileStore? profiles = null, MachineSettingsStore? settings = null,
-        MachineAccess? access = null, MachineAlarmHistory? history = null, MachineRecipeStore? recipes = null)
+        MachineAccess? access = null, MachineAlarmHistory? history = null, MachineRecipeStore? recipes = null, MachineLockWatch? lockWatch = null)
     {
         _monitor = monitor;
+        _lock = lockWatch;
         _recipeStore = recipes;
         _access = access;
         _history = history;
@@ -140,7 +151,9 @@ public sealed class MachineView : UserControl
         Controls.Add(_top);
         Controls.Add(_status);
         Controls.Add(_banner);
+        Controls.Add(_lockBar);
         Controls.Add(new PageHeader("Machine", _subtitle));
+        BuildLockBar();
         Build();
         monitor.SourceChanged += SourceChanged;
         if (access is not null)
@@ -174,7 +187,7 @@ public sealed class MachineView : UserControl
             _stripText.MaximumSize = text;
         }
 
-        foreach (var control in new Control[] { _banner, _status, _top, _bar, _strip })
+        foreach (var control in new Control[] { _lockBar, _banner, _status, _top, _bar, _strip })
         {
             var height = control.GetPreferredSize(new Size(Math.Max(1, Width), 0)).Height;
             if (control.Height != height)
@@ -317,6 +330,51 @@ public sealed class MachineView : UserControl
         _banner.Visible = _monitor.IsSimulated;
         Render();
         ResumeLayout(true);
+    }
+
+    // The licence bar: hidden while the licence runs; amber with the reminder 30 days before its last day, red once the
+    // machine is locked. ENTER CODE opens the licence window (the Machine ID for the supplier, and the code box).
+    private void BuildLockBar()
+    {
+        if (_lock is null)
+        {
+            return;
+        }
+
+        _lockBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _lockBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var enter = new DarkButton("ENTER CODE", ButtonKind.Neutral, 10f) { AutoSize = true, TouchHeight = 36, Anchor = AnchorStyles.Right };
+        enter.Click += (_, _) => MachineLockDialog.Open(FindForm() ?? (IWin32Window)this, _lock);
+        _lockBar.Controls.Add(_lockText, 0, 0);
+        _lockBar.Controls.Add(enter, 1, 0);
+        _lock.Changed += LockChanged;
+        ShowLock();
+    }
+
+    private void LockChanged(object? sender, EventArgs e)
+    {
+        if (IsHandleCreated && !IsDisposed)
+        {
+            BeginInvoke(ShowLock);
+        }
+    }
+
+    private void ShowLock()
+    {
+        if (_lock is null || IsDisposed)
+        {
+            return;
+        }
+
+        var status = _lock.Status;
+        _lockText.Text = status.Message;
+        _lockText.ForeColor = status.Locked ? Theme.BadText : Theme.WarnText;
+        _lockBar.BackColor = status.Locked ? Theme.Hex(0x450A0A) : Theme.Hex(0x3A2A08);
+        if (_lockBar.Visible != status.Shown)
+        {
+            _lockBar.Visible = status.Shown;
+            PerformLayout();
+        }
     }
 
     // The top bar: the profile's Top bar rows, Left ones on the left, Right ones on the right in large digits. Hidden
@@ -1885,6 +1943,11 @@ public sealed class MachineView : UserControl
         if (disposing)
         {
             _monitor.SourceChanged -= SourceChanged;
+            if (_lock is not null)
+            {
+                _lock.Changed -= LockChanged;
+            }
+
             if (_access is not null)
             {
                 _access.Changed -= AccessChanged;

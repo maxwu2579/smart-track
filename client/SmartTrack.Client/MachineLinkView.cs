@@ -62,15 +62,20 @@ public sealed class MachineLinkView : OperatorView
     private readonly Button _lock = NewButton("Log out");
     private readonly Button _editPage = NewButton("Edit the MACHINE page");
     private readonly Label _passwordResult = NewText("", 900, bold: true);
+    private readonly MachineLockWatch? _lockWatch;
+    private readonly Label _lockState = NewText("", 900, bold: true);
+    private readonly Label _lockDetail = NewText("", 900);
+    private readonly Button _licence = NewButton("Licence / enter code");
     private bool _busy;
 
     /// <summary>"Edit the MACHINE page" was pressed: the main window shows the Machine page as its profile's editor.</summary>
     public event EventHandler? EditPageRequested;
 
     public MachineLinkView(MachineMonitor monitor, MachineSettingsStore store, MachineProfileStore profiles, ProductionConsole? console = null,
-        AuditReporter? audit = null, MachineAccess? access = null)
+        AuditReporter? audit = null, MachineAccess? access = null, MachineLockWatch? lockWatch = null)
     {
         _monitor = monitor;
+        _lockWatch = lockWatch;
         _access = access;
         _store = store;
         _profiles = profiles;
@@ -121,6 +126,21 @@ public sealed class MachineLinkView : OperatorView
         left.Finish();
 
         var right = new PageColumn();
+        if (lockWatch is not null)
+        {
+            var licence = right.Add(new Section("Licence (machine lock date)"));
+            licence.Add(_lockState);
+            licence.Add(_lockDetail);
+            licence.Add(PageKit.Note($"Machine ID of this computer: {lockWatch.MachineId ?? "(not available)"}. The supplier makes a code for it "
+                + "(until a day, or permanent). While the code runs, the PLC's lock date D240 is the year after its last day; after the last day, "
+                + "or when the PLC clock is set back, Smart Track sets D240 to this year and the PLC stops the machine (Machine Error) until a "
+                + "newer code is entered. The MACHINE page shows a reminder 30 days before. D240 to D242 cannot be written anywhere else."));
+            licence.Add(PageKit.Buttons(_licence)).WrapContents = false;
+            _licence.Click += (_, _) => MachineLockDialog.Open(FindForm() ?? (IWin32Window)this, lockWatch);
+            lockWatch.Changed += LockChanged;
+            ShowLock();
+        }
+
         if (access is not null)
         {
             var passwords = right.Add(new Section("Passwords (levels as on the HMI)"));
@@ -192,6 +212,32 @@ public sealed class MachineLinkView : OperatorView
         {
             _access.Changed -= AccessChanged;
         }
+
+        if (_lockWatch is not null)
+        {
+            _lockWatch.Changed -= LockChanged;
+        }
+    }
+
+    private void LockChanged(object? sender, EventArgs e)
+    {
+        if (!IsDisposed && IsHandleCreated)
+        {
+            BeginInvoke(ShowLock);
+        }
+    }
+
+    private void ShowLock()
+    {
+        if (_lockWatch is null || IsDisposed)
+        {
+            return;
+        }
+
+        var status = _lockWatch.Status;
+        _lockState.Text = MachineLockDialog.Headline(status);
+        _lockState.ForeColor = MachineLockDialog.Colour(status);
+        _lockDetail.Text = MachineLockDialog.Details(status);
     }
 
     private void AccessChanged(object? sender, EventArgs e)

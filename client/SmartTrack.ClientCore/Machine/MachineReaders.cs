@@ -198,6 +198,11 @@ public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time
             return new(command, false, "Operating the machine is off. Turn it on in Settings › Machine link.");
         }
 
+        if (command.Writes.Any(write => MachineLock.Protected(write.Device)) || (command.Trigger ?? command.PressDevice) is { } bit && MachineLock.Protected(bit))
+        {
+            return new(command, false, $"{command.Text} — not done. {MachineLock.ProtectedProblem}");
+        }
+
         if (!await _commandGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
         {
             return new(command, false, "Another operation is still being sent. Try again in a moment.");
@@ -372,6 +377,53 @@ public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time
             + (float.IsFinite(single) && Math.Abs(single) is > 1e-6f and < 1e9f
                 ? $"; as float: {single.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)})" : ")");
     }
+
+    /// <summary>Reads words with the reader in use (the machine lock reads the PLC clock and D240..D242).</summary>
+    public Task<IReadOnlyDictionary<string, short>> ReadWordsAsync(IReadOnlyList<string> devices, CancellationToken cancellationToken) =>
+        _reader.ReadAsync(devices, cancellationToken);
+
+    /// <summary>
+    /// The machine lock's write of D240..D242 (<see cref="MachineLockWatch"/>), then read back. Not an operation of the
+    /// page: it does not need operating allowed, but waits for an operation being sent to finish. Never with simulated data.
+    /// </summary>
+    public async Task<(bool Ok, string Message)> WriteLockAsync(IReadOnlyList<(string Device, short Value)> writes, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(writes);
+        if (writes.Any(write => !MachineLock.Protected(write.Device)))
+        {
+            return (false, "The machine lock writes only D240 to D242.");
+        }
+
+        var reader = _reader;
+        if (reader.IsSimulated)
+        {
+            return (false, "Simulated data: the machine lock is not written.");
+        }
+
+        if (!await _commandGate.WaitAsync(LockWait, cancellationToken).ConfigureAwait(false))
+        {
+            return (false, "An operation was being sent; the machine lock is written at the next check.");
+        }
+
+        try
+        {
+            await reader.WriteAsync(writes, cancellationToken).ConfigureAwait(false);
+            var read = await reader.ReadAsync(writes.Select(write => write.Device).ToList(), cancellationToken).ConfigureAwait(false);
+            return writes.All(write => read.TryGetValue(write.Device, out var value) && value == write.Value)
+                ? (true, "Machine lock written.")
+                : (false, "The machine lock was sent, but the PLC does not show it.");
+        }
+        catch (MachineReadException exception)
+        {
+            return (false, $"The machine lock was not written. {exception.Message}");
+        }
+        finally
+        {
+            _commandGate.Release();
+        }
+    }
+
+    private static readonly TimeSpan LockWait = TimeSpan.FromSeconds(5);
 
     /// <summary>How long a press is held: several PLC scans, like a finger on the HMI button.</summary>
     public const int PressMilliseconds = 300;

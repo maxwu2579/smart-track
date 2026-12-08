@@ -57,6 +57,10 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(provider => new MachineAlarmHistory(provider.GetRequiredService<StateDirectoryLock>().Directory));
         services.AddSingleton(provider => new MachineAlarmWatch(provider.GetRequiredService<MachineMonitor>(),
             provider.GetRequiredService<MachineAlarmHistory>(), provider.GetRequiredService<TimeProvider>()));
+        // The machine lock (licence code from the supplier; machine-lock.json), checked against the PLC clock while Smart Track runs.
+        services.AddSingleton(provider => new MachineLockStore(provider.GetRequiredService<StateDirectoryLock>().Directory));
+        services.AddSingleton(provider => new MachineLockWatch(provider.GetRequiredService<MachineMonitor>(),
+            provider.GetRequiredService<MachineLockStore>(), provider.GetRequiredService<TimeProvider>(), MachineLock.ThisMachineId()));
         // PLC field settings saved from System & PLC for this installation (driver mode, logical station, M device;
         // ON-only fixed), in the client state folder. Applied once at start-up, before validation; explicit startup
         // values win, and a saved MX Component mode applies only with the separate startup write approval.

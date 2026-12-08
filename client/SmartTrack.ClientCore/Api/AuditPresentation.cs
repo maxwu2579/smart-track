@@ -119,6 +119,7 @@ public static class AuditPresentation
                     "test_write" => "written " + (Number("value") ?? "?") + " (write test)",
                     "test_press" => "pressed (write test)",
                     "recipe" => "loaded recipe " + (Number("value") ?? "?"),
+                    "lock" => "machine lock set to " + (Number("value") ?? "?") + " (licence)",
                     "hold" => "held (jog)",
                     "release" => "released (jog)",
                     var other => other ?? "",

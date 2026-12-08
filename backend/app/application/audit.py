@@ -71,7 +71,7 @@ _SCHEMAS: dict[str, dict[str, Callable[[object], bool]]] = {
     "machine_write": {
         "address": lambda value: isinstance(value, str) and _MACHINE_ADDRESS.fullmatch(value) is not None,
         "operation": lambda value: value in (
-            "press", "on", "off", "set", "reset", "recipe", "test_write", "test_press", "hold", "release",
+            "press", "on", "off", "set", "reset", "recipe", "test_write", "test_press", "hold", "release", "lock",
         ),
         "value": lambda value: type(value) is int and -(2**31) <= value < 2**31,
         "result": lambda value: value in ("done", "failed"),
