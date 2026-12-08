@@ -6,7 +6,8 @@ namespace SmartTrack.ClientCore.Tests;
 
 public sealed class MachineProfileTests
 {
-    private static MachineItem Find(string name) => BuiltInProfiles.Fuka.Items.Single(item => item.Name == name);
+    // The first row of that name (DISPENSE and LABEL are on Main and on Setting, as on the HMI).
+    private static MachineItem Find(string name) => BuiltInProfiles.Fuka.Items.First(item => item.Name == name);
 
     private static Dictionary<string, short> Words(MachineProfile profile, params (string Device, int Value)[] values)
     {
@@ -156,7 +157,8 @@ public sealed class MachineProfileTests
 
 public sealed class MachineCommandTests
 {
-    private static MachineItem Find(string name) => BuiltInProfiles.Fuka.Items.Single(item => item.Name == name);
+    // The first row of that name (DISPENSE and LABEL are on Main and on Setting, as on the HMI).
+    private static MachineItem Find(string name) => BuiltInProfiles.Fuka.Items.First(item => item.Name == name);
 
     private static MachineMonitor Simulated(bool control) =>
         new(new SimulatedMachineReader(TimeProvider.System), TimeProvider.System, new MachineOptions { ControlEnabled = control });
@@ -306,9 +308,12 @@ public sealed class MachinePageLayoutTests
     {
         var (left, right) = MachinePageLayout.Arrange(BuiltInProfiles.Fuka, MachinePageLayout.All);
 
-        Assert.Equal(["Main", "Setting", "Setting 2", "Counters", "Auto axis", "Auto axis / Vertical Axis", "Auto axis / Horizontal Axis",
-            "Auto axis / Centering Horizontal Axis", "Auto axis / Max axis setting", "System"], left);
-        Assert.Equal(["Alarms", "Inputs (X)", "Outputs (Y)"], right);
+        Assert.Equal(["Main / Main menu", "Main / Auto axis", "Main / Label, reject and BTJD", "Setting / Label dispense setting",
+            "Setting / Reject and camera", "Setting 2 / Weight setting", "Setting 2 / Weight", "Auto axis / Vertical Axis",
+            "Auto axis / Horizontal Axis", "Auto axis / Centering Horizontal Axis", "Auto axis / Max axis setting", "Auto axis / All axes",
+            "Counters / Total counter data & inverter setting", "System / System setting", "System / Dispenser roller setting"], left);
+        Assert.Equal(["IO list / Inputs (X)", "IO list / Outputs (Y)", "Alarms"], right);
+        Assert.Equal(["Main", "Setting", "Setting 2", "Auto axis", "Counters", "IO list", "System", "Alarms"], MachinePageLayout.Choices(BuiltInProfiles.Fuka));
     }
 
     [Fact]
@@ -317,8 +322,9 @@ public sealed class MachinePageLayoutTests
         var added = new MachineItem { Group = "Setting / Reject", Name = "Lamp", Kind = MachineItemKind.Lamp, Address = "M1" };
         var rows = MachinePageEdit.Add(BuiltInProfiles.Fuka.Items, added);
         var groups = MachinePageEdit.Groups(rows).ToList();
-        Assert.Equal(groups.IndexOf("Setting") + 1, groups.IndexOf("Setting / Reject"));
-        Assert.Equal(["Setting", "Setting / Reject"], MachinePageLayout.Arrange(BuiltInProfiles.Fuka with { Items = rows }, "Setting").Left);
+        Assert.Equal(groups.IndexOf("Setting / Reject and camera") + 1, groups.IndexOf("Setting / Reject"));
+        Assert.Equal(["Setting / Label dispense setting", "Setting / Reject and camera", "Setting / Reject"],
+            MachinePageLayout.Arrange(BuiltInProfiles.Fuka with { Items = rows }, "Setting").Left);
     }
 
     [Fact]
@@ -327,12 +333,19 @@ public sealed class MachinePageLayoutTests
         var choices = MachinePageLayout.Choices(BuiltInProfiles.Fuka);
         Assert.Equal(1, choices.Count(choice => choice == "Auto axis"));
         Assert.DoesNotContain(choices, choice => choice.Contains(" / ", StringComparison.Ordinal));
-        Assert.Equal(["Auto axis", "Auto axis / Vertical Axis", "Auto axis / Horizontal Axis", "Auto axis / Centering Horizontal Axis",
-            "Auto axis / Max axis setting"], MachinePageLayout.Arrange(BuiltInProfiles.Fuka, "Auto axis").Left);
+        var axis = MachinePageLayout.Arrange(BuiltInProfiles.Fuka, "Auto axis").Left;
+        Assert.Equal(["Auto axis / Vertical Axis", "Auto axis / Horizontal Axis", "Auto axis / Centering Horizontal Axis",
+            "Auto axis / Max axis setting", "Auto axis / All axes"], axis);
+        // Two panels side by side, as on the HMI screen; the odd last one (HOME ALL… HOMING SPEED, JOG SPEED) on the whole width.
+        Assert.Equal([2, 2, 1], MachinePageLayout.Rows(axis, twoColumns: true).Select(row => row.Count));
+        Assert.All(MachinePageLayout.Rows(axis, twoColumns: false), row => Assert.Single(row));
+        Assert.True(MachinePageLayout.Paired(BuiltInProfiles.Fuka, "Main / Main menu", twoColumns: true));
+        Assert.False(MachinePageLayout.Paired(BuiltInProfiles.Fuka, "Main / Label, reject and BTJD", twoColumns: true));
+        Assert.False(MachinePageLayout.Paired(BuiltInProfiles.Fuka, "Alarms", twoColumns: true));
         Assert.Contains("Auto axis / Vertical Axis", MachinePageLayout.Choices(BuiltInProfiles.Fuka, editing: true));
         // A panel chosen while editing opens its tab afterwards; a tab chosen before editing opens its first group.
         Assert.Equal("Auto axis", MachinePageLayout.Normalize(BuiltInProfiles.Fuka, "Auto axis / Horizontal Axis"));
-        Assert.Equal("Auto axis", MachinePageLayout.Normalize(BuiltInProfiles.Fuka, "Auto axis", editing: true));
+        Assert.Equal("Auto axis / Vertical Axis", MachinePageLayout.Normalize(BuiltInProfiles.Fuka, "Auto axis", editing: true));
         Assert.Equal("Vertical Axis", MachineProfile.PanelOf("Auto axis / Vertical Axis"));
         Assert.Equal("", MachineProfile.PanelOf("Auto axis"));
         var home = BuiltInProfiles.Fuka.Items.First(item => item.Address == "M201");
@@ -344,11 +357,11 @@ public sealed class MachinePageLayoutTests
     public void One_group_is_shown_alone_on_the_whole_width()
     {
         Assert.Contains("Alarms", MachinePageLayout.Choices(BuiltInProfiles.Fuka));
-        Assert.Contains("Inputs (X)", MachinePageLayout.Choices(BuiltInProfiles.Fuka));
+        Assert.Contains("Counters", MachinePageLayout.Choices(BuiltInProfiles.Fuka));
 
-        var (left, right) = MachinePageLayout.Arrange(BuiltInProfiles.Fuka, "Inputs (X)");
+        var (left, right) = MachinePageLayout.Arrange(BuiltInProfiles.Fuka, "Counters");
 
-        Assert.Equal(["Inputs (X)"], left);
+        Assert.Equal(["Counters / Total counter data & inverter setting"], left);
         Assert.Empty(right);
     }
 

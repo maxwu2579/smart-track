@@ -654,14 +654,14 @@ public static class BuiltInProfiles
 
     /// <summary>
     /// The FUKA MC3 labeller (PLC FX5U, HMI Delta DOP-107DV, programs of 2026-10-21), taken from the HMI screens and the
-    /// PLC program and grouped like the HMI's screens, the company's HMI template: Main, Setting (label dispense),
-    /// Setting 2 (the customer's own: here the weight check), Counters, Auto axis, System, then the alarms with
-    /// ALARM RESET and BUZZER RESET, and the IO. Scales are the HMI's: its gain, then its decimals as an implied
-    /// decimal point (D164 shows raw × 0.558 / 10 mm). Motor speed and label length are kept by the HMI ($M210, $M220)
-    /// and written by it to D160 and D161 all the time: shown here, changed on the HMI (converted with the HMI's
-    /// default roller, 207.4 mm and 3200 pulses). The HMI's Label Offset ($M200 → D166) is not used by the PLC and is
-    /// left out, the machine lock date (D240..D242) too. The recipe table stays on the HMI (its recipes are in the HMI's
-    /// own memory, which the PLC cannot read).
+    /// PLC program and laid out like the HMI's screens, the company's HMI template: a tab per screen (Main, Setting,
+    /// Setting 2 for the customer's own weight check, Auto axis, Counters, IO list, System, Alarms with ALARM RESET and
+    /// BUZZER RESET), each with the framed boxes of its screen side by side, titled like the screen (MAIN MENU, LABEL
+    /// DISPENSE SETTING…). Scales are the HMI's: its gain, then its decimals as an implied decimal point (D164 shows
+    /// raw × 0.558 / 10 mm). Motor speed, label length and label offset are kept by the HMI ($M210, $M220, $M200) and
+    /// written by it to D160, D161 and D166: shown here, changed on the HMI (converted with the HMI's default roller,
+    /// 207.4 mm and 3200 pulses). The machine lock date (D240..D242) is left out. The recipe table and the label length
+    /// calibration stay on the HMI (in the HMI's own memory, which the PLC cannot read).
     /// </summary>
     public static MachineProfile Fuka { get; } = new()
     {
@@ -679,70 +679,95 @@ public static class BuiltInProfiles
         const double encoderMm = 0.0558;
         // Dispenser roller (the HMI's defaults): 207.4 mm per 3200 pulses; D160 is pulses per second.
         const double rollerMm = 207.4 / 3200;
+        const string sep = MachineProfile.PanelSeparator;
+        MachineItem Recipe(string group) => Item(group, "Recipe no.", MachineItemKind.Value, "D250");
+        MachineItem Dispense(string group) => Item(group, "DISPENSE", MachineItemKind.Button, "M410") with { Confirm = true };
+        MachineItem Label(string group) => Item(group, "LABEL", MachineItemKind.Switch, "M400") with { Confirm = true };
+        MachineItem ProductOffset(string group) =>
+            Item(group, "Product offset", MachineItemKind.Setting, "D164") with { Scale = encoderMm, Decimals = 1, Unit = "mm", Minimum = 0, Maximum = 1000 };
+        MachineItem LabelOffset(string group) =>
+            Item(group, "Label offset, set on HMI", MachineItemKind.Value, "D166") with { Scale = rollerMm, Decimals = 1, Unit = "mm" };
+        MachineItem MotorSpeed(string group) =>
+            Item(group, "Motor speed, set on HMI", MachineItemKind.Value, "D160") with { Scale = rollerMm * 60 / 1000, Decimals = 1, Unit = "m/min" };
+        MachineItem LabelLength(string group, string name) =>
+            Item(group, name, MachineItemKind.Value, "D161") with { Scale = rollerMm, Decimals = 1, Unit = "mm" };
+
+        // MAIN (HMI screen 1): MAIN MENU with the recipe, counters and offsets, AUTO AXIS beside it, the switches under them.
+        const string mainMenu = "Main" + sep + "Main menu";
+        const string mainAxis = "Main" + sep + "Auto axis";
+        const string mainSwitches = "Main" + sep + "Label, reject and BTJD";
         var items = new List<MachineItem>
         {
-            // MAIN
-            Item("Main", "DISPENSE", MachineItemKind.Button, "M410") with { Confirm = true },
-            Item("Main", "LABEL", MachineItemKind.Switch, "M400") with { Confirm = true },
-            Item("Main", "REJECT", MachineItemKind.Switch, "M430") with { Confirm = true },
-            Item("Main", "REJECT FORCED", MachineItemKind.Switch, "M431") with { Confirm = true },
-            Item("Main", "BTJD", MachineItemKind.Switch, "M404") with { Confirm = true },
-            Item("Main", "BTJD FORCED", MachineItemKind.Switch, "M414") with { Confirm = true },
-            Item("Main", "NG function", MachineItemKind.Switch, "M420") with { Confirm = true, Texts = "0=Reject product;1=Stop machine" },
-            // HOME ALL / MOVE ALL: rising edge of M208 / M207 (PLC steps 953 and 974), while the machine is OK.
-            // The HMI buttons show HOMING... / MOVING... while the PLC does it (M70 / M71).
-            Item("Main", "HOME ALL", MachineItemKind.Button, "M208") with { Confirm = true, Status = "M70", Texts = "1=HOMING..." },
-            Item("Main", "MOVE ALL", MachineItemKind.Button, "M207") with { Confirm = true, Status = "M71", Texts = "1=MOVING..." },
-            Item("Main", "Recipe no.", MachineItemKind.Value, "D250"),
+            Recipe(mainMenu),
             // Auto load Recipe (PLC step 1004): D251 differs from D250 and M231 rises, so M230 is set; the HMI's macro then
             // loads recipe D251 from its own recipe table, moves the axes and sets D250.
-            Item("Main", "Recipe to load", MachineItemKind.Recipe, "D251") with { Trigger = "M231", Minimum = 1, Confirm = true },
-            Item("Main", "Product counter", MachineItemKind.Reset, "D130") with { Type = MachineDataType.Int32, Confirm = true },
-            Item("Main", "Label counter", MachineItemKind.Reset, "D132") with { Type = MachineDataType.Int32, Confirm = true },
-            Item("Main", "Speed", MachineItemKind.Value, "D12") with { Unit = "PPM" },
-            Item("Main", "Running", MachineItemKind.Lamp, "M12"),
-            Item("Main", "Machine OK", MachineItemKind.Lamp, "M11"),
-            Item("Main", "Axes homing", MachineItemKind.Lamp, "M116"),
-            Item("Main", "Axes not reached", MachineItemKind.Lamp, "M115"),
+            Item(mainMenu, "Recipe to load", MachineItemKind.Recipe, "D251") with { Trigger = "M231", Minimum = 1, Confirm = true },
+            Item(mainMenu, "Product counter", MachineItemKind.Reset, "D130") with { Type = MachineDataType.Int32, Confirm = true },
+            Item(mainMenu, "Label counter", MachineItemKind.Reset, "D132") with { Type = MachineDataType.Int32, Confirm = true },
+            ProductOffset(mainMenu),
+            LabelOffset(mainMenu),
+            Item(mainMenu, "Speed", MachineItemKind.Value, "D12") with { Unit = "PPM" },
+            // NG Function: on a camera NG, reject the product (M420 off) or stop the machine (on; PLC step 343).
+            Item(mainMenu, "NG function", MachineItemKind.Switch, "M420") with { Confirm = true, Texts = "0=Reject product;1=Stop machine" },
+            Item(mainMenu, "Running", MachineItemKind.Lamp, "M12"),
+            Item(mainMenu, "Machine OK", MachineItemKind.Lamp, "M11"),
 
-            // SETTING (label dispense)
-            // HMI Setting1 "CHECK": Y16 triggers the camera once while M415 is on (PLC step 527).
-            Item("Setting", "CAMERA CHECK", MachineItemKind.Button, "M415") with { Confirm = true },
-            Item("Setting", "Product offset", MachineItemKind.Setting, "D164") with { Scale = encoderMm, Decimals = 1, Unit = "mm", Minimum = 0, Maximum = 1000 },
-            Item("Setting", "Motor speed, set on HMI", MachineItemKind.Value, "D160") with { Scale = rollerMm * 60 / 1000, Decimals = 1, Unit = "m/min" },
-            Item("Setting", "Label length, set on HMI", MachineItemKind.Value, "D161") with { Scale = rollerMm, Decimals = 1, Unit = "mm" },
-            // HMI SystemSetting2 shows it beside the Label Offset entry: the offset the recipe sent to the PLC (D160..D169 block).
-            Item("Setting", "Label offset, set on HMI", MachineItemKind.Value, "D166") with { Scale = rollerMm, Decimals = 1, Unit = "mm" },
-            Item("Setting", "Acceleration", MachineItemKind.Setting, "D134") with { Scale = 0.001, Decimals = 3, Unit = "s", Minimum = 0, Maximum = 10 },
-            Item("Setting", "Next cycle delay", MachineItemKind.Setting, "D168") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 100 },
-            Item("Setting", "Reject delay on", MachineItemKind.Setting, "D170") with { Scale = encoderMm, Decimals = 1, Unit = "mm", Minimum = 0, Maximum = 1000 },
-            Item("Setting", "Reject delay off", MachineItemKind.Setting, "D172") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 300 },
-            Item("Setting", "Camera delay on", MachineItemKind.Setting, "D174") with { Scale = encoderMm, Decimals = 1, Unit = "mm", Minimum = 0, Maximum = 1000 },
+            // HOME ALL / MOVE ALL: rising edge of M208 / M207 (PLC steps 953 and 974), while the machine is OK.
+            // The HMI buttons show HOMING... / MOVING... while the PLC does it (M70 / M71).
+            Item(mainAxis, "HOME ALL", MachineItemKind.Button, "M208") with { Confirm = true, Status = "M70", Texts = "1=HOMING..." },
+            Item(mainAxis, "MOVE ALL", MachineItemKind.Button, "M207") with { Confirm = true, Status = "M71", Texts = "1=MOVING..." },
+            Item(mainAxis, "Axes homing", MachineItemKind.Lamp, "M116"),
+            Item(mainAxis, "Axes not reached", MachineItemKind.Lamp, "M115"),
 
-            // SETTING 2: this customer's own (weight check, PLC steps 1008..1056).
-            Item("Setting 2", "ZERO", MachineItemKind.Button, "M416") with { Confirm = true },
-            Item("Setting 2", "Cylinder", MachineItemKind.Switch, "M412") with { Confirm = true },
-            Item("Setting 2", "Weight", MachineItemKind.Value, "D236") with { Type = MachineDataType.Float, Decimals = 1 },
-            Item("Setting 2", "Weight target", MachineItemKind.Setting, "D234") with { Type = MachineDataType.Float, Decimals = 1, Minimum = 0, Maximum = 100 },
-            Item("Setting 2", "Weight offset", MachineItemKind.Setting, "D232") with { Type = MachineDataType.Float, Decimals = 1, Minimum = 0, Maximum = 100 },
-            Item("Setting 2", "Weight detection time", MachineItemKind.Setting, "D238") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 600 },
-            Item("Setting 2", "Cylinder delay off", MachineItemKind.Setting, "D239") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 600 },
+            // LABEL: dispense a label at each product (X4) while on, and count (PLC steps 144..369); DISPENSE one by hand.
+            // REJECT: the reject cylinder Y15 at a camera NG or a weight NG (steps 549..677); FORCED ON pushes it out.
+            // BTJD: the centering belt's inverter Y14 while the machine runs (step 349); FORCED ON runs it anyway.
+            Dispense(mainSwitches),
+            Label(mainSwitches),
+            Item(mainSwitches, "REJECT FORCED ON", MachineItemKind.Switch, "M431") with { Confirm = true },
+            Item(mainSwitches, "REJECT", MachineItemKind.Switch, "M430") with { Confirm = true },
+            Item(mainSwitches, "BTJD FORCED ON", MachineItemKind.Switch, "M414") with { Confirm = true },
+            Item(mainSwitches, "BTJD", MachineItemKind.Switch, "M404") with { Confirm = true },
         };
 
-        // COUNTER DATA: the totals and the system counters (32-bit; the HMI's reset macros write 0 to both words).
-        string[] counters = ["Total products", "Total labels", "System products", "System labels"];
-        int[] counterWords = [140, 142, 150, 152];
-        for (var i = 0; i < counters.Length; i++)
-        {
-            items.Add(Item("Counters", counters[i], MachineItemKind.Reset, $"D{counterWords[i]}") with { Type = MachineDataType.Int32, Confirm = true });
-        }
+        // SETTING (HMI screen 6, LABEL DISPENSE SETTING): the dispense values on the left, reject and camera on the right.
+        const string dispense = "Setting" + sep + "Label dispense setting";
+        const string reject = "Setting" + sep + "Reject and camera";
+        items.AddRange(
+        [
+            ProductOffset(dispense),
+            LabelOffset(dispense),
+            MotorSpeed(dispense),
+            LabelLength(dispense, "Label length, set on HMI"),
+            Item(dispense, "Acceleration", MachineItemKind.Setting, "D134") with { Scale = 0.001, Decimals = 3, Unit = "s", Minimum = 0, Maximum = 10 },
+            Item(dispense, "Next cycle delay", MachineItemKind.Setting, "D168") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 100 },
+            Item(reject, "Reject delay on", MachineItemKind.Setting, "D170") with { Scale = encoderMm, Decimals = 1, Unit = "mm", Minimum = 0, Maximum = 1000 },
+            Item(reject, "Reject delay off", MachineItemKind.Setting, "D172") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 300 },
+            Item(reject, "Camera delay on", MachineItemKind.Setting, "D174") with { Scale = encoderMm, Decimals = 1, Unit = "mm", Minimum = 0, Maximum = 1000 },
+            // HMI Setting1 "CHECK": Y16 triggers the camera once while M415 is on (PLC step 527).
+            Item(reject, "CAMERA CHECK", MachineItemKind.Button, "M415") with { Confirm = true },
+            Dispense(reject),
+            Label(reject),
+        ]);
 
-        // Inverter analog output (0-10 V, SD6180 = D221 at PLC step 1003), as the HMI: raw × 0.0782 / 10.
-        items.Add(Item("Counters", "BTJD speed", MachineItemKind.Setting, "D221") with { Scale = 0.00782, Decimals = 1, Minimum = 0, Maximum = 30 });
+        // SETTING 2 (HMI screen 7, WEIGHT SETTING): this customer's own weight check (PLC steps 1008..1056).
+        const string weightSetting = "Setting 2" + sep + "Weight setting";
+        const string weight = "Setting 2" + sep + "Weight";
+        items.AddRange(
+        [
+            Item(weightSetting, "Weight target", MachineItemKind.Setting, "D234") with { Type = MachineDataType.Float, Decimals = 1, Minimum = 0, Maximum = 100 },
+            Item(weightSetting, "Weight offset", MachineItemKind.Setting, "D232") with { Type = MachineDataType.Float, Decimals = 1, Minimum = 0, Maximum = 100 },
+            Item(weightSetting, "Weight detection time", MachineItemKind.Setting, "D238") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 600 },
+            Item(weightSetting, "Cylinder delay off", MachineItemKind.Setting, "D239") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 600 },
+            Item(weight, "Weight", MachineItemKind.Value, "D236") with { Type = MachineDataType.Float, Decimals = 1 },
+            Item(weight, "ZERO", MachineItemKind.Button, "M416") with { Confirm = true },
+            Item(weight, "Cylinder", MachineItemKind.Switch, "M412") with { Confirm = true },
+        ]);
 
-        // AUTO AXIS (HMI screens 40..43), laid out as the HMI: HOME ALL, MOVE ALL and SAVE AXIS TO RECIPE beside a framed
-        // panel per axis (its state, HOME, MOVE TO POS., the two jogs, MOVE SPEED, MOVE DISTANCE, and the position between
-        // the home sensor and the at-maximum lamps), HOMING SPEED and JOG SPEED under them, and the MAX AXIS SETTING screen.
+        // AUTO AXIS (HMI screens 40..43), laid out as the HMI: a framed panel per axis (its state, HOME, MOVE TO POS., the
+        // two jogs, MOVE SPEED, MOVE DISTANCE, and the position between the home sensor and the at-maximum lamps), two side
+        // by side, the MAX AXIS SETTING screen, and HOME ALL, MOVE ALL, SAVE AXIS TO RECIPE, HOMING SPEED and JOG SPEED
+        // in the bar along the bottom.
         // Pulses as the HMI shows them, raw × 0.0781 / 100 (mm, mm/s), all 32-bit. HOME and MOVE TO POS. are rising edges
         // of M200/M201/M205 and M202/M203/M204 (PLC steps 680..901: DSZR at the homing speed, DRVA to the move distance at
         // the move speed). The jogs are held (HMI momentary buttons): DRVI at the jog speed D268 while the bit is on (PLC
@@ -754,13 +779,6 @@ public static class BuiltInProfiles
                 with { Type = MachineDataType.Int32, Scale = axisMm, Decimals = 2, Unit = unit, Minimum = 0, Maximum = maximum };
         const string axisStates = "0=Axis position reached;1=Axis homed;2=Axis homing;3=Axis moving to position;4=Axis jogging;5=Axis stopped;"
             + "6=Axis moving to offset;7=Axis offset reached";
-        items.Add(Item("Auto axis", "HOME ALL", MachineItemKind.Button, "M208") with { Confirm = true, Status = "M70", Texts = "1=HOMING..." });
-        items.Add(Item("Auto axis", "MOVE ALL", MachineItemKind.Button, "M207") with { Confirm = true, Status = "M71", Texts = "1=MOVING..." });
-        // "SAVE AXIS TO RECIPE" (PLC step 941): copies the three positions into the move distances (D262, D272, D282);
-        // the recipe itself is then saved on the HMI.
-        items.Add(Item("Auto axis", "SAVE AXIS TO RECIPE", MachineItemKind.Button, "M206") with { Confirm = true });
-        items.Add(Axis("Auto axis", "HOMING SPEED", "D266", 10, "mm/s"));
-        items.Add(Axis("Auto axis", "JOG SPEED", "D268", 10, "mm/s"));
         (string Panel, int Position, int State, string Home, string Move, string Toward, string TowardBit, string Away, string AwayBit,
             int Speed, int Distance, string Sensor, string Limit, string Homing, string Moving)[] axes =
         [
@@ -770,7 +788,7 @@ public static class BuiltInProfiles
         ];
         foreach (var axis in axes)
         {
-            var group = "Auto axis" + MachineProfile.PanelSeparator + axis.Panel;
+            var group = "Auto axis" + sep + axis.Panel;
             // HOMING... / MOVING... while the PLC does it, as the HMI buttons (they read M50..M52 / M55..M57).
             items.Add(Item(group, "HOME", MachineItemKind.Button, axis.Home) with { Confirm = true, Status = axis.Homing, Texts = "1=HOMING..." });
             items.Add(Item(group, "MOVE TO POS.", MachineItemKind.Button, axis.Move)
@@ -789,17 +807,61 @@ public static class BuiltInProfiles
         }
 
         // MAX AXIS SETTING (screen 42): beyond it, alarms "AutoAxis 1/2 Maximum Reached" (PLC steps 43..55).
-        const string maximums = "Auto axis" + MachineProfile.PanelSeparator + "Max axis setting";
+        const string maximums = "Auto axis" + sep + "Max axis setting";
+        const string allAxes = "Auto axis" + sep + "All axes";
         items.Add(Axis(maximums, "Appc Vert Max Move", "D200", 500, "mm"));
         items.Add(Axis(maximums, "Appc Horiz Max Move", "D202", 500, "mm"));
         items.Add(Axis(maximums, "Centering Horiz Max Move", "D204", 500, "mm"));
+        items.Add(Item(allAxes, "HOME ALL", MachineItemKind.Button, "M208") with { Confirm = true, Status = "M70", Texts = "1=HOMING..." });
+        items.Add(Item(allAxes, "MOVE ALL", MachineItemKind.Button, "M207") with { Confirm = true, Status = "M71", Texts = "1=MOVING..." });
+        // "SAVE AXIS TO RECIPE" (PLC step 941): copies the three positions into the move distances (D262, D272, D282);
+        // the recipe itself is then saved on the HMI.
+        items.Add(Item(allAxes, "SAVE AXIS TO RECIPE", MachineItemKind.Button, "M206") with { Confirm = true });
+        items.Add(Axis(allAxes, "HOMING SPEED", "D266", 10, "mm/s"));
+        items.Add(Axis(allAxes, "JOG SPEED", "D268", 10, "mm/s"));
 
-        // SYSTEM SETTING: the delays (the machine lock date is not shown).
-        items.Add(Item("System", "Buzzer delay off", MachineItemKind.Setting, "D192") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 300 });
-        items.Add(Item("System", "Gap detect alarm delay on", MachineItemKind.Setting, "D190") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 600 });
-        items.Add(Item("System", "Camera delay off", MachineItemKind.Setting, "D355") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 600 });
+        // COUNTERS (HMI screen 34, TOTAL COUNTER DATA & INVERTER SETTING): the totals (32-bit; the HMI's reset macros write
+        // 0 to both words) and the inverter analog output (0-10 V, SD6180 = D221 at PLC step 1003), raw × 0.0782 / 10.
+        const string totals = "Counters" + sep + "Total counter data & inverter setting";
+        items.Add(Item(totals, "Total products", MachineItemKind.Reset, "D140") with { Type = MachineDataType.Int32, Confirm = true });
+        items.Add(Item(totals, "Total labels", MachineItemKind.Reset, "D142") with { Type = MachineDataType.Int32, Confirm = true });
+        items.Add(Item(totals, "BTJD speed", MachineItemKind.Setting, "D221") with { Scale = 0.00782, Decimals = 1, Minimum = 0, Maximum = 30 });
+
+        // IO LIST (HMI screen 32): the inputs beside the outputs.
+        const string ioInputs = "IO list" + sep + "Inputs (X)";
+        const string ioOutputs = "IO list" + sep + "Outputs (Y)";
+        (string Address, string Name)[] inputs =
+        [
+            ("X0", "Pulse input (HSC235)"), ("X1", "HSC236"), ("X2", "HSC237"), ("X3", "HSC238"), ("X4", "Label product sensor"),
+            ("X5", "Camera product sensor"), ("X6", "Reject sensor"), ("X7", "Label gap sensor"), ("X10", "Label end switch"),
+            ("X11", "Start button"), ("X12", "Stop button"), ("X13", "Emergency stop"), ("X14", "Appc vertical home sensor"),
+            ("X15", "Appc horizontal home sensor"), ("X16", "Centering horizontal home sensor"), ("X17", "Camera NG signal"),
+            ("X20", "Camera OK signal"),
+        ];
+        items.AddRange(inputs.Select(input => Item(ioInputs, input.Name, MachineItemKind.Lamp, input.Address)));
+        (string Address, string Name)[] outputs =
+        [
+            ("Y0", "Label dispense pulse"), ("Y1", "Appc vertical pulse"), ("Y2", "Appc horizontal pulse"), ("Y3", "Centering horizontal pulse"),
+            ("Y4", "Appc vertical direction"), ("Y5", "Appc horizontal direction"), ("Y6", "Centering horizontal direction"),
+            ("Y7", "Weight check cylinder"), ("Y10", "Spare output"), ("Y11", "Green tower light"), ("Y12", "Red tower light"),
+            ("Y13", "Buzzer"), ("Y14", "Inverter run relay"), ("Y15", "Reject cylinder"), ("Y16", "Camera signal"),
+        ];
+        items.AddRange(outputs.Select(output => Item(ioOutputs, output.Name, MachineItemKind.Lamp, output.Address)));
+
+        // SYSTEM (HMI screens 36, 37 and 39): SYSTEM SETTING with the system counters (32-bit) and the delays, beside
+        // DISPENSER ROLLER SETTING (the values the HMI sent, and the load cell's factor). The machine lock date is not shown.
+        const string system = "System" + sep + "System setting";
+        const string roller = "System" + sep + "Dispenser roller setting";
+        items.Add(Item(system, "System products", MachineItemKind.Reset, "D150") with { Type = MachineDataType.Int32, Confirm = true });
+        items.Add(Item(system, "System labels", MachineItemKind.Reset, "D152") with { Type = MachineDataType.Int32, Confirm = true });
+        items.Add(Item(system, "Buzzer delay off", MachineItemKind.Setting, "D192") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 300 });
+        items.Add(Item(system, "Gap detect alarm delay on", MachineItemKind.Setting, "D190") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 600 });
+        items.Add(Item(system, "Camera delay off", MachineItemKind.Setting, "D355") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 600 });
+        items.Add(LabelOffset(roller));
+        items.Add(MotorSpeed(roller));
+        items.Add(LabelLength(roller, "Max label length, set on HMI"));
         // DISPENSER ROLLER SETTING's "Weight Adjust": the load cell's factor (PLC step 1031, D227 = input × D400).
-        items.Add(Item("System", "Weight adjust", MachineItemKind.Setting, "D400") with { Type = MachineDataType.Float, Decimals = 0, Minimum = 0, Maximum = 200 });
+        items.Add(Item(roller, "Weight adjust", MachineItemKind.Setting, "D400") with { Type = MachineDataType.Float, Decimals = 0, Minimum = 0, Maximum = 200 });
 
         // ALARMS, with the HMI's bottom-bar ALARM RESET and BUZZER RESET: always shown beside the chosen screen.
         items.Add(Item("Alarms", "ALARM RESET", MachineItemKind.Button, "M300"));
@@ -817,23 +879,6 @@ public static class BuiltInProfiles
             items.Add(Item("Alarms", alarms[i], MachineItemKind.Alarm, i < 16 ? $"D100.{i:X}" : $"D101.{i - 16:X}"));
         }
 
-        (string Address, string Name)[] inputs =
-        [
-            ("X0", "Pulse input (HSC235)"), ("X1", "HSC236"), ("X2", "HSC237"), ("X3", "HSC238"), ("X4", "Label product sensor"),
-            ("X5", "Camera product sensor"), ("X6", "Reject sensor"), ("X7", "Label gap sensor"), ("X10", "Label end switch"),
-            ("X11", "Start button"), ("X12", "Stop button"), ("X13", "Emergency stop"), ("X14", "Appc vertical home sensor"),
-            ("X15", "Appc horizontal home sensor"), ("X16", "Centering horizontal home sensor"), ("X17", "Camera NG signal"),
-            ("X20", "Camera OK signal"),
-        ];
-        items.AddRange(inputs.Select(input => Item("Inputs (X)", input.Name, MachineItemKind.Lamp, input.Address)));
-        (string Address, string Name)[] outputs =
-        [
-            ("Y0", "Label dispense pulse"), ("Y1", "Appc vertical pulse"), ("Y2", "Appc horizontal pulse"), ("Y3", "Centering horizontal pulse"),
-            ("Y4", "Appc vertical direction"), ("Y5", "Appc horizontal direction"), ("Y6", "Centering horizontal direction"),
-            ("Y7", "Weight check cylinder"), ("Y10", "Spare output"), ("Y11", "Green tower light"), ("Y12", "Red tower light"),
-            ("Y13", "Buzzer"), ("Y14", "Inverter run relay"), ("Y15", "Reject cylinder"), ("Y16", "Camera signal"),
-        ];
-        items.AddRange(outputs.Select(output => Item("Outputs (Y)", output.Name, MachineItemKind.Lamp, output.Address)));
         // The HMI's password levels (each element's level, or the level of the button leading to its screen): the axis
         // speeds and distances USER2; Setting, Setting 2 and loading a recipe SUPERVISOR; the total counters' reset and
         // the axis maximums ADMIN; the system screens and the system counters' reset SYSADMIN. The rest USER1.

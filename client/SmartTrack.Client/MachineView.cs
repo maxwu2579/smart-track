@@ -75,6 +75,8 @@ public sealed class MachineView : UserControl
         AutoSize = true, Font = Theme.Body(10.5f, FontStyle.Bold), Margin = new Padding(8, 10, 0, 6), UseMnemonic = false,
     };
     private PageColumn? _left;
+    // The rows holding two panels side by side (made again at each Arrange; the sections in them are not theirs).
+    private readonly List<TableLayoutPanel> _pairs = [];
     private PageColumn? _right;
     private Section? _noValues;
     private Section? _noAlarms;
@@ -185,6 +187,15 @@ public sealed class MachineView : UserControl
         }
     }
 
+    // Panels side by side, as on the HMI's screens: one tab shown (not All, not while editing) on a wide enough page.
+    private bool TwoColumns => !Editing && _choice != MachinePageLayout.All && _width >= PageKit.Px(this, 1000);
+
+    private int PairGap => PageKit.Px(this, 10);
+
+    // The width a group's rows have: the page's, or half of it beside another panel (less the panel's padding).
+    private int GroupWidth(MachineProfile profile, string group) =>
+        MachinePageLayout.Paired(profile, group, TwoColumns) ? (_width - PairGap) / 2 - PageKit.Px(this, 28) : _width;
+
     private bool Resized() => Math.Abs(Available(_choice) - _width) > PageKit.Px(this, 48);
 
     // The width the values of a tab have: like the HMI, a tab fills the page's width rather than one narrow column.
@@ -258,7 +269,13 @@ public sealed class MachineView : UserControl
             }
             else
             {
-                AddGroup(section, items);
+                AddGroup(section, items, GroupWidth(profile, name));
+                if (TwoColumns && MachinePageLayout.Paired(profile, name, twoColumns: true))
+                {
+                    // Beside another panel it is as high as the taller one: the space left goes under its rows.
+                    section.Add(new Panel { Height = 0, Margin = Padding.Empty, BackColor = Color.Transparent });
+                    section.RowStyles[^1] = new RowStyle(SizeType.Percent, 100);
+                }
             }
 
             _sections[name] = section;
@@ -488,9 +505,34 @@ public sealed class MachineView : UserControl
         var (left, right) = MachinePageLayout.Arrange(Shown, _choice, Editing);
         _left.Clear();
         _right.Clear();
-        foreach (var group in left)
+        ClearPairs();
+        foreach (var row in MachinePageLayout.Rows(left, TwoColumns))
         {
-            _left.Add(_sections[group]);
+            if (row.Count == 1)
+            {
+                _left.Add(_sections[row[0]]);
+                continue;
+            }
+
+            // Two framed panels beside each other, as high as the taller one.
+            var pair = new TableLayoutPanel
+            {
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, RowCount = 1, BackColor = Color.Transparent,
+                Margin = new Padding(0, 0, 0, 10), Padding = new Padding(0),
+            };
+            pair.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            pair.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            pair.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            for (var column = 0; column < 2; column++)
+            {
+                var section = _sections[row[column]];
+                section.Dock = DockStyle.Fill;
+                section.Margin = new Padding(column == 0 ? 0 : PairGap / 2, 0, column == 0 ? PairGap / 2 : 0, 0);
+                pair.Controls.Add(section, column, 0);
+            }
+
+            _pairs.Add(pair);
+            _left.Add(pair);
         }
 
         if (left.Count == 0)
@@ -505,6 +547,10 @@ public sealed class MachineView : UserControl
 
         _left.Finish();
         _right.Finish();
+        // Paused while the values change: the shown tables innermost first (the sections, their rows, the columns), and
+        // the sections not shown.
+        var shown = Tables(_content!).ToList();
+        _tables = [.. _sections.Values.Concat([_noValues, _noAlarms]).SelectMany(Tables).Except(shown), .. shown];
         // One group, or nothing to put on the right: the left column takes the whole width.
         (_content as PageSplit)?.ShowRight(right.Count > 0);
         UpdateBar();
@@ -524,10 +570,30 @@ public sealed class MachineView : UserControl
         }
     }
 
+    // The rows of two panels, without the panels (they are put elsewhere at the next Arrange).
+    private void ClearPairs()
+    {
+        foreach (var pair in _pairs)
+        {
+            foreach (var section in pair.Controls.OfType<Section>().ToList())
+            {
+                pair.Controls.Remove(section);
+                section.Dock = DockStyle.None;
+                section.Margin = new Padding(0, 0, 0, 10);
+            }
+
+            pair.Parent?.Controls.Remove(pair);
+            pair.Dispose();
+        }
+
+        _pairs.Clear();
+    }
+
     // The sections not in a column are not disposed with the page: done here.
     private void DisposeSections()
     {
         _ = ReleaseHoldAsync("The page was rebuilt");
+        ClearPairs();
         foreach (var section in _sections.Values.Concat(new[] { _noValues, _noAlarms }.OfType<Section>()))
         {
             section.Dispose();
@@ -538,33 +604,8 @@ public sealed class MachineView : UserControl
         _noAlarmsNote = null;
     }
 
-    private void AddGroup(Section section, IReadOnlyList<MachineItem> items)
+    private void AddGroup(Section section, IReadOnlyList<MachineItem> items, int width)
     {
-        // An alarm tab's buttons (ALARM RESET…) are already in the alarm strip above it.
-        var buttons = MachinePageLayout.AlarmPanel(items) ? []
-            : items.Where(item => item.Kind is MachineItemKind.Button or MachineItemKind.Switch or MachineItemKind.Hold).Select(ActionButton).ToArray();
-        // Rows that do not wrap (a wrapping row is measured narrow by the section and leaves empty space below), each
-        // as full as the width allows.
-        var line = new List<Control>();
-        var used = 0;
-        foreach (var button in buttons)
-        {
-            var width = button.GetPreferredSize(Size.Empty).Width + PageKit.Px(this, 8);
-            if (line.Count > 0 && used + width > _width)
-            {
-                AddButtons(section, line);
-                (line, used) = ([], 0);
-            }
-
-            line.Add(button);
-            used += width;
-        }
-
-        if (line.Count > 0)
-        {
-            AddButtons(section, line);
-        }
-
         var values = items.Where(item => item.Kind is MachineItemKind.Value or MachineItemKind.Setting or MachineItemKind.Reset or MachineItemKind.Recipe).ToList();
         if (values.Count > 0)
         {
@@ -575,7 +616,7 @@ public sealed class MachineView : UserControl
             var name = values.Max(item => TextRenderer.MeasureText(item.Unit.Length > 0 ? $"{item.Name} ({item.Unit})" : item.Name, font).Width);
             var cell = name + PageKit.Px(this, 12 + 150 + 12 + 28)
                 + (values.Any(item => item.Kind is MachineItemKind.Reset or MachineItemKind.Recipe) ? PageKit.Px(this, 100) : 0);
-            var columns = Math.Clamp(_width / Math.Max(1, cell), 1, Math.Min(4, values.Count));
+            var columns = Math.Clamp(width / Math.Max(1, cell), 1, Math.Min(4, values.Count));
             var rows = (values.Count + columns - 1) / columns;
             var table = new TableLayoutPanel
             {
@@ -623,6 +664,32 @@ public sealed class MachineView : UserControl
             section.Add(table);
         }
 
+        // Then the switches and buttons, under the values as on the HMI screens (FUKA Main: the counters, then NG Function).
+        // An alarm tab's buttons (ALARM RESET…) are already in the alarm strip above it.
+        var buttons = MachinePageLayout.AlarmPanel(items) ? []
+            : items.Where(item => item.Kind is MachineItemKind.Button or MachineItemKind.Switch or MachineItemKind.Hold).Select(ActionButton).ToArray();
+        // Rows that do not wrap (a wrapping row is measured narrow by the section and leaves empty space below), each
+        // as full as the width allows.
+        var line = new List<Control>();
+        var used = 0;
+        foreach (var button in buttons)
+        {
+            var buttonWidth = button.GetPreferredSize(Size.Empty).Width + PageKit.Px(this, 8);
+            if (line.Count > 0 && used + buttonWidth > width)
+            {
+                AddButtons(section, line);
+                (line, used) = ([], 0);
+            }
+
+            line.Add(button);
+            used += buttonWidth;
+        }
+
+        if (line.Count > 0)
+        {
+            AddButtons(section, line);
+        }
+
         var alarms = items.Where(item => item.Kind == MachineItemKind.Alarm).ToList();
         if (alarms.Count > 0)
         {
@@ -630,7 +697,7 @@ public sealed class MachineView : UserControl
             // the active ones.
             var every = MachinePageLayout.AlarmPanel(items);
             var summary = new Label { AutoSize = true, Font = Theme.Body(11f, FontStyle.Bold), Margin = new Padding(0, 2, 0, 6), UseMnemonic = false };
-            var list = new LampList(Theme.Red, showDevice: every) { Columns = every ? LampColumns(420) : 1 };
+            var list = new LampList(Theme.Red, showDevice: every) { Columns = every ? LampColumns(width, 420) : 1 };
             section.Add(summary);
             section.Add(list);
             if (!every)
@@ -652,14 +719,14 @@ public sealed class MachineView : UserControl
         var lamps = items.Where(item => item.Kind == MachineItemKind.Lamp).ToList();
         if (lamps.Count > 0)
         {
-            var list = new LampList(Theme.Pass, showDevice: true) { Columns = LampColumns(340) };
+            var list = new LampList(Theme.Pass, showDevice: true) { Columns = LampColumns(width, 340) };
             section.Add(list);
             _renderers.Add(reading => list.SetItems(lamps.Select(item => reading?.Of(item) is { } value ? Lamp(value)
                 : new LampItem(item.Address, item.Name, false)).ToList()));
         }
     }
 
-    private int LampColumns(int logical) => Math.Clamp(_width / Math.Max(1, PageKit.Px(this, logical)), 1, 4);
+    private int LampColumns(int width, int logical) => Math.Clamp(width / Math.Max(1, PageKit.Px(this, logical)), 1, 4);
 
     private static void AddButtons(Section section, List<Control> row)
     {
@@ -675,20 +742,6 @@ public sealed class MachineView : UserControl
     private void AddEditableGroup(Section section, string group, IReadOnlyList<MachineItem> items)
     {
         section.ContextMenuStrip = GroupMenu(group);
-        var buttons = items.Where(item => item.Kind is MachineItemKind.Button or MachineItemKind.Switch or MachineItemKind.Hold).Select(item =>
-        {
-            var button = new DarkButton($"{item.Name} · {item.Address}{LevelMark(item)}", ButtonKind.Neutral, 10f) { AutoSize = true, TouchHeight = 44, UseMnemonic = false };
-            button.Click += (_, _) => EditRow(item);
-            button.ContextMenuStrip = RowMenu(item);
-            return button;
-        }).ToArray();
-        foreach (var row in buttons.Chunk(3))
-        {
-            var panel = PageKit.Buttons(row);
-            panel.WrapContents = false;
-            section.Add(panel);
-        }
-
         var values = items.Where(item => MachinePageEdit.Place(item.Kind) == 1).ToList();
         if (values.Count > 0)
         {
@@ -721,6 +774,20 @@ public sealed class MachineView : UserControl
             }
 
             section.Add(table);
+        }
+
+        var buttons = items.Where(item => item.Kind is MachineItemKind.Button or MachineItemKind.Switch or MachineItemKind.Hold).Select(item =>
+        {
+            var button = new DarkButton($"{item.Name} · {item.Address}{LevelMark(item)}", ButtonKind.Neutral, 10f) { AutoSize = true, TouchHeight = 44, UseMnemonic = false };
+            button.Click += (_, _) => EditRow(item);
+            button.ContextMenuStrip = RowMenu(item);
+            return button;
+        }).ToArray();
+        foreach (var row in buttons.Chunk(3))
+        {
+            var panel = PageKit.Buttons(row);
+            panel.WrapContents = false;
+            section.Add(panel);
         }
 
         foreach (var (kind, colour) in new[] { (MachineItemKind.Alarm, Theme.Red), (MachineItemKind.Lamp, Theme.Pass) })

@@ -150,7 +150,7 @@ public sealed class MachineAccessTests : IDisposable
     [Fact]
     public void The_FUKA_rows_need_the_HMI_levels()
     {
-        int Level(string address) => BuiltInProfiles.Fuka.Items.Single(item => item.Address == address && item.Writes).Level;
+        int Level(string address) => BuiltInProfiles.Fuka.Items.Where(item => item.Address == address && item.Writes).Select(item => item.Level).Distinct().Single();
 
         Assert.Equal(0, Level("M410"));
         Assert.Equal(0, Level("D130"));

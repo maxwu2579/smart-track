@@ -3,7 +3,7 @@ namespace SmartTrack.ClientCore.Machine;
 /// <summary>
 /// The changes the Machine page's edit mode makes to a profile's rows: each takes the rows and returns new ones (the
 /// rows themselves are records, never changed). A tab is a group (<see cref="MachineProfile.GroupOf"/>); its rows are
-/// shown by kind (buttons, then values, then alarms, then lamps), so moving a row up or down moves it among the rows of
+/// shown by kind (values, then switches and buttons, then alarms, then lamps), so moving a row up or down moves it among the rows of
 /// its group shown the same way.
 /// </summary>
 public static class MachinePageEdit

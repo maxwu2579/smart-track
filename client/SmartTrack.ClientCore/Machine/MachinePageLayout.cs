@@ -83,6 +83,20 @@ public static class MachinePageLayout
 
         return (GroupsOf(profile, chosen, editing), []);
     }
+
+    /// <summary>
+    /// The panels of one tab in rows: two side by side, like the framed boxes beside each other on an HMI screen
+    /// (FUKA Main: MAIN MENU beside AUTO AXIS, the switches under them), in profile order; an odd last one alone, on the
+    /// whole width. One per row when <paramref name="twoColumns"/> is false (a narrow window, All, or editing).
+    /// </summary>
+    public static IReadOnlyList<IReadOnlyList<string>> Rows(IReadOnlyList<string> groups, bool twoColumns) =>
+        twoColumns && groups.Count > 1
+            ? groups.Chunk(2).Select(row => (IReadOnlyList<string>)row).ToList()
+            : groups.Select(group => (IReadOnlyList<string>)[group]).ToList();
+
+    /// <summary>Whether <paramref name="group"/> shares its row with another panel of its tab (it then has half the width).</summary>
+    public static bool Paired(MachineProfile profile, string group, bool twoColumns) =>
+        Rows(GroupsOf(profile, MachineProfile.TabOf(group)), twoColumns).Any(row => row.Count == 2 && row.Contains(group, StringComparer.Ordinal));
 }
 
 /// <summary>
