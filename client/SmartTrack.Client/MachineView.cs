@@ -2032,9 +2032,15 @@ public sealed class MachineView : UserControl
         });
     }
 
-    // Setting 3 and the other $M rows while the PLC is not read.
-    private MachineReading? MemoryReading() =>
-        _monitor.Profile.Items.Any(item => MachineMemory.Holds(item.Address)) ? _monitor.ReadMemory() : null;
+    // While the PLC is not read: Setting 3 and the machine's numbers as last read (the HMI keeps showing its numbers too).
+    private MachineReading? MemoryReading()
+    {
+        var (reading, at) = _monitor.ReadKnown();
+        _knownAt = at;
+        return reading.Values.Count > 0 ? reading : null;
+    }
+
+    private DateTimeOffset? _knownAt;
 
     // A recipe number for the machine's own recipes (a profile with the HMI): asked, confirmed, then loaded.
     private async Task ChangeAsync(MachineItem item)
@@ -2295,7 +2301,8 @@ public sealed class MachineView : UserControl
         }
         else if (_error.Length > 0)
         {
-            Set(_status, "NO CONNECTION — " + _error, Theme.BadText);
+            Set(_status, "NO CONNECTION — " + _error + (_knownAt is { } at
+                ? $" The numbers shown are those last read, {at.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}." : ""), Theme.BadText);
         }
         else if (_result.Length > 0)
         {
@@ -2520,8 +2527,9 @@ internal sealed class ValueBox : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
+        // As the HMI, whatever the connection: an entry keeps its thick frame and yellow digits, a value its blue ones.
         var live = _entry && _ready;
-        var border = _always && _hover ? Theme.Cyan : !_entry ? Theme.Line : !live ? Theme.Disabled : _hover || Focused ? Theme.Cyan : Theme.Ink2;
+        var border = _always && _hover ? Theme.Cyan : !_entry ? Theme.Line : live && (_hover || Focused) ? Theme.Cyan : Theme.Ink2;
         var width = Math.Max(1, PageKit.Px(this, _entry ? 2 : 1));
         using (var pen = new Pen(border, width))
         {
@@ -2530,7 +2538,7 @@ internal sealed class ValueBox : Control
         }
 
         // As the HMI: yellow digits can be changed, blue ones are only shown.
-        var ink = _value == "—" ? Theme.Ink3 : _entry ? EntryInk : Theme.InfoText;
+        var ink = _entry ? EntryInk : Theme.InfoText;
         TextRenderer.DrawText(e.Graphics, _value, Font, ClientRectangle, ink,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
     }

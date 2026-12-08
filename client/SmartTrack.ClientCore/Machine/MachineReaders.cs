@@ -122,11 +122,42 @@ public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time
     /// <summary>
     /// The profile's $M rows alone, from Smart Track's memory: shown while the PLC is not read (they are not the machine's).
     /// </summary>
-    public MachineReading ReadMemory()
+    public MachineReading ReadMemory() => ReadKnown().Reading;
+
+    /// <summary>
+    /// What can be shown while the PLC is not read, as the HMI keeps showing its numbers: Smart Track's own words ($M)
+    /// and the numbers (settings and values) the PLC last gave, with when (null when none was read on this computer).
+    /// Lamps, alarms and buttons are not: their state of then would be taken for the machine's now.
+    /// </summary>
+    public (MachineReading Reading, DateTimeOffset? At) ReadKnown()
     {
         var profile = Profile;
-        var local = profile with { Items = profile.Items.Where(item => !item.RecipeValue && MachineMemory.Holds(item.Address)).ToList() };
-        return MachineReading.Decode(local, _memory.Read(local.Words()));
+        var (last, at) = _memory.LastPlc();
+        var words = new Dictionary<string, short>(last, StringComparer.Ordinal);
+        var items = new List<MachineItem>();
+        foreach (var item in profile.Items.Where(item => !item.RecipeValue && !item.IsBit))
+        {
+            var one = profile with { Items = [item] };
+            var needed = one.Words();
+            if (needed.All(MachineMemory.Holds))
+            {
+                foreach (var (device, value) in _memory.Read(needed))
+                {
+                    words[device] = value;
+                }
+
+                items.Add(item);
+            }
+            // Not a speed in the top bar: the machine's speed of then is not its speed now.
+            else if ((item.Kind is MachineItemKind.Setting or MachineItemKind.Recipe
+                      || item.Kind == MachineItemKind.Value && item.Bar == MachineBarPlace.None) && needed.All(words.ContainsKey))
+            {
+                items.Add(item);
+            }
+        }
+
+        var known = profile with { Items = items };
+        return (MachineReading.Decode(known, words), items.Any(item => !MachineMemory.Holds(item.Address)) ? at : null);
     }
 
     /// <summary>The source in use (for Settings).</summary>
@@ -476,7 +507,81 @@ public sealed class MachineMemory(string? directory)
     private readonly object _gate = new();
     private Dictionary<string, short>? _words;
 
+    public const string LastFileName = "machine-last-values.json";
+    private static readonly TimeSpan SaveEvery = TimeSpan.FromSeconds(30);
+    private Dictionary<string, short>? _plc;
+    private DateTimeOffset? _plcAt;
+    private DateTimeOffset _plcSaved = DateTimeOffset.MinValue;
+
     public static bool Holds(string device) => device.StartsWith("$M", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The PLC's words of its last reading (kept across restarts), and when.</summary>
+    public (IReadOnlyDictionary<string, short> Words, DateTimeOffset? At) LastPlc()
+    {
+        lock (_gate)
+        {
+            if (_plc is null)
+            {
+                _plc = new Dictionary<string, short>(StringComparer.Ordinal);
+                try
+                {
+                    if (directory is not null && File.Exists(Path.Combine(directory, LastFileName))
+                        && System.Text.Json.JsonSerializer.Deserialize<LastValues>(File.ReadAllText(Path.Combine(directory, LastFileName))) is { Words: { } kept } file)
+                    {
+                        _plc = new Dictionary<string, short>(kept, StringComparer.Ordinal);
+                        _plcAt = file.At;
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException)
+                {
+                }
+            }
+
+            return (new Dictionary<string, short>(_plc, StringComparer.Ordinal), _plcAt);
+        }
+    }
+
+    // A reading of the real PLC: kept, written to the file at most every 30 seconds.
+    private void RememberPlc(IReadOnlyDictionary<string, short> words)
+    {
+        lock (_gate)
+        {
+            LastPlc();
+            foreach (var (device, value) in words)
+            {
+                _plc![device] = value;
+            }
+
+            var now = DateTimeOffset.Now;
+            _plcAt = now;
+            if (directory is null || now - _plcSaved < SaveEvery)
+            {
+                return;
+            }
+
+            _plcSaved = now;
+            var path = Path.Combine(directory, LastFileName);
+            var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                Directory.CreateDirectory(directory);
+                File.WriteAllText(temporary, System.Text.Json.JsonSerializer.Serialize(new LastValues(now, _plc!)));
+                File.Move(temporary, path, overwrite: true);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                try
+                {
+                    File.Delete(temporary);
+                }
+                catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+    }
+
+    private sealed record LastValues(DateTimeOffset At, Dictionary<string, short> Words);
 
     public IReadOnlyDictionary<string, short> Read(IEnumerable<string> devices)
     {
@@ -577,9 +682,15 @@ public sealed class MachineMemory(string? directory)
             var words = new Dictionary<string, short>(StringComparer.Ordinal);
             if (plc.Count > 0)
             {
-                foreach (var (device, value) in await inner.ReadAsync(plc, cancellationToken).ConfigureAwait(false))
+                var read = await inner.ReadAsync(plc, cancellationToken).ConfigureAwait(false);
+                foreach (var (device, value) in read)
                 {
                     words[device] = value;
+                }
+
+                if (!inner.IsSimulated)
+                {
+                    memory.RememberPlc(read);
                 }
             }
 
