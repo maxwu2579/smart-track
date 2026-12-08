@@ -26,7 +26,7 @@ public static class MachineProfileExcel
             + "Empty: a group by kind."),
         ("Name", "What the operator sees, like the HMI's caption."),
         ("Kind", "Value = a number shown (D). Setting = a number shown and changed by clicking its box (D). Reset = a number with a Reset button that writes 0 (D). "
-            + "Switch = on/off (M). Button = a press: 1, held 0.3 s, then 0 (M). Alarm = red lamp listed only while on. Lamp = green lamp. "
+            + "Switch = on/off (M). Button = a press: 1, held 0.3 s, then 0 (M). Hold = on only while held, a jog (M; released after 10 s at most). Alarm = red lamp listed only while on. Lamp = green lamp. "
             + "Recipe = the machine's recipe number (D), written with Load… and offered when the console's product changes; set its Trigger."),
         ("Address", "D100 register; D100.3 bit 3 of D100 (bits 0..F, for Alarm and Lamp); M12 relay; X10 / Y5 input / output, octal as on the FX5U; "
             + "SM400 special relay, SD210 special register (X, Y, SM and SD are read only)."),
@@ -37,7 +37,7 @@ public static class MachineProfileExcel
         ("Unit", "Shown after the name, like s, mm, PPM: Product offset (mm)."),
         ("Texts", "Names for values: 0=Off;1=On or 0=Reject product;1=Stop machine. For a Value or a Switch."),
         ("Minimum / Maximum", "Allowed range of a Setting, in shown units. Empty: no limit beyond the register."),
-        ("Confirm", "Yes: Smart Track asks before doing it (Setting, Reset, Switch, Button, Recipe)."),
+        ("Confirm", "Yes: Smart Track asks before doing it (Setting, Reset, Switch, Button, Recipe). A Hold always asks once before jogging."),
         ("Trigger", "For a Setting or a Recipe: an M bit pressed after the value is written (FUKA: Recipe D251, Trigger M231). Empty: none."),
         ("Level", "The password level needed to operate it, as on the HMI: USER1 (empty: no password), USER2, USER3, SUPERVISOR, ENGINEER, "
             + "ADMIN, DEVICE, SYSADMIN (or 0..7). The passwords are set in Settings › Machine link."),
@@ -51,6 +51,7 @@ public static class MachineProfileExcel
     [
         new() { Group = "Operate", Name = "START", Kind = MachineItemKind.Switch, Address = "M10", Confirm = true },
         new() { Group = "Operate", Name = "ALARM RESET", Kind = MachineItemKind.Button, Address = "M20" },
+        new() { Group = "Operate", Name = "JOG UP", Kind = MachineItemKind.Hold, Address = "M60" },
         new() { Group = "Settings", Name = "Speed setting", Kind = MachineItemKind.Setting, Address = "D200", Scale = 0.1, Decimals = 1, Unit = "m/min",
                 Minimum = 0, Maximum = 60, Confirm = true },
         new() { Group = "Status", Name = "Speed", Kind = MachineItemKind.Value, Address = "D210", Scale = 0.1, Decimals = 1, Unit = "m/min" },

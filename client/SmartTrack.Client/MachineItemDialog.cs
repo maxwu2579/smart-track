@@ -18,6 +18,8 @@ internal sealed class MachineItemDialog : Form
         (MachineItemKind.Reset, "Reset — a number with RESET", "A number with a RESET button that writes 0, like a counter (D register; Int32 for a 32-bit counter)."),
         (MachineItemKind.Switch, "Switch — on / off", "An on/off button, like an HMI maintained button or selector (M bit, like M400)."),
         (MachineItemKind.Button, "Button — a press", "A press: 1, held 0.3 s, then 0, like an HMI momentary button (M bit, like M410)."),
+        (MachineItemKind.Hold, "Hold — on while held (jog)", "On only while the button is held, like an HMI jog button (M bit, like M60). "
+            + "Released when let go, when the pointer leaves it, when the page is left, and after 10 s at most."),
         (MachineItemKind.Alarm, "Alarm — red, listed while on", "Listed in red while on (M bit, X, Y, SM, or a bit of a register like D100.3)."),
         (MachineItemKind.Lamp, "Lamp — green dot", "A green dot while on (M bit, X, Y, SM, or a bit of a register like D100.3)."),
         (MachineItemKind.Recipe, "Recipe — the machine's recipe number", "The recipe number, written with LOAD… and offered when the console's product changes (D register; set its trigger)."),
@@ -114,7 +116,7 @@ internal sealed class MachineItemDialog : Form
         }
 
         static bool Always(MachineItemKind kind) => true;
-        static bool Number(MachineItemKind kind) => kind is not (MachineItemKind.Switch or MachineItemKind.Button or MachineItemKind.Alarm or MachineItemKind.Lamp);
+        static bool Number(MachineItemKind kind) => kind is not (MachineItemKind.Switch or MachineItemKind.Button or MachineItemKind.Hold or MachineItemKind.Alarm or MachineItemKind.Lamp);
         static bool Bounded(MachineItemKind kind) => kind is MachineItemKind.Setting or MachineItemKind.Recipe;
         static bool Named(MachineItemKind kind) => kind is MachineItemKind.Value or MachineItemKind.Switch;
         Field(layout, 0, 0, "Tab", _group, Always);
@@ -252,7 +254,7 @@ internal sealed class MachineItemDialog : Form
         }
 
         var kind = Kind;
-        var number = kind is not (MachineItemKind.Switch or MachineItemKind.Button or MachineItemKind.Alarm or MachineItemKind.Lamp);
+        var number = kind is not (MachineItemKind.Switch or MachineItemKind.Button or MachineItemKind.Hold or MachineItemKind.Alarm or MachineItemKind.Lamp);
         var bounded = kind is MachineItemKind.Setting or MachineItemKind.Recipe;
         var scale = number ? Read(_scale, "Scale", optional: true) ?? 1 : 1;
         var decimals = number ? Read(_decimals, "Decimals", optional: true) ?? 0 : 0;

@@ -160,7 +160,12 @@ internal static class Program
                     logger.LogInformation("Start: window built in {Built} ms.", built);
                 }
 
-                mainForm.Shown += (_, _) => splash.Finish();
+                mainForm.Shown += (_, _) =>
+                {
+                    splash.Finish();
+                    // The machine's alarm history is recorded while Smart Track runs, whatever page is shown.
+                    host.Services.GetRequiredService<SmartTrack.ClientCore.Machine.MachineAlarmWatch>().Start();
+                };
                 Application.Run(mainForm);
             }
             finally

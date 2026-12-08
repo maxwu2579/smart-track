@@ -82,6 +82,8 @@ public sealed class MachineView : UserControl
     private string _choice = MachinePageLayout.All;
     // The HMI-like password level: a row above it asks for a password; the bar shows it (LOCK goes back to USER1).
     private readonly MachineAccess? _access;
+    // The alarm history (HISTORY in the alarm strip), recorded by MachineAlarmWatch.
+    private readonly MachineAlarmHistory? _history;
     private DarkButton? _levelButton;
     // The width the values, buttons and lamps were laid out for (see Available).
     private int _width = 1;
@@ -93,13 +95,23 @@ public sealed class MachineView : UserControl
     private bool _resultOk;
     private bool _reading;
     private bool _sending;
+    // A jog (Hold row) in progress: its button, and whether it is still held (let go while the 1 was being written).
+    private MachineHold? _hold;
+    private DarkButton? _holdButton;
+    private bool _holdWanted;
+    private Form? _holdForm;
+    private readonly System.Windows.Forms.Timer _holdLimit = new() { Interval = (int)MachineMonitor.MaxHold.TotalMilliseconds };
+    // Jogging is armed by a question first (the axis moves while held); it stays armed for a while on this page.
+    private DateTimeOffset _jogArmedUntil;
+    private static readonly TimeSpan JogArmed = TimeSpan.FromMinutes(5);
 
     public MachineView(MachineMonitor monitor, IOptions<MachineOptions> options, ProductionConsole? console = null, AuditReporter? audit = null,
         MachinePageChoiceStore? choices = null, MachineProfileStore? profiles = null, MachineSettingsStore? settings = null,
-        MachineAccess? access = null)
+        MachineAccess? access = null, MachineAlarmHistory? history = null)
     {
         _monitor = monitor;
         _access = access;
+        _history = history;
         _choices = choices;
         _profiles = profiles;
         _settings = settings;
@@ -122,8 +134,18 @@ public sealed class MachineView : UserControl
             access.Changed += AccessChanged;
         }
 
-        VisibleChanged += (_, _) => Follow();
+        VisibleChanged += (_, _) =>
+        {
+            if (!Visible)
+            {
+                _jogArmedUntil = default;
+                _ = ReleaseHoldAsync("The page was left");
+            }
+
+            Follow();
+        };
         HandleCreated += (_, _) => Follow();
+        _holdLimit.Tick += (_, _) => _ = ReleaseHoldAsync($"Held {MachineMonitor.MaxHold.TotalSeconds:0} s, the most at once");
     }
 
     // The banner, the status line and the group bar span the page; their height follows their content at the current
@@ -177,6 +199,7 @@ public sealed class MachineView : UserControl
         {
             BeginInvoke(() =>
             {
+                _ = ReleaseHoldAsync("The machine link changed");
                 _last = null;
                 _error = "";
                 _result = _saved ?? "";
@@ -395,6 +418,13 @@ public sealed class MachineView : UserControl
             _strip.Controls.Add(button);
         }
 
+        if (alarms.Count > 0 && _history is { } history)
+        {
+            var button = new DarkButton("HISTORY", ButtonKind.Neutral, 10f) { AutoSize = true, TouchHeight = 36, Margin = new Padding(0, 0, 8, 4) };
+            button.Click += (_, _) => MachineAlarmHistoryDialog.Show(this, history, _monitor.IsSimulated);
+            _strip.Controls.Add(button);
+        }
+
         _strip.Controls.Add(_stripText);
         if (alarms.Count == 0)
         {
@@ -493,6 +523,7 @@ public sealed class MachineView : UserControl
     // The sections not in a column are not disposed with the page: done here.
     private void DisposeSections()
     {
+        _ = ReleaseHoldAsync("The page was rebuilt");
         foreach (var section in _sections.Values.Concat(new[] { _noValues, _noAlarms }.OfType<Section>()))
         {
             section.Dispose();
@@ -507,7 +538,7 @@ public sealed class MachineView : UserControl
     {
         // An alarm tab's buttons (ALARM RESET…) are already in the alarm strip above it.
         var buttons = MachinePageLayout.AlarmPanel(items) ? []
-            : items.Where(item => item.Kind is MachineItemKind.Button or MachineItemKind.Switch).Select(ActionButton).ToArray();
+            : items.Where(item => item.Kind is MachineItemKind.Button or MachineItemKind.Switch or MachineItemKind.Hold).Select(ActionButton).ToArray();
         // Rows that do not wrap (a wrapping row is measured narrow by the section and leaves empty space below), each
         // as full as the width allows.
         var line = new List<Control>();
@@ -640,7 +671,7 @@ public sealed class MachineView : UserControl
     private void AddEditableGroup(Section section, string group, IReadOnlyList<MachineItem> items)
     {
         section.ContextMenuStrip = GroupMenu(group);
-        var buttons = items.Where(item => item.Kind is MachineItemKind.Button or MachineItemKind.Switch).Select(item =>
+        var buttons = items.Where(item => item.Kind is MachineItemKind.Button or MachineItemKind.Switch or MachineItemKind.Hold).Select(item =>
         {
             var button = new DarkButton($"{item.Name} · {item.Address}{LevelMark(item)}", ButtonKind.Neutral, 10f) { AutoSize = true, TouchHeight = 44, UseMnemonic = false };
             button.Click += (_, _) => EditRow(item);
@@ -1028,6 +1059,12 @@ public sealed class MachineView : UserControl
     {
         var button = new DarkButton(item.Name, ButtonKind.Neutral, 10f) { AutoSize = true, TouchHeight = 44 };
         _actions.Add(button);
+        if (item.Kind == MachineItemKind.Hold)
+        {
+            HoldButton(item, button);
+            return button;
+        }
+
         if (item.Kind == MachineItemKind.Button)
         {
             button.Click += async (_, _) =>
@@ -1064,6 +1101,145 @@ public sealed class MachineView : UserControl
             }
         });
         return button;
+    }
+
+    // A jog: on while the mouse button or the finger stays down on it; let go, moved off it, the window left or the
+    // page hidden, it is released (and after MachineMonitor.MaxHold at the latest).
+    private void HoldButton(MachineItem item, DarkButton button)
+    {
+        button.Text = item.Name + " (hold)";
+        button.MouseDown += async (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                await HoldAsync(item, button);
+            }
+        };
+        button.MouseUp += (_, _) => _ = ReleaseHoldAsync(null);
+        button.MouseMove += (_, e) =>
+        {
+            if (_holdButton == button && !button.ClientRectangle.Contains(e.Location))
+            {
+                _ = ReleaseHoldAsync("The pointer left the button");
+            }
+        };
+        button.MouseCaptureChanged += (_, _) =>
+        {
+            if (_holdButton == button && !button.Capture)
+            {
+                _ = ReleaseHoldAsync(null);
+            }
+        };
+        // A finger held on a touch screen would otherwise wait for Windows' press-and-hold (right-click) gesture.
+        button.HandleCreated += (_, _) => SetProp(button.Handle, "MicrosoftTabletPenServiceProperty", 0x00010001);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern bool SetProp(IntPtr window, string name, nint value);
+
+    private async Task HoldAsync(MachineItem item, DarkButton button)
+    {
+        if (_hold is not null || _holdButton is not null || _sending || _closing is not { } closing || !_monitor.Options.ControlEnabled)
+        {
+            return;
+        }
+
+        // A question or a password box takes the press: the operator presses again once it is answered.
+        if (!Allowed(item))
+        {
+            return;
+        }
+
+        if (DateTimeOffset.UtcNow >= _jogArmedUntil)
+        {
+            if (MessageBox.Show(this, $"{item.Name} moves the machine while the button is held, and stops when it is let go (after "
+                    + $"{MachineMonitor.MaxHold.TotalSeconds:0} s at most: press again to go on).\n\nMake sure nobody is at the machine. "
+                    + $"Jogging stays ready on this page for {JogArmed.TotalMinutes:0} minutes.", "Jog", MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            _jogArmedUntil = DateTimeOffset.UtcNow + JogArmed;
+            ShowResult(true, "Jogging is ready: press and hold a jog button.");
+            return;
+        }
+
+        _jogArmedUntil = DateTimeOffset.UtcNow + JogArmed;
+        _holdButton = button;
+        _holdWanted = true;
+        button.Kind = ButtonKind.Start;
+        var (hold, result) = await _monitor.HoldAsync(item, closing.Token);
+        Audit(result.Command, "hold", result.Ok);
+        if (hold is null)
+        {
+            _holdButton = null;
+            button.Kind = ButtonKind.Neutral;
+            ShowResult(false, result.Message);
+            return;
+        }
+
+        _hold = hold;
+        if (!_holdWanted || IsDisposed || !Visible)
+        {
+            await ReleaseHoldAsync(null);
+            return;
+        }
+
+        _holdForm = FindForm();
+        if (_holdForm is not null)
+        {
+            _holdForm.Deactivate += HoldFormLeft;
+        }
+
+        _holdLimit.Stop();
+        _holdLimit.Start();
+        ShowResult(true, $"{item.Name} — moving while held. Let go to stop.");
+    }
+
+    private void HoldFormLeft(object? sender, EventArgs e) => _ = ReleaseHoldAsync("The window was left");
+
+    // Releases the jog in progress (none: nothing), saying why when it was not the operator letting go.
+    private async Task ReleaseHoldAsync(string? why)
+    {
+        _holdWanted = false;
+        if (_hold is not { } hold)
+        {
+            return;
+        }
+
+        _hold = null;
+        _holdLimit.Stop();
+        if (_holdForm is not null)
+        {
+            _holdForm.Deactivate -= HoldFormLeft;
+            _holdForm = null;
+        }
+
+        if (_holdButton is { IsDisposed: false } button)
+        {
+            button.Kind = ButtonKind.Neutral;
+        }
+
+        _holdButton = null;
+        var result = await hold.ReleaseAsync();
+        Audit(result.Command, "release", result.Ok);
+        if (!IsDisposed)
+        {
+            ShowResult(result.Ok, why is null || !result.Ok ? result.Message : $"{why}: {result.Message}");
+            if (!result.Ok)
+            {
+                MessageBox.Show(this, result.Message, "Jog not released", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+    }
+
+    private void Audit(MachineCommand command, string operation, bool ok)
+    {
+        if (_console?.Factory is { } factory)
+        {
+            _audit?.ReportMachineWrite(factory.Id, command.Address, operation, null, ok, _monitor.IsSimulated);
+        }
     }
 
     private DarkButton Small(string text)
@@ -1380,6 +1556,8 @@ public sealed class MachineView : UserControl
                 _access.Changed -= AccessChanged;
             }
 
+            _ = ReleaseHoldAsync(null);
+            _holdLimit.Dispose();
             _timer.Dispose();
             DisposeSections();
             _closing?.Cancel();

@@ -51,6 +51,10 @@ public static class ServiceCollectionExtensions
             var profile = provider.GetRequiredService<MachineProfileStore>().Find(options.ProfileId);
             return new MachineMonitor(MachineMonitor.CreateReader(options, time), time, options, profile);
         });
+        // The alarm history (machine-alarm-history.json), fed by every reading and, while the page is not shown, by its own.
+        services.AddSingleton(provider => new MachineAlarmHistory(provider.GetRequiredService<StateDirectoryLock>().Directory));
+        services.AddSingleton(provider => new MachineAlarmWatch(provider.GetRequiredService<MachineMonitor>(),
+            provider.GetRequiredService<MachineAlarmHistory>(), provider.GetRequiredService<TimeProvider>()));
         // PLC field settings saved from System & PLC for this installation (driver mode, logical station, M device;
         // ON-only fixed), in the client state folder. Applied once at start-up, before validation; explicit startup
         // values win, and a saved MX Component mode applies only with the separate startup write approval.

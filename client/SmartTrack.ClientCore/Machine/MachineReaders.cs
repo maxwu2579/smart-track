@@ -63,6 +63,39 @@ public interface IMachineWordReader : IDisposable
     Task WriteAsync(IReadOnlyList<(string Device, short Value)> values, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// A hold in progress (<see cref="MachineMonitor.HoldAsync"/>). <see cref="ReleaseAsync"/> writes the 0 once, however
+/// often it is called (button let go, then the page hidden), and every call gets the same result.
+/// </summary>
+public sealed class MachineHold(MachineCommand command, Func<Task<MachineCommandResult>> release)
+{
+    private Task<MachineCommandResult>? _released;
+
+    public MachineCommand Command { get; } = command;
+
+    public bool Released => _released is not null;
+
+    public Task<MachineCommandResult> ReleaseAsync()
+    {
+        var started = new TaskCompletionSource<Task<MachineCommandResult>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (Interlocked.CompareExchange(ref _released, started.Task.Unwrap(), null) is { } earlier)
+        {
+            return earlier;
+        }
+
+        started.SetResult(Task.Run(release));
+        return _released;
+    }
+}
+
+/// <summary>A reading of the machine, and whether its values were simulated.</summary>
+public sealed class MachineReadEventArgs(MachineReading reading, bool simulated) : EventArgs
+{
+    public MachineReading Reading { get; } = reading;
+
+    public bool Simulated { get; } = simulated;
+}
+
 /// <summary>The PLC could not be read; the message is fixed text for the operator.</summary>
 public sealed class MachineReadException(string message) : Exception(message);
 
@@ -93,10 +126,28 @@ public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time
 
     public bool IsSimulated => _reader.IsSimulated;
 
+    /// <summary>A reading was taken (the page's, or the alarms alone for the alarm history); raised on the reading's thread.</summary>
+    public event EventHandler<MachineReadEventArgs>? Read;
+
     public async Task<MachineReading> ReadAsync(CancellationToken cancellationToken)
     {
         var profile = Profile;
-        return MachineReading.Decode(profile, await _reader.ReadAsync(profile.Words(), cancellationToken).ConfigureAwait(false));
+        var reader = _reader;
+        var reading = MachineReading.Decode(profile, await reader.ReadAsync(profile.Words(), cancellationToken).ConfigureAwait(false));
+        Read?.Invoke(this, new MachineReadEventArgs(reading, reader.IsSimulated));
+        return reading;
+    }
+
+    /// <summary>Reads only the profile's alarms (for the alarm history while the page does not read).</summary>
+    public async Task<MachineReading> ReadAlarmsAsync(CancellationToken cancellationToken)
+    {
+        var profile = Profile;
+        var alarms = profile with { Items = profile.Items.Where(item => item.Kind == MachineItemKind.Alarm).ToList() };
+        var reader = _reader;
+        var reading = alarms.Items.Count == 0 ? new MachineReading(alarms, [])
+            : MachineReading.Decode(alarms, await reader.ReadAsync(alarms.Words(), cancellationToken).ConfigureAwait(false));
+        Read?.Invoke(this, new MachineReadEventArgs(reading, reader.IsSimulated));
+        return reading;
     }
 
     public void Use(MachineOptions options, MachineProfile profile)
@@ -210,6 +261,93 @@ public sealed class MachineMonitor(IMachineWordReader reader, TimeProvider? time
             _commandGate.Release();
         }
     }
+
+    /// <summary>The longest a hold (a jog) lasts: then it is released, and the operator presses again to go on.</summary>
+    public static readonly TimeSpan MaxHold = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Starts a hold (a jog, <see cref="MachineItemKind.Hold"/>): writes 1 and keeps the operation gate until
+    /// <see cref="MachineHold.ReleaseAsync"/>, so nothing else is sent meanwhile. Refused unless
+    /// <see cref="MachineOptions.ControlEnabled"/>. When the 1 cannot be written, a 0 is still tried and no hold is returned.
+    /// The page releases the hold when the button is let go, left, or hidden, and after <see cref="MaxHold"/>.
+    /// </summary>
+    public async Task<(MachineHold? Hold, MachineCommandResult Result)> HoldAsync(MachineItem item, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        var command = MachineCommand.Hold(item);
+        if (item.Kind != MachineItemKind.Hold)
+        {
+            return (null, new(command, false, $"{item.Name} is not held."));
+        }
+
+        if (!Options.ControlEnabled)
+        {
+            return (null, new(command, false, "Operating the machine is off. Turn it on in Settings › Machine link."));
+        }
+
+        if (!await _commandGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+        {
+            return (null, new(command, false, "Another operation is still being sent. Try again in a moment."));
+        }
+
+        var reader = _reader;
+        var device = command.Address;
+        try
+        {
+            await reader.WriteAsync([(device, 1)], cancellationToken).ConfigureAwait(false);
+            return (new MachineHold(command, () => ReleaseAsync(reader, command)), new(command, true, $"{command.Text} — moving while held."));
+        }
+        catch (Exception exception) when (exception is MachineReadException or OperationCanceledException)
+        {
+            try
+            {
+                await reader.WriteAsync([(device, 0)], CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (MachineReadException)
+            {
+            }
+
+            _commandGate.Release();
+            return (null, new(command, false, $"{command.Text} — not done. {(exception as MachineReadException)?.Message ?? "Cancelled."}"));
+        }
+    }
+
+    // Writes the hold's 0, tried a few times (a lost write would leave the axis jogging), then frees the gate.
+    private async Task<MachineCommandResult> ReleaseAsync(IMachineWordReader reader, MachineCommand command)
+    {
+        try
+        {
+            string problem = "";
+            for (var attempt = 0; attempt < ReleaseAttempts; attempt++)
+            {
+                try
+                {
+                    await reader.WriteAsync([(command.Address, 0)], CancellationToken.None).ConfigureAwait(false);
+                    return new(command, true, $"{command.Text[..^" (held)".Length]} — released.");
+                }
+                catch (MachineReadException exception)
+                {
+                    problem = exception.Message;
+                }
+                catch (ObjectDisposedException)
+                {
+                    problem = "The connection was closed.";
+                }
+
+                await Task.Delay(ReleaseRetry, _time, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            return new(command, false, $"{command.Address} could NOT be released: the axis may still move. Stop it on the HMI or with "
+                + $"the emergency stop. {problem}");
+        }
+        finally
+        {
+            _commandGate.Release();
+        }
+    }
+
+    private const int ReleaseAttempts = 5;
+    private static readonly TimeSpan ReleaseRetry = TimeSpan.FromMilliseconds(200);
 
     /// <summary>
     /// Settings › Machine link's read test: one address read with the reader in use, shown every way it can be read

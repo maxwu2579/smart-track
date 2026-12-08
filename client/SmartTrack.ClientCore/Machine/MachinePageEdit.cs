@@ -11,7 +11,7 @@ public static class MachinePageEdit
     /// <summary>Where a row is shown in its section: 0 switches and buttons, 1 values, 2 alarms, 3 lamps.</summary>
     public static int Place(MachineItemKind kind) => kind switch
     {
-        MachineItemKind.Switch or MachineItemKind.Button => 0,
+        MachineItemKind.Switch or MachineItemKind.Button or MachineItemKind.Hold => 0,
         MachineItemKind.Alarm => 2,
         MachineItemKind.Lamp => 3,
         _ => 1,

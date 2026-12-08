@@ -81,7 +81,7 @@ public sealed class MachineProfilesView : OperatorView
 
         var rows = column.Add(new Section("Rows"));
         rows.Add(PageKit.Note("One row per thing on the MACHINE page. Kind: Value (shows a D register), Setting (shows it and changes it), "
-            + "Reset (shows it, writes 0), Switch (M on/off), Button (M press), Alarm (red, only while on), Lamp (green), Recipe (the "
+            + "Reset (shows it, writes 0), Switch (M on/off), Button (M press), Hold (M on while held: a jog), Alarm (red, only while on), Lamp (green), Recipe (the "
             + "machine's recipe number, loaded with Load… and when the console's product changes). Address: D100, D100.3 (bit 3), M12, "
             + "X10, Y5 (X and Y octal), SM400, SD210 (X, Y, SM, SD read only). Type for D: Int16, Int32 (two registers), Float. "
             + "Shown value = PLC value × Scale. Texts: 0=Off;1=On. Min / Max limit a Setting. Confirm: ask before writing. Trigger: an M "

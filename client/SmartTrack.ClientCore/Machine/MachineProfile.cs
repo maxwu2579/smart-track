@@ -33,6 +33,12 @@ public enum MachineItemKind
     /// FUKA labeller: D251, then M231). Loaded with "Load…" on the Machine page, and offered when the console's product changes.
     /// </summary>
     Recipe,
+
+    /// <summary>
+    /// On only while held (M bit), like an HMI momentary button kept pressed: a jog. 1 when pressed; 0 when released, when
+    /// the pointer leaves it, when the page or the window is left, and after <see cref="MachineMonitor.MaxHold"/> at most.
+    /// </summary>
+    Hold,
 }
 
 /// <summary>How a D register's number is stored.</summary>
@@ -78,11 +84,11 @@ public sealed record MachineItem
     public int Level { get; init; }
 
     [JsonIgnore]
-    public bool IsBit => Kind is MachineItemKind.Switch or MachineItemKind.Button or MachineItemKind.Alarm or MachineItemKind.Lamp;
+    public bool IsBit => Kind is MachineItemKind.Switch or MachineItemKind.Button or MachineItemKind.Hold or MachineItemKind.Alarm or MachineItemKind.Lamp;
 
     [JsonIgnore]
     public bool Writes => Kind is MachineItemKind.Setting or MachineItemKind.Reset or MachineItemKind.Switch or MachineItemKind.Button
-        or MachineItemKind.Recipe;
+        or MachineItemKind.Recipe or MachineItemKind.Hold;
 
     /// <summary>The <see cref="Texts"/> as value → text (empty when none or not valid).</summary>
     [JsonIgnore]
@@ -164,7 +170,7 @@ public sealed record MachineProfile
             case MachineItemKind.Setting or MachineItemKind.Reset or MachineItemKind.Recipe when !(address.IsWord && address.Device == "D"):
                 yield return $"a {item.Kind} needs a D register (like D100): it is written, and SD registers are not.";
                 break;
-            case MachineItemKind.Switch or MachineItemKind.Button when address.Device != "M":
+            case MachineItemKind.Switch or MachineItemKind.Button or MachineItemKind.Hold when address.Device != "M":
                 yield return $"a {item.Kind} needs an M bit (like M12): X, Y and SM are not written, a bit of a register neither.";
                 break;
             case MachineItemKind.Alarm or MachineItemKind.Lamp when address.IsWord:
@@ -245,7 +251,7 @@ public sealed record MachineProfile
         {
             MachineItemKind.Alarm => "Alarms",
             MachineItemKind.Lamp => "Signals",
-            MachineItemKind.Switch or MachineItemKind.Button => "Operate",
+            MachineItemKind.Switch or MachineItemKind.Button or MachineItemKind.Hold => "Operate",
             MachineItemKind.Recipe => "Recipe",
             _ => "Values",
         };
@@ -461,6 +467,10 @@ public sealed record MachineCommand(
     IReadOnlyList<(string Device, short Value)> Writes, Func<IReadOnlyDictionary<string, short>, bool>? Expect, IReadOnlyList<string> CheckWords,
     string? Trigger = null)
 {
+    /// <summary>A hold of an M bit (a jog): 1 now, 0 when released (<see cref="MachineMonitor.HoldAsync"/>).</summary>
+    public static MachineCommand Hold(MachineItem item) =>
+        new($"{item.Name} (held)", AddressOf(item).Text, "hold", null, null, [(AddressOf(item).Text, 1)], null, []);
+
     /// <summary>A press of an M bit: 1, held, then 0.</summary>
     public static MachineCommand Press(MachineItem item) =>
         new($"{item.Name} (press)", AddressOf(item).Text, "press", null, AddressOf(item).Text, [], null, []);
@@ -596,7 +606,8 @@ public static class BuiltInProfiles
     /// decimal point (D164 shows raw × 0.558 / 10 mm). Motor speed and label length are kept by the HMI ($M210, $M220)
     /// and written by it to D160 and D161 all the time: shown here, changed on the HMI (converted with the HMI's
     /// default roller, 207.4 mm and 3200 pulses). The HMI's Label Offset ($M200 → D166) is not used by the PLC and is
-    /// left out, the machine lock date (D240..D242) too. Jogging the axes and the recipe table stay on the HMI.
+    /// left out, the machine lock date (D240..D242) too. The recipe table stays on the HMI (its recipes are in the HMI's
+    /// own memory, which the PLC cannot read).
     /// </summary>
     public static MachineProfile Fuka { get; } = new()
     {
@@ -674,7 +685,7 @@ public static class BuiltInProfiles
 
         // AUTO AXIS (HMI screens 40..43): pulses as the HMI shows them, raw × 0.0781 / 100 (mm, mm/s), all 32-bit.
         // HOME and MOVE TO POS. are rising edges of M200/M201/M205 and M202/M203/M204 (PLC steps 680..901: DSZR at the
-        // homing speed, DRVA to the move distance at the move speed). Jogging (held buttons) stays on the HMI.
+        // homing speed, DRVA to the move distance at the move speed).
         const double axisMm = 0.000781;
         MachineItem Axis(string name, string address, double maximum, string unit) =>
             Item("Auto axis", name, MachineItemKind.Setting, address)
@@ -697,6 +708,15 @@ public static class BuiltInProfiles
         // The HMI's "SAVE AXIS TO RECIPE" (PLC step 941): copies the three positions into the move distances (D262, D272,
         // D282); the recipe itself is then saved on the HMI.
         items.Add(Item("Auto axis", "SAVE AXIS TO DISTANCES", MachineItemKind.Button, "M206") with { Confirm = true });
+        // The HMI's jog buttons (screens 40/41, held): DRVI at the jog speed D268 while the bit is on (PLC steps 699..711,
+        // 786..798, 874..886), only while the axis is not homing or moving. Toward home (vertical up, horizontal front,
+        // centering back) it stops at the home sensor (X14..X16); away from it, at the axis maximum (M30..M32).
+        (string Name, string Address)[] jogs =
+        [
+            ("APPC VERT JOG UP", "M61"), ("APPC VERT JOG DOWN", "M60"), ("APPC HORIZ JOG BACK", "M63"), ("APPC HORIZ JOG FRONT", "M62"),
+            ("CENTERING JOG OPEN / BACK", "M65"), ("CENTERING JOG CLOSE / FRONT", "M64"),
+        ];
+        items.AddRange(jogs.Select(jog => Item("Auto axis", jog.Name, MachineItemKind.Hold, jog.Address)));
         foreach (var axis in axes)
         {
             items.Add(Item("Auto axis", axis.Name + " position", MachineItemKind.Value, $"D{axis.Position}")
@@ -758,8 +778,8 @@ public static class BuiltInProfiles
         [
             ("Y0", "Label dispense pulse"), ("Y1", "Appc vertical pulse"), ("Y2", "Appc horizontal pulse"), ("Y3", "Centering horizontal pulse"),
             ("Y4", "Appc vertical direction"), ("Y5", "Appc horizontal direction"), ("Y6", "Centering horizontal direction"),
-            ("Y7", "Weight check cylinder"), ("Y11", "Green tower light"), ("Y12", "Red tower light"), ("Y13", "Buzzer"),
-            ("Y14", "Inverter run relay"), ("Y15", "Reject cylinder"), ("Y16", "Camera signal"),
+            ("Y7", "Weight check cylinder"), ("Y10", "Spare output"), ("Y11", "Green tower light"), ("Y12", "Red tower light"),
+            ("Y13", "Buzzer"), ("Y14", "Inverter run relay"), ("Y15", "Reject cylinder"), ("Y16", "Camera signal"),
         ];
         items.AddRange(outputs.Select(output => Item("Outputs (Y)", output.Name, MachineItemKind.Lamp, output.Address)));
         // The HMI's password levels (each element's level, or the level of the button leading to its screen): the axis
