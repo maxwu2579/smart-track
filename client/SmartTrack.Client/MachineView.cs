@@ -246,11 +246,12 @@ public sealed class MachineView : UserControl
 
         _menus.Clear();
         var profile = Shown;
-        _choice = MachinePageLayout.Normalize(profile, Editing ? _choice : _choices?.Load(profile.Id));
+        _choice = MachinePageLayout.Normalize(profile, Editing ? _choice : _choices?.Load(profile.Id), Editing);
         _width = Available(_choice);
         foreach (var (name, items) in profile.Groups())
         {
-            var section = new Section(name);
+            // A panel ("Auto axis / Vertical Axis") is titled by its own name, like a framed box on the HMI screen.
+            var section = new Section(!Editing && MachineProfile.PanelOf(name) is { Length: > 0 } panel ? panel : name);
             if (Editing)
             {
                 AddEditableGroup(section, name, items);
@@ -297,7 +298,7 @@ public sealed class MachineView : UserControl
 
         _barButtons.Clear();
         _bar.Controls.Clear();
-        var choices = MachinePageLayout.Choices(profile);
+        var choices = MachinePageLayout.Choices(profile, Editing);
         var tabs = choices.Count >= 2 || (Editing && choices.Count > 0);
         // Not read back from Visible: while the page is hidden (a profile chosen in Settings), it reads false whatever
         // was set, and the bar was left without its buttons.
@@ -308,7 +309,6 @@ public sealed class MachineView : UserControl
             return;
         }
 
-        var groups = profile.Groups().ToDictionary(group => group.Group, group => group.Items, StringComparer.Ordinal);
         foreach (var group in tabs ? choices.Append(MachinePageLayout.All) : Enumerable.Empty<string>())
         {
             var button = BarButton(group.Length == 0 ? "All" : group, ButtonKind.Neutral);
@@ -318,7 +318,8 @@ public sealed class MachineView : UserControl
                 button.ContextMenuStrip = GroupMenu(group);
             }
 
-            var alarms = group.Length == 0 ? [] : groups[group].Where(item => item.Kind == MachineItemKind.Alarm).ToList();
+            var alarms = group.Length == 0 ? [] : MachinePageLayout.GroupsOf(profile, group, Editing)
+                .SelectMany(name => profile.Items.Where(item => MachineProfile.GroupOf(item) == name && item.Kind == MachineItemKind.Alarm)).ToList();
             _barButtons.Add((group, button, alarms));
             _bar.Controls.Add(button);
         }
@@ -381,7 +382,7 @@ public sealed class MachineView : UserControl
 
     // A row needing a level above the unlocked one asks for a password first, like the HMI.
     private bool Allowed(MachineItem item) =>
-        _access is null || MachineAccessPrompt.Require(this, _access, item.Level, item.Name, _console, _audit);
+        _access is null || MachineAccessPrompt.Require(this, _access, item.Level, item.Title, _console, _audit);
 
     private void AccessChanged(object? sender, EventArgs e)
     {
@@ -481,7 +482,7 @@ public sealed class MachineView : UserControl
             return;
         }
 
-        var (left, right) = MachinePageLayout.Arrange(Shown, _choice);
+        var (left, right) = MachinePageLayout.Arrange(Shown, _choice, Editing);
         _left.Clear();
         _right.Clear();
         foreach (var group in left)
@@ -897,7 +898,7 @@ public sealed class MachineView : UserControl
         if (MachineItemDialog.Ask(this, $"Add a row to {group}", blank, groups) is { } added)
         {
             Change(rows => MachinePageEdit.Add(rows, added));
-            _choice = MachinePageLayout.Normalize(Shown, MachineProfile.GroupOf(added));
+            _choice = MachinePageLayout.Normalize(Shown, MachineProfile.GroupOf(added), editing: true);
             Arrange();
         }
     }
@@ -1031,7 +1032,7 @@ public sealed class MachineView : UserControl
             }
 
             options = next;
-            _choices?.Save(profile.Id, _choice);
+            _choices?.Save(profile.Id, MachineProfile.TabOf(_choice));
         }
 
         if (_console?.Factory is { } factory)
@@ -1071,7 +1072,7 @@ public sealed class MachineView : UserControl
             {
                 if (Allowed(item))
                 {
-                    await SendAsync(MachineCommand.Press(item), item.Confirm ? $"Press {item.Name}?" : null);
+                    await SendAsync(MachineCommand.Press(item), item.Confirm ? $"Press {item.Title}?" : null);
                 }
             };
             return button;
@@ -1107,7 +1108,6 @@ public sealed class MachineView : UserControl
     // page hidden, it is released (and after MachineMonitor.MaxHold at the latest).
     private void HoldButton(MachineItem item, DarkButton button)
     {
-        button.Text = item.Name + " (hold)";
         button.MouseDown += async (_, e) =>
         {
             if (e.Button == MouseButtons.Left)
@@ -1152,7 +1152,7 @@ public sealed class MachineView : UserControl
 
         if (DateTimeOffset.UtcNow >= _jogArmedUntil)
         {
-            if (MessageBox.Show(this, $"{item.Name} moves the machine while the button is held, and stops when it is let go (after "
+            if (MessageBox.Show(this, $"{item.Title} moves the machine while the button is held, and stops when it is let go (after "
                     + $"{MachineMonitor.MaxHold.TotalSeconds:0} s at most: press again to go on).\n\nMake sure nobody is at the machine. "
                     + $"Jogging stays ready on this page for {JogArmed.TotalMinutes:0} minutes.", "Jog", MessageBoxButtons.YesNo,
                     MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
@@ -1194,7 +1194,7 @@ public sealed class MachineView : UserControl
 
         _holdLimit.Stop();
         _holdLimit.Start();
-        ShowResult(true, $"{item.Name} — moving while held. Let go to stop.");
+        ShowResult(true, $"{item.Title} — moving while held. Let go to stop.");
     }
 
     private void HoldFormLeft(object? sender, EventArgs e) => _ = ReleaseHoldAsync("The window was left");
@@ -1262,10 +1262,10 @@ public sealed class MachineView : UserControl
         var range = item.Minimum is null && item.Maximum is null ? ""
             : $" Allowed: {item.Minimum?.ToString(CultureInfo.InvariantCulture) ?? "…"} to {item.Maximum?.ToString(CultureInfo.InvariantCulture) ?? "…"}.";
         var recipe = item.Kind == MachineItemKind.Recipe;
-        var typed = NumberDialog.Ask(this, recipe ? $"Load a recipe ({item.Name})" : $"Change {item.Name}",
+        var typed = NumberDialog.Ask(this, recipe ? $"Load a recipe ({item.Title})" : $"Change {item.Title}",
             recipe
                 ? $"Recipe number to load. The machine loads it from its HMI recipe table and may move its axes to the recipe positions.{range}"
-                : $"New value for {item.Name}{(item.Unit.Length > 0 ? $" ({item.Unit})" : "")}. Now: {current?.Text ?? "—"}.{range}",
+                : $"New value for {item.Title}{(item.Unit.Length > 0 ? $" ({item.Unit})" : "")}. Now: {current?.Text ?? "—"}.{range}",
             current?.Number?.ToString("0.######", CultureInfo.InvariantCulture) ?? "", recipe ? "Load the recipe" : "Write to the PLC");
         if (typed is null)
         {
@@ -1303,7 +1303,7 @@ public sealed class MachineView : UserControl
         }
 
         await SendAsync(command, item.Confirm
-            ? $"Reset {item.Name} to 0?{(_last?.Of(item) is { } now ? $" It shows {now.Text} now." : "")} This cannot be undone."
+            ? $"Reset {item.Title} to 0?{(_last?.Of(item) is { } now ? $" It shows {now.Text} now." : "")} This cannot be undone."
             : null);
     }
 

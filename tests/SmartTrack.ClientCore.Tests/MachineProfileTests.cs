@@ -41,8 +41,8 @@ public sealed class MachineProfileTests
             Words(BuiltInProfiles.Fuka, ("D130", 0x86A0), ("D131", 0x0001), ("D20", 1000), ("D45", 2), ("D236", 0), ("D237", 0x437A)));
 
         Assert.Equal(100_000, reading.Of(Find("Product counter"))!.Number);
-        Assert.Equal(0.781, reading.Of(Find("Appc vertical position"))!.Number!.Value, 6);
-        Assert.Equal("Homing", reading.Of(Find("Appc vertical state"))!.Text);
+        Assert.Equal(0.781, reading.Of(BuiltInProfiles.Fuka.Items.Single(item => item.Address == "D20"))!.Number!.Value, 6);
+        Assert.Equal("Axis homing", reading.Of(BuiltInProfiles.Fuka.Items.Single(item => item.Address == "D45"))!.Text);
         Assert.Equal(250, reading.Of(Find("Weight"))!.Number);
     }
 
@@ -306,8 +306,28 @@ public sealed class MachinePageLayoutTests
     {
         var (left, right) = MachinePageLayout.Arrange(BuiltInProfiles.Fuka, MachinePageLayout.All);
 
-        Assert.Equal(["Main", "Setting", "Setting 2", "Counters", "Auto axis", "System"], left);
+        Assert.Equal(["Main", "Setting", "Setting 2", "Counters", "Auto axis", "Auto axis / Vertical Axis", "Auto axis / Horizontal Axis",
+            "Auto axis / Centering Horizontal Axis", "Auto axis / Max axis setting", "System"], left);
         Assert.Equal(["Alarms", "Inputs (X)", "Outputs (Y)"], right);
+    }
+
+    [Fact]
+    public void A_tab_shows_its_panels_and_while_editing_each_panel_is_a_tab()
+    {
+        var choices = MachinePageLayout.Choices(BuiltInProfiles.Fuka);
+        Assert.Equal(1, choices.Count(choice => choice == "Auto axis"));
+        Assert.DoesNotContain(choices, choice => choice.Contains(" / ", StringComparison.Ordinal));
+        Assert.Equal(["Auto axis", "Auto axis / Vertical Axis", "Auto axis / Horizontal Axis", "Auto axis / Centering Horizontal Axis",
+            "Auto axis / Max axis setting"], MachinePageLayout.Arrange(BuiltInProfiles.Fuka, "Auto axis").Left);
+        Assert.Contains("Auto axis / Vertical Axis", MachinePageLayout.Choices(BuiltInProfiles.Fuka, editing: true));
+        // A panel chosen while editing opens its tab afterwards; a tab chosen before editing opens its first group.
+        Assert.Equal("Auto axis", MachinePageLayout.Normalize(BuiltInProfiles.Fuka, "Auto axis / Horizontal Axis"));
+        Assert.Equal("Auto axis", MachinePageLayout.Normalize(BuiltInProfiles.Fuka, "Auto axis", editing: true));
+        Assert.Equal("Vertical Axis", MachineProfile.PanelOf("Auto axis / Vertical Axis"));
+        Assert.Equal("", MachineProfile.PanelOf("Auto axis"));
+        var home = BuiltInProfiles.Fuka.Items.First(item => item.Address == "M201");
+        Assert.Equal("Horizontal Axis › HOME", home.Title);
+        Assert.Equal("Horizontal Axis › HOME (press)", MachineCommand.Press(home).Text);
     }
 
     [Fact]

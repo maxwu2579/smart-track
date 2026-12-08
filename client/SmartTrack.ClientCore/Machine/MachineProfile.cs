@@ -90,6 +90,13 @@ public sealed record MachineItem
     public bool Writes => Kind is MachineItemKind.Setting or MachineItemKind.Reset or MachineItemKind.Switch or MachineItemKind.Button
         or MachineItemKind.Recipe or MachineItemKind.Hold;
 
+    /// <summary>
+    /// The name with its panel, for messages and questions where the name alone could be any axis's: "Vertical Axis ›
+    /// HOME" for HOME in the group "Auto axis / Vertical Axis"; the name alone outside a panel.
+    /// </summary>
+    [JsonIgnore]
+    public string Title => MachineProfile.PanelOf(MachineProfile.GroupOf(this)) is { Length: > 0 } panel ? $"{panel} › {Name}" : Name;
+
     /// <summary>The <see cref="Texts"/> as value → text (empty when none or not valid).</summary>
     [JsonIgnore]
     public IReadOnlyDictionary<long, string> TextMap => MachineProfile.ParseTexts(Texts) ?? new Dictionary<long, string>();
@@ -244,6 +251,23 @@ public sealed record MachineProfile
     /// <summary>The groups in the order their first row appears; rows without a group go to a group named after their kind.</summary>
     public IReadOnlyList<(string Group, IReadOnlyList<MachineItem> Items)> Groups() =>
         Items.GroupBy(GroupOf).Select(group => (group.Key, (IReadOnlyList<MachineItem>)group.ToList())).ToList();
+
+    /// <summary>Separates a tab from a panel in a group name: "Auto axis / Vertical Axis" is the panel Vertical Axis of the tab Auto axis.</summary>
+    public const string PanelSeparator = " / ";
+
+    /// <summary>The tab of a group: the part before " / ", or the whole name.</summary>
+    public static string TabOf(string group)
+    {
+        var at = group.IndexOf(PanelSeparator, StringComparison.Ordinal);
+        return at > 0 ? group[..at].Trim() : group;
+    }
+
+    /// <summary>The panel of a group inside its tab (a frame of its own, like a box on an HMI screen), or "" for none.</summary>
+    public static string PanelOf(string group)
+    {
+        var at = group.IndexOf(PanelSeparator, StringComparison.Ordinal);
+        return at > 0 ? group[(at + PanelSeparator.Length)..].Trim() : "";
+    }
 
     public static string GroupOf(MachineItem item) =>
         item.Group.Trim() is { Length: > 0 } group ? group
@@ -469,18 +493,18 @@ public sealed record MachineCommand(
 {
     /// <summary>A hold of an M bit (a jog): 1 now, 0 when released (<see cref="MachineMonitor.HoldAsync"/>).</summary>
     public static MachineCommand Hold(MachineItem item) =>
-        new($"{item.Name} (held)", AddressOf(item).Text, "hold", null, null, [(AddressOf(item).Text, 1)], null, []);
+        new($"{item.Title} (held)", AddressOf(item).Text, "hold", null, null, [(AddressOf(item).Text, 1)], null, []);
 
     /// <summary>A press of an M bit: 1, held, then 0.</summary>
     public static MachineCommand Press(MachineItem item) =>
-        new($"{item.Name} (press)", AddressOf(item).Text, "press", null, AddressOf(item).Text, [], null, []);
+        new($"{item.Title} (press)", AddressOf(item).Text, "press", null, AddressOf(item).Text, [], null, []);
 
     /// <summary>Turns an M bit on or off; checked afterwards.</summary>
     public static MachineCommand Switch(MachineItem item, bool on)
     {
         var address = AddressOf(item);
         var label = item.TextMap.TryGetValue(on ? 1 : 0, out var named) ? named : on ? "ON" : "OFF";
-        return new($"{item.Name}: {label}", address.Text, on ? "on" : "off", null, null, [(address.Text, on ? (short)1 : (short)0)],
+        return new($"{item.Title}: {label}", address.Text, on ? "on" : "off", null, null, [(address.Text, on ? (short)1 : (short)0)],
             words => ((unchecked((ushort)words[address.BlockName]) >> address.BitInWord) & 1) == (on ? 1 : 0), [address.BlockName]);
     }
 
@@ -493,7 +517,7 @@ public sealed record MachineCommand(
         var address = AddressOf(item);
         if (item.Kind is MachineItemKind.Setting or MachineItemKind.Recipe && (shown < item.Minimum || shown > item.Maximum))
         {
-            return (null, $"{item.Name} must be between {item.Minimum?.ToString(CultureInfo.InvariantCulture) ?? "…"} and "
+            return (null, $"{item.Title} must be between {item.Minimum?.ToString(CultureInfo.InvariantCulture) ?? "…"} and "
                 + $"{item.Maximum?.ToString(CultureInfo.InvariantCulture) ?? "…"}.");
         }
 
@@ -537,9 +561,9 @@ public sealed record MachineCommand(
         var expected = writes.ToList();
         var (text, operation) = item.Kind switch
         {
-            MachineItemKind.Reset => ($"Reset {item.Name}", "reset"),
-            MachineItemKind.Recipe => ($"{item.Name}: load {shownText}", "recipe"),
-            _ => ($"{item.Name} = {shownText}{(item.Unit.Length > 0 ? " " + item.Unit : "")}", "set"),
+            MachineItemKind.Reset => ($"Reset {item.Title}", "reset"),
+            MachineItemKind.Recipe => ($"{item.Title}: load {shownText}", "recipe"),
+            _ => ($"{item.Title} = {shownText}{(item.Unit.Length > 0 ? " " + item.Unit : "")}", "set"),
         };
         var trigger = item.Trigger.Length > 0 && MachineAddress.Parse(item.Trigger) is { } pressed ? pressed.Text : null;
         return (new MachineCommand(text, address.Text, operation, item.Type == MachineDataType.Float ? null : (long)Math.Round(plc), null, writes,
@@ -683,64 +707,57 @@ public static class BuiltInProfiles
         // Inverter analog output (0-10 V, SD6180 = D221 at PLC step 1003), as the HMI: raw × 0.0782 / 10.
         items.Add(Item("Counters", "BTJD speed", MachineItemKind.Setting, "D221") with { Scale = 0.00782, Decimals = 1, Minimum = 0, Maximum = 30 });
 
-        // AUTO AXIS (HMI screens 40..43): pulses as the HMI shows them, raw × 0.0781 / 100 (mm, mm/s), all 32-bit.
-        // HOME and MOVE TO POS. are rising edges of M200/M201/M205 and M202/M203/M204 (PLC steps 680..901: DSZR at the
-        // homing speed, DRVA to the move distance at the move speed).
+        // AUTO AXIS (HMI screens 40..43), laid out as the HMI: HOME ALL, MOVE ALL and SAVE AXIS TO RECIPE beside a framed
+        // panel per axis (its state, HOME, MOVE TO POS., the two jogs, MOVE SPEED, MOVE DISTANCE, and the position between
+        // the home sensor and the at-maximum lamps), HOMING SPEED and JOG SPEED under them, and the MAX AXIS SETTING screen.
+        // Pulses as the HMI shows them, raw × 0.0781 / 100 (mm, mm/s), all 32-bit. HOME and MOVE TO POS. are rising edges
+        // of M200/M201/M205 and M202/M203/M204 (PLC steps 680..901: DSZR at the homing speed, DRVA to the move distance at
+        // the move speed). The jogs are held (HMI momentary buttons): DRVI at the jog speed D268 while the bit is on (PLC
+        // steps 699..711, 786..798, 874..886), only while the axis is not homing or moving; toward home (vertical up,
+        // horizontal front, centering open) it stops at the home sensor (X14..X16), away from it at the maximum (M30..M32).
         const double axisMm = 0.000781;
-        MachineItem Axis(string name, string address, double maximum, string unit) =>
-            Item("Auto axis", name, MachineItemKind.Setting, address)
+        MachineItem Axis(string group, string name, string address, double maximum, string unit) =>
+            Item(group, name, MachineItemKind.Setting, address)
                 with { Type = MachineDataType.Int32, Scale = axisMm, Decimals = 2, Unit = unit, Minimum = 0, Maximum = maximum };
-        const string axisStates = "0=Position reached;1=Homed;2=Homing;3=Moving to position;4=Jogging;5=Stopped;6=Moving to offset;7=Offset reached";
-        (string Name, string Short, int Position, int State, string Home, string Move, int Speed, int Distance, int Limit)[] axes =
-        [
-            ("Appc vertical", "APPC VERT", 20, 45, "M200", "M202", 260, 262, 200),
-            ("Appc horizontal", "APPC HORIZ", 30, 46, "M201", "M203", 270, 272, 202),
-            ("Centering horizontal", "CENTERING", 50, 47, "M205", "M204", 280, 282, 204),
-        ];
-        foreach (var axis in axes)
-        {
-            items.Add(Item("Auto axis", $"{axis.Short} HOME", MachineItemKind.Button, axis.Home) with { Confirm = true });
-            items.Add(Item("Auto axis", $"{axis.Short} MOVE TO POS.", MachineItemKind.Button, axis.Move) with { Confirm = true });
-        }
-
+        const string axisStates = "0=Axis position reached;1=Axis homed;2=Axis homing;3=Axis moving to position;4=Axis jogging;5=Axis stopped;"
+            + "6=Axis moving to offset;7=Axis offset reached";
         items.Add(Item("Auto axis", "HOME ALL", MachineItemKind.Button, "M208") with { Confirm = true });
         items.Add(Item("Auto axis", "MOVE ALL", MachineItemKind.Button, "M207") with { Confirm = true });
-        // The HMI's "SAVE AXIS TO RECIPE" (PLC step 941): copies the three positions into the move distances (D262, D272,
-        // D282); the recipe itself is then saved on the HMI.
-        items.Add(Item("Auto axis", "SAVE AXIS TO DISTANCES", MachineItemKind.Button, "M206") with { Confirm = true });
-        // The HMI's jog buttons (screens 40/41, held): DRVI at the jog speed D268 while the bit is on (PLC steps 699..711,
-        // 786..798, 874..886), only while the axis is not homing or moving. Toward home (vertical up, horizontal front,
-        // centering back) it stops at the home sensor (X14..X16); away from it, at the axis maximum (M30..M32).
-        (string Name, string Address)[] jogs =
+        // "SAVE AXIS TO RECIPE" (PLC step 941): copies the three positions into the move distances (D262, D272, D282);
+        // the recipe itself is then saved on the HMI.
+        items.Add(Item("Auto axis", "SAVE AXIS TO RECIPE", MachineItemKind.Button, "M206") with { Confirm = true });
+        items.Add(Axis("Auto axis", "HOMING SPEED", "D266", 10, "mm/s"));
+        items.Add(Axis("Auto axis", "JOG SPEED", "D268", 10, "mm/s"));
+        (string Panel, int Position, int State, string Home, string Move, string Toward, string TowardBit, string Away, string AwayBit,
+            int Speed, int Distance, string Sensor, string Limit)[] axes =
         [
-            ("APPC VERT JOG UP", "M61"), ("APPC VERT JOG DOWN", "M60"), ("APPC HORIZ JOG BACK", "M63"), ("APPC HORIZ JOG FRONT", "M62"),
-            ("CENTERING JOG OPEN / BACK", "M65"), ("CENTERING JOG CLOSE / FRONT", "M64"),
+            ("Vertical Axis", 20, 45, "M200", "M202", "Jog Up", "M61", "Jog Down", "M60", 260, 262, "X14", "M30"),
+            ("Horizontal Axis", 30, 46, "M201", "M203", "Jog Back", "M63", "Jog Front", "M62", 270, 272, "X15", "M31"),
+            ("Centering Horizontal Axis", 50, 47, "M205", "M204", "Jog Open", "M65", "Jog Close", "M64", 280, 282, "X16", "M32"),
         ];
-        items.AddRange(jogs.Select(jog => Item("Auto axis", jog.Name, MachineItemKind.Hold, jog.Address)));
         foreach (var axis in axes)
         {
-            items.Add(Item("Auto axis", axis.Name + " position", MachineItemKind.Value, $"D{axis.Position}")
+            var group = "Auto axis" + MachineProfile.PanelSeparator + axis.Panel;
+            items.Add(Item(group, "HOME", MachineItemKind.Button, axis.Home) with { Confirm = true });
+            items.Add(Item(group, "MOVE TO POS.", MachineItemKind.Button, axis.Move) with { Confirm = true });
+            items.Add(Item(group, axis.Toward, MachineItemKind.Hold, axis.TowardBit));
+            items.Add(Item(group, axis.Away, MachineItemKind.Hold, axis.AwayBit));
+            items.Add(Item(group, "State", MachineItemKind.Value, $"D{axis.State}") with { Texts = axisStates });
+            items.Add(Axis(group, "MOVE SPEED", $"D{axis.Speed}", 10, "mm/s"));
+            items.Add(Axis(group, "MOVE DISTANCE", $"D{axis.Distance}", 400, "mm"));
+            items.Add(Item(group, "Position", MachineItemKind.Value, $"D{axis.Position}")
                 with { Type = MachineDataType.Int32, Scale = axisMm, Decimals = 2, Unit = "mm" });
-            items.Add(Item("Auto axis", axis.Name + " state", MachineItemKind.Value, $"D{axis.State}") with { Texts = axisStates });
-            items.Add(Axis(axis.Name + " move speed", $"D{axis.Speed}", 10, "mm/s"));
-            items.Add(Axis(axis.Name + " move distance", $"D{axis.Distance}", 400, "mm"));
+            // The lamps at the two ends of the HMI's position bar: the home sensor, and at or beyond the maximum (M30..M32,
+            // PLC steps 43..56: the axis then only moves back).
+            items.Add(Item(group, "Home sensor", MachineItemKind.Lamp, axis.Sensor));
+            items.Add(Item(group, "At maximum", MachineItemKind.Lamp, axis.Limit));
         }
 
-        items.Add(Axis("Homing speed", "D266", 10, "mm/s"));
-        items.Add(Axis("Jog speed", "D268", 10, "mm/s"));
-        // MAX AXIS SETTING: beyond it, alarms "AutoAxis 1/2 Maximum Reached" (PLC steps 43..55).
-        foreach (var axis in axes)
-        {
-            items.Add(Axis(axis.Name + " maximum", $"D{axis.Limit}", 500, "mm"));
-        }
-
-        // The HMI's lamps beside each axis: on while the position is at or beyond its maximum (M30/M31/M32, PLC steps
-        // 43..56); the axis then only moves back.
-        string[] limits = ["M30", "M31", "M32"];
-        for (var i = 0; i < axes.Length; i++)
-        {
-            items.Add(Item("Auto axis", axes[i].Name + " at maximum", MachineItemKind.Lamp, limits[i]));
-        }
+        // MAX AXIS SETTING (screen 42): beyond it, alarms "AutoAxis 1/2 Maximum Reached" (PLC steps 43..55).
+        const string maximums = "Auto axis" + MachineProfile.PanelSeparator + "Max axis setting";
+        items.Add(Axis(maximums, "Appc Vert Max Move", "D200", 500, "mm"));
+        items.Add(Axis(maximums, "Appc Horiz Max Move", "D202", 500, "mm"));
+        items.Add(Axis(maximums, "Centering Horiz Max Move", "D204", 500, "mm"));
 
         // SYSTEM SETTING: the delays (the machine lock date is not shown).
         items.Add(Item("System", "Buzzer delay off", MachineItemKind.Setting, "D192") with { Scale = 0.01, Decimals = 2, Unit = "s", Minimum = 0, Maximum = 300 });

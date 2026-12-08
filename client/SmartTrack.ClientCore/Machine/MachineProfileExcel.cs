@@ -23,7 +23,8 @@ public static class MachineProfileExcel
         ("Group", "A tab on the MACHINE page, like a screen of the HMI (rows with the same group are shown together, tabs in the order of "
             + "their first row; the page opens on the first). Our HMI template: Main, Setting, Setting 2 (the customer's own additions), "
             + "Counters, Auto axis, System. A group of alarms (with buttons such as ALARM RESET) has no tab: it is always shown on the right. "
-            + "Empty: a group by kind."),
+            + "A name with \" / \" makes a framed panel inside a tab, like a box on an HMI screen: \"Auto axis / Vertical Axis\" is the "
+            + "panel Vertical Axis of the tab Auto axis. Empty: a group by kind."),
         ("Name", "What the operator sees, like the HMI's caption."),
         ("Kind", "Value = a number shown (D). Setting = a number shown and changed by clicking its box (D). Reset = a number with a Reset button that writes 0 (D). "
             + "Switch = on/off (M). Button = a press: 1, held 0.3 s, then 0 (M). Hold = on only while held, a jog (M; released after 10 s at most). Alarm = red lamp listed only while on. Lamp = green lamp. "

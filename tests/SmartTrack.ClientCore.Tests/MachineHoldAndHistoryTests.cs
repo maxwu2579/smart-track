@@ -134,7 +134,7 @@ public sealed class MachineHoldAndHistoryTests : IDisposable
     {
         var jogs = BuiltInProfiles.Fuka.Items.Where(item => item.Kind == MachineItemKind.Hold).Select(item => item.Address).Order().ToList();
         Assert.Equal(["M60", "M61", "M62", "M63", "M64", "M65"], jogs);
-        Assert.All(BuiltInProfiles.Fuka.Items.Where(item => item.Kind == MachineItemKind.Hold), item => Assert.Equal("Auto axis", item.Group));
+        Assert.All(BuiltInProfiles.Fuka.Items.Where(item => item.Kind == MachineItemKind.Hold), item => Assert.Equal("Auto axis", MachineProfile.TabOf(item.Group)));
         Assert.Contains(BuiltInProfiles.Fuka.Items, item => item.Address == "Y10" && item.Kind == MachineItemKind.Lamp);
         Assert.Empty(BuiltInProfiles.Fuka.Problems());
     }

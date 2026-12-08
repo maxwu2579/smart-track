@@ -86,7 +86,7 @@ public sealed class MachineProfilesView : OperatorView
             + "X10, Y5 (X and Y octal), SM400, SD210 (X, Y, SM, SD read only). Type for D: Int16, Int32 (two registers), Float. "
             + "Shown value = PLC value × Scale. Texts: 0=Off;1=On. Min / Max limit a Setting. Confirm: ask before writing. Trigger: an M "
             + "bit pressed after a Setting or Recipe is written. Level: the password level needed to operate it, as on the HMI (passwords in "
-            + "Settings › Machine link). Rows with the same Group form one section. The last empty line adds a row."));
+            + "Settings › Machine link). Rows with the same Group form one section; Tab / Panel (like Auto axis / Vertical Axis) makes a framed panel inside a tab. The last empty line adds a row."));
         rows.Add(_grid);
         var moveUp = Action("Move up", () => { MoveRow(-1); return Task.CompletedTask; });
         var moveDown = Action("Move down", () => { MoveRow(1); return Task.CompletedTask; });

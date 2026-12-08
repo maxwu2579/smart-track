@@ -20,8 +20,16 @@ public static class MachinePageLayout
     public static bool LampsOnly(IReadOnlyList<MachineItem> items) =>
         items.Count > 0 && items.All(item => item.Kind is MachineItemKind.Alarm or MachineItemKind.Lamp);
 
-    /// <summary>The groups the bar offers, in profile order.</summary>
-    public static IReadOnlyList<string> Choices(MachineProfile profile) => profile.Groups().Select(group => group.Group).ToList();
+    /// <summary>
+    /// The tabs the bar offers, in profile order: a group, or the groups of one tab with their panels ("Auto axis /
+    /// Vertical Axis", "Auto axis / Horizontal Axis" make the tab Auto axis). While editing, every group is a tab of its own.
+    /// </summary>
+    public static IReadOnlyList<string> Choices(MachineProfile profile, bool editing = false) =>
+        profile.Groups().Select(group => editing ? group.Group : MachineProfile.TabOf(group.Group)).Distinct(StringComparer.Ordinal).ToList();
+
+    /// <summary>The groups a tab shows, in profile order (every group while editing: one).</summary>
+    public static IReadOnlyList<string> GroupsOf(MachineProfile profile, string choice, bool editing = false) =>
+        editing ? [choice] : profile.Groups().Select(group => group.Group).Where(group => MachineProfile.TabOf(group) == choice).ToList();
 
     /// <summary>The buttons of the alarm groups (ALARM RESET, BUZZER RESET), shown in the alarm strip.</summary>
     public static IReadOnlyList<MachineItem> AlarmButtons(MachineProfile profile) =>
@@ -33,22 +41,39 @@ public static class MachinePageLayout
     /// (never chosen, or a group no longer in the profile) the first group, as an HMI opens on its main screen. All
     /// when the profile has fewer than two groups to choose from (the bar is hidden then).
     /// </summary>
-    public static string Normalize(MachineProfile profile, string? choice)
+    public static string Normalize(MachineProfile profile, string? choice, bool editing = false)
     {
-        var choices = Choices(profile);
-        return choices.Count < 2 || choice == All ? All
-            : choice is not null && choices.Contains(choice, StringComparer.Ordinal) ? choice
-            : choices[0];
+        var choices = Choices(profile, editing);
+        if (choices.Count < 2 || choice == All)
+        {
+            return All;
+        }
+
+        if (choice is null)
+        {
+            return choices[0];
+        }
+
+        if (choices.Contains(choice, StringComparer.Ordinal))
+        {
+            return choice;
+        }
+
+        // A group chosen while editing shows its tab; a tab chosen before editing, its first group.
+        var tab = MachineProfile.TabOf(choice);
+        return editing
+            ? choices.FirstOrDefault(group => MachineProfile.TabOf(group) == tab) ?? choices[0]
+            : choices.Contains(tab, StringComparer.Ordinal) ? tab : choices[0];
     }
 
     /// <summary>
     /// The groups shown on the left and on the right. All: values, switches and buttons on the left, alarms and lamps on
-    /// the right. One group: that group alone, on the whole width.
+    /// the right. One tab: its groups (its panels, each framed), on the whole width.
     /// </summary>
-    public static (IReadOnlyList<string> Left, IReadOnlyList<string> Right) Arrange(MachineProfile profile, string? choice)
+    public static (IReadOnlyList<string> Left, IReadOnlyList<string> Right) Arrange(MachineProfile profile, string? choice, bool editing = false)
     {
         var groups = profile.Groups();
-        var chosen = Normalize(profile, choice);
+        var chosen = Normalize(profile, choice, editing);
         if (chosen == All)
         {
             bool Right(IReadOnlyList<MachineItem> items) => LampsOnly(items) || AlarmPanel(items);
@@ -56,7 +81,7 @@ public static class MachinePageLayout
                 groups.Where(group => Right(group.Items)).Select(group => group.Group).ToList());
         }
 
-        return ([chosen], []);
+        return (GroupsOf(profile, chosen, editing), []);
     }
 }
 
