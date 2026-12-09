@@ -26,7 +26,8 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
-REPO = Path(__file__).resolve().parents[1]
+# The repository (no private key may be kept in it); none for the portable .exe, which runs from its own temporary folder.
+REPO = None if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
 PUBLIC_KEY = base64.b64decode("Kt4zl/yhD1/tSZm3CzKO6mejUlEqpcwTfTih6W/Mtdc=")
 DOMAIN = b"SmartTrackV2.MachineLock.v1\n"
 EPOCH = date(2026, 1, 1)
@@ -93,10 +94,17 @@ def read_code(text: str) -> tuple[bytes, int, datetime, date | None]:
     return machine, kind, issued, None if kind == PERMANENT else EPOCH + timedelta(days=last)
 
 
+def program_directory() -> Path:
+    """The folder of this tool: of the .exe when built as one (portable, e.g. on a USB drive), else of this script."""
+    return Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
+
+
 def private_directory() -> Path:
+    # A SmartTrackLicense folder beside the tool (the portable copy on a USB drive) comes first, then the user's own.
+    beside = program_directory() / "SmartTrackLicense"
     root = Path(os.environ.get("USERPROFILE") or Path.home()).resolve()
-    directory = (root / "SmartTrackLicense").resolve()
-    if directory.is_relative_to(REPO.resolve()):
+    directory = (beside if (beside / "license_private_key.pem").is_file() else root / "SmartTrackLicense").resolve()
+    if REPO is not None and directory.is_relative_to(REPO.resolve()):
         raise ToolError("私钥目录不能位于仓库内。")
     return directory
 
@@ -199,5 +207,26 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def console_utf8() -> None:
+    """Chinese text in a plain console window (the .exe is started by a double click, without chcp 65001)."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetConsoleOutputCP(65001)
+            ctypes.windll.kernel32.SetConsoleCP(65001)
+            sys.stdout.reconfigure(encoding="utf-8")
+            sys.stderr.reconfigure(encoding="utf-8")
+            sys.stdin.reconfigure(encoding="utf-8")
+        except (AttributeError, OSError, ValueError):
+            pass
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    console_utf8()
+    code = main()
+    if getattr(sys, "frozen", False) and len(sys.argv) == 1:
+        try:
+            input(chr(10) + "按回车键关闭窗口。")
+        except EOFError:
+            pass
+    raise SystemExit(code)
