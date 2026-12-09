@@ -65,6 +65,7 @@ public sealed class HistoryView : OperatorView
     private readonly DateTimePicker _toPicker = NewUtcPicker();
     private readonly TextBox _barcodeBox = NewBox();
     private readonly Button _searchButton = NewButton("Search", 100);
+    private readonly ToolTip _tips = new() { AutoPopDelay = 20000 };
     private readonly Button _refreshButton = NewButton("Refresh", 100);
     private readonly Button _moreButton = NewButton("Load more", 140);
     private readonly Button _exportButton = NewButton("Export...", 140);
@@ -322,9 +323,7 @@ public sealed class HistoryView : OperatorView
     {
         var factory = _console.Factory;
         _templateBox.Enabled = _export is null && !_templatesLoading;
-        _scopeLabel.Text = factory is null
-            ? "Without a Batch or Product filter, scans of every Factory are listed (see the Factory column)."
-            : $"Factory {factory.Code}. Without a Batch or Product filter, scans of every Factory are listed (see the Factory column).";
+        _scopeLabel.Text = "";
         Fill(_batchBox, [new Choice(Guid.Empty, "(any Batch)"), .. _console.Batches.Select(b => new Choice(b.Id, b.Code))],
             (_batchBox.SelectedItem as Choice)?.Id ?? Guid.Empty);
         Fill(_productBox, [new Choice(Guid.Empty, "(any Product)"), .. _console.Products.Select(p => new Choice(p.Id, $"{p.Code} - {p.Name}"))],
@@ -359,11 +358,12 @@ public sealed class HistoryView : OperatorView
         _moreButton.Enabled = _enabled && _browser.CanLoadMore;
         _moreButton.Text = _browser.AtRowLimit ? "Row limit reached" : $"Load more (next {_browser.Query?.PageSize ?? HistoryQuery.DefaultPageSize})";
         var applied = _browser.Query;
-        _exportFiltersLabel.Text = HistoryPresentation.ExportFilters(
+        // The full list of filters is in the tooltip; the page shows one line.
+        _exportFiltersLabel.Text = applied is null ? "Press Search, then Export." : "Export uses the filters of the last Search.";
+        _tips.SetToolTip(_exportFiltersLabel, HistoryPresentation.ExportFilters(
             applied,
             applied?.BatchId is { } batchId ? _batchBox.Items.OfType<Choice>().FirstOrDefault(c => c.Id == batchId)?.Text : null,
-            applied?.ProductId is { } productId ? _productBox.Items.OfType<Choice>().FirstOrDefault(c => c.Id == productId)?.Text : null)
-            + " Template: " + ((_templateBox.SelectedItem as TemplateChoice)?.Description ?? "Select a template");
+            applied?.ProductId is { } productId ? _productBox.Items.OfType<Choice>().FirstOrDefault(c => c.Id == productId)?.Text : null));
         _templateBox.Enabled = _export is null && !_templatesLoading;
         _exportPermissionLabel.Text = "";
         _exportButton.Enabled = _enabled && _export is null && !_templatesLoading
@@ -518,7 +518,7 @@ public sealed class HistoryView : OperatorView
         top.Add(PageKit.HideWhenEmpty(_exportStateLabel));
         top.Finish(); // laid out once, now (PageColumn); the extra auto-sized row is empty and takes no height
 
-        var list = new Card("Recorded scans (read only; newest first)");
+        var list = new Card("Recorded scans");
         // The line above the list already counts the scans and says newest first.
         list.Header.Visible = false;
         var body = new Panel { BackColor = Theme.Panel };
@@ -537,7 +537,7 @@ public sealed class HistoryView : OperatorView
         top.Dock = DockStyle.None;
         listHost.Dock = DockStyle.None;
         Controls.Add(new TopAndFill(top, listHost, 300));
-        Controls.Add(new PageHeader("History", new Label { AutoSize = true, Text = "Recorded scans (read only) · search · export" }));
+        Controls.Add(new PageHeader("History", new Label { AutoSize = true, Text = "" }));
         BackColor = Theme.Bg;
     }
 

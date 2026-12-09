@@ -415,7 +415,7 @@ public sealed class ProductProfilesView : OperatorView
             _detailsFields.Controls.Add(PageKit.Field(label, _detailsBoxes[i]), 0, _detailsFields.RowCount++);
         }
         _detailsFields.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var note = PageKit.Note("Click here and scan the barcode the operator will scan on the line (carton or product).");
+        var note = PageKit.Note("Click here and scan the barcode.");
         note.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         _detailsFields.Controls.Add(note, 0, _detailsFields.RowCount++);
         PageKit.WrapLabels(_detailsFields);
@@ -782,9 +782,9 @@ public sealed class ProductProfilesView : OperatorView
     {
         // R2.1 Profiles: the Products and the versions of the selected one on the left; the limits and the two
         // create forms on the right. The controls, their states and their actions are the ones above.
-        var products = new Card("Products of the selected Factory") { Margin = new Padding(0, 0, 0, 10) };
+        var products = new Card("Products") { Margin = new Padding(0, 0, 0, 10) };
         products.SetBody(_productsList);
-        var versions = new Card("Profile versions of the selected Product (read-only, newest first)");
+        var versions = new Card("Profile versions");
         versions.SetBody(_versionsList);
         var left = new TableLayoutPanel { ColumnCount = 1, RowCount = 2, BackColor = Theme.Bg, Margin = new Padding(0) };
         left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -796,20 +796,18 @@ public sealed class ProductProfilesView : OperatorView
 
         var right = new PageColumn();
         var details = right.Add(new Section("Product details"));
-        details.Add(NewText("Recorded with every scan of this Product and available in export templates. Leave a box empty to stop using it."));
-        details.Add(NewText("A new title is kept once a Product has a value for it."));
         details.Add(PageKit.Buttons(_addTitleButton, _renameTitleButton, _removeTitleButton));
         details.Add(_detailsFields);
         RebuildDetailsFields();
         ((DarkButton)_saveDetailsButton).Kind = ButtonKind.Primary;
         details.Add(PageKit.Buttons(_saveDetailsButton));
-        var limits = right.Add(new Section("Limits of the Product selected in the list"));
+        var limits = right.Add(new Section("Limits"));
         limits.Add(_selectedProductLabel);
         limits.Add(PageKit.Pair(PageKit.Field("Minimum Score", _minimumScoreBox), PageKit.Field("Expected Count", _expectedCountBox)));
         ((DarkButton)_saveLimitsButton).Kind = ButtonKind.Primary;
         limits.Add(PageKit.Buttons(_saveLimitsButton, _readBackButton));
         limits.Add(PageKit.HideWhenEmpty(_saveStateLabel));
-        var product = right.Add(new Section("Create Product (in the selected Factory)"));
+        var product = right.Add(new Section("Create Product"));
         product.Add(PageKit.Field("Product code (scan the product barcode here)", _productCodeBox));
         product.Add(PageKit.Field("Product name", _productNameBox));
         product.Add(PageKit.Buttons(_createProductButton));

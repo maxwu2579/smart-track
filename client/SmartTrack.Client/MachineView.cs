@@ -32,7 +32,7 @@ public sealed class MachineView : UserControl
     {
         Dock = DockStyle.Top, AutoSize = false, Padding = new Padding(16, 6, 16, 6), TextAlign = ContentAlignment.MiddleLeft,
         BackColor = Theme.FakeYellow, ForeColor = Color.Black, Font = Theme.Body(10f, FontStyle.Bold), UseMnemonic = false,
-        Text = "SIMULATED DATA — this page is not connected to the machine yet. The values are invented to show the layout.",
+        Text = "SIMULATED DATA",
     };
     private readonly Label _status = new()
     {
@@ -311,7 +311,7 @@ public sealed class MachineView : UserControl
 
         _noValues = new Section("Values");
         _noValues.Add(PageKit.Note(Editing ? "No rows here yet: + TAB adds a tab with its first row."
-            : "This profile has no values, switches or buttons. Add them in Settings › Machine link (Edit the MACHINE page) or Settings › Machine profiles."));
+            : "Nothing on this page yet."));
         _noAlarms = new Section("Alarms");
         _noAlarmsNote = _noAlarms.Add(PageKit.Note("This profile lists no alarms."));
         _left = new PageColumn();
@@ -548,10 +548,9 @@ public sealed class MachineView : UserControl
         {
             MachinePasswordScreen.Show(this, _access, Shown, _console, _audit);
         }
-        else if (MachineAccessPrompt.Unlock(this, _access, "Enter your password to log in. The password decides the level.", _console, _audit))
+        else if (MachineAccessPrompt.Unlock(this, _access, "Password", _console, _audit))
         {
-            ShowResult(true, $"Logged in: {MachineLevels.Name(_access.Level)}. Logged out after {MachineAccess.IdleLimit.TotalMinutes:0} minutes "
-                + "without an operation, or with LOGOUT.");
+            ShowResult(true, $"Logged in: {MachineLevels.Name(_access.Level)}.");
         }
 
         Render();
@@ -1013,7 +1012,6 @@ public sealed class MachineView : UserControl
             section.Add(list);
             if (!every)
             {
-                section.Add(PageKit.Note($"Only active alarms are listed ({alarms.Count} are watched)."));
             }
 
             _renderers.Add(reading =>
@@ -2251,14 +2249,12 @@ public sealed class MachineView : UserControl
 
     private string OfflineNote()
     {
-        var shown = _preset is { } preset ? $"The yellow boxes show the preset, recipe {preset.Title}"
-            : _knownAt is { } at ? $"The numbers shown are those last read, {at.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}"
-            : "No values yet";
+        var shown = _preset is { } preset ? $"  ·  Preset: recipe {preset.Title}"
+            : _knownAt is { } at ? $"  ·  Last read {at.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}"
+            : "";
         var waiting = _monitor.Profile.Items.Where(item => item.Kind == MachineItemKind.Setting && IsPending(item))
             .Select(MachineRecipes.Key).Distinct(StringComparer.Ordinal).Count();
-        return waiting > 0
-            ? $"{shown}; {(waiting == 1 ? "1 change (orange frame) is" : $"{waiting} changes (orange frame) are")} written to the machine as soon as the PLC is connected."
-            : $"{shown}. Change any yellow box: it is written to the machine as soon as the PLC is connected.";
+        return waiting > 0 ? $"{shown}  ·  {waiting} waiting to be written" : shown;
     }
 
     // The changes typed while not connected, written once the machine is read (as if typed now on the HMI).
@@ -2547,8 +2543,7 @@ public sealed class MachineView : UserControl
             _error = "";
             Render();
             _ = FlushPendingAsync();
-            Set(_subtitle, $"{profile.Name} · {(_monitor.Options.ControlEnabled ? "operating allowed" : "view only")} · "
-                + $"{_monitor.Source} · updated {SiteTime.Text(DateTimeOffset.UtcNow, "HH:mm:ss")}");
+            Set(_subtitle, $"{profile.Name} · {SiteTime.Text(DateTimeOffset.UtcNow, "HH:mm:ss")}");
         }
         catch (MachineReadException exception)
         {
@@ -2637,7 +2632,7 @@ public sealed class MachineView : UserControl
 
         if (_last is null)
         {
-            Set(_subtitle, $"{_monitor.Profile.Name} · {(allowed ? "operating allowed" : "view only")} · {_monitor.Source}");
+            Set(_subtitle, _monitor.Profile.Name);
         }
 
         if (_sending)
@@ -2648,17 +2643,16 @@ public sealed class MachineView : UserControl
         if (Editing)
         {
             Set(_status, _result.Length > 0 ? _result
-                : "EDITING THE PAGE — click a button, box or lamp to change it; right-click it to move, copy or delete it; right-click a tab "
-                  + "to rename, move or delete it. + ADD ROW, + TAB and + PANEL (a framed box in the tab shown) add. Nothing is sent to the PLC. SAVE keeps the changes, CANCEL drops them.",
+                : "EDITING — click to change, right-click to move, copy or delete. SAVE / CANCEL.",
                 _result.Length > 0 && !_resultOk ? Theme.BadText : Theme.InfoText);
         }
         else if (_error.Length > 0 && _result.Length > 0)
         {
-            Set(_status, _result + "  ·  NOT CONNECTED: " + _error, _resultOk ? Theme.WarnText : Theme.BadText);
+            Set(_status, _result + "  ·  NOT CONNECTED", _resultOk ? Theme.WarnText : Theme.BadText);
         }
         else if (_error.Length > 0)
         {
-            Set(_status, "NOT CONNECTED — " + _error + " " + OfflineNote(), Theme.BadText);
+            Set(_status, "NOT CONNECTED: " + _error + OfflineNote(), Theme.BadText);
         }
         else if (_result.Length > 0)
         {
@@ -2666,12 +2660,8 @@ public sealed class MachineView : UserControl
         }
         else
         {
-            Set(_status, !allowed
-                ? "View only. To use the buttons, allow operating the machine in Settings › Machine link."
-                : _last is null ? "Waiting for the PLC: the buttons work once the machine is read."
-                : _monitor.IsSimulated ? "Simulated data: the buttons change only the invented values. Each operation is recorded in the Audit log."
-                : "The buttons and the boxes with a light frame write to the machine's PLC, like the HMI. Each operation is recorded in the Audit log.",
-                allowed && !_monitor.IsSimulated && _last is not null ? Theme.WarnText : Theme.Ink2);
+            Set(_status, !allowed ? "View only" : _last is null ? "Connecting…" : "",
+                Theme.Ink2);
         }
     }
 
@@ -2698,6 +2688,9 @@ public sealed class MachineView : UserControl
         {
             label.Text = text;
         }
+
+        // An empty line takes no room (the page shows nothing when all is well).
+        label.Visible = text.Length > 0;
 
         if (colour is { } wanted && label.ForeColor != wanted)
         {

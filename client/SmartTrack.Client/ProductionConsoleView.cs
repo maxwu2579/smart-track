@@ -2368,7 +2368,7 @@ public sealed class ProductionConsoleView : OperatorView
         body.Controls.Add(notes, 0, 0);
         body.Controls.Add(_cameraLabel, 0, 1);
         body.Controls.Add(_preview, 0, 2);
-        var ocrCaption = Caption("LAST OCR RESULT (TEXT, NOT AN IMAGE)");
+        var ocrCaption = Caption("LAST OCR RESULT");
         body.Controls.Add(ocrCaption, 0, 3);
         body.Controls.Add(_ocrLast, 0, 4);
         FitWidth(body, _cameraLabel, _ocrLast);

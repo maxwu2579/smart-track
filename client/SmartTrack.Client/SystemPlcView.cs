@@ -547,8 +547,7 @@ internal sealed class SystemPlcView : UserControl
         field.Add(_fieldLock);
 
         var test = left.Add(new Section("PLC Test"));
-        test.Add(PageKit.Note("1 = write 1 · 0 = write 0 (for example to bring back a signal left at 1) · 10 = write 1, then 0."
-            + " Uses the logical station above (saved or not)."));
+        test.Add(PageKit.Note("1 = write 1 · 0 = write 0 · 10 = write 1, then 0."));
         test.Add(PageKit.Pair(PageKit.Field("Test address (M, Y or D)", _testDevice), PageKit.Field("Pulse time for 10 (ms)", _testPulse)));
         test.Add(PageKit.Buttons(_testOn, _testOff, _testPulseButton));
         test.Add(_testAvailability);
@@ -573,7 +572,7 @@ internal sealed class SystemPlcView : UserControl
         plcValues.Add("SDK", _sdk);
         plcValues.Add("Live PLC link", _liveLink);
 
-        var gates = new Section("Write conditions — configuration, not live measurements");
+        var gates = new Section("Write conditions");
         var gateValues = gates.Add(new KeyValues());
         gateValues.Add("Plc:Mode", _mode);
         gateValues.Add("Plc:RealDeviceWriteApproved", _approval);
@@ -585,15 +584,8 @@ internal sealed class SystemPlcView : UserControl
         gateValues.Add("Plc:OperationTimeoutSeconds", _timeout);
         gates.Add(_verdict);
         gates.Add(_testDetailReason);
-        gates.Add(PageKit.Note(
-            "Values in effect for this run: the startup configuration with the saved field settings. Approvals and the"
-            + " on-site acceptance record cannot be changed in this window."));
 
-        var records = new Section("Interface agreement, signal and approvals");
-        records.Add(PageKit.Note(
-            "Saving writes this installation's settings file only: it never connects to a PLC, writes to a device or gives"
-            + " an approval. Approvals are given only when starting (Start-SmartTrack.ps1 -ApproveRealPlcWrite /"
-            + " -ApproveRealCameraConnection)."));
+        var records = new Section("Approvals");
         records.Add(_fieldContract);
         records.Add(_fieldEngineering);
         records.Add(_fieldAcceptance);
@@ -613,7 +605,7 @@ internal sealed class SystemPlcView : UserControl
             new Label
             {
                 AutoSize = true, UseMnemonic = false,
-                Text = "Editable while production is stopped.",
+                Text = "",
             }));
     }
 }

@@ -36,7 +36,7 @@
 </head>
 <body>
 <h1>Smart Track V2 User Manual (no-login edition)</h1>
-<div class="meta">2026-11-06 (2026-11-10: section 10 SAP picklists and carton barcodes added; 2026-11-12: feature switches and screenshots added; 2026-11-16: no-login edition, without login, accounts, permissions or license; 2026-12-02: section 11 camera images and section 12 tablet touch keyboard added, FAQ moved to section 13). English translation of the Chinese manual; if the two differ, the Chinese version applies.</div>
+<div class="meta">2026-11-06 (2026-11-10: section 10 SAP picklists and carton barcodes added; 2026-11-12: feature switches and screenshots added; 2026-11-16: no-login edition, without login, accounts, permissions or license; 2026-12-02: section 11 camera images and section 12 tablet touch keyboard added, FAQ moved to section 13; 2026-12-09: section 11 MACHINE page added, camera images, tablet and FAQ moved to sections 12 to 14, new screenshots). English translation of the Chinese manual; if the two differ, the Chinese version applies.</div>
 
 <p>Smart Track V2 receives the barcode the camera reads from every product on the production line, decides pass or fail against the limits set for the product, rejects failed products through the PLC, and keeps every scan record. The software interface is in English; buttons and page names in this manual are written exactly as they appear on screen.</p>
 
@@ -51,6 +51,7 @@
   <li>Scan records and export (HISTORY)</li>
   <li>Settings (SETTINGS)</li>
   <li>SAP picklists and carton barcodes</li>
+  <li>The MACHINE page</li>
   <li>Camera images</li>
   <li>Tablet: touch keyboard</li>
   <li>Frequently asked questions</li>
@@ -74,12 +75,13 @@
   <tr><th style="width:24%">Where</th><th>What it contains</th></tr>
   <tr><td>Top bar</td><td>Select the <b>Factory</b></td></tr>
   <tr><td><b>CONSOLE</b></td><td>Main production screen: select product and batch, lock, START / STOP, live results</td></tr>
+  <tr><td><b>MACHINE</b></td><td>The machine page: replaces the touch screen (HMI) to view and change machine settings, recipes and alarms; see section 11</td></tr>
   <tr><td><b>PROFILES</b></td><td>Create products, set the limits, fill in product details</td></tr>
   <tr><td><b>BATCHES</b></td><td>Create batches, see the products in a batch</td></tr>
   <tr><td><b>HISTORY</b></td><td>Search and export scan records</td></tr>
-  <tr><td><b>SETTINGS</b></td><td>CAMERA, PLC, FIXED FIELDS, AUDIT LOG, DIAGNOSTICS, EXPORT TEMPLATES, SAP MAPPINGS, PRODUCTION DATA</td></tr>
+  <tr><td><b>SETTINGS</b></td><td>CAMERA, PLC, FIXED FIELDS, AUDIT LOG, MACHINE LINK, MACHINE PROFILES, DIAGNOSTICS, EXPORT TEMPLATES, SAP MAPPINGS, PRODUCTION DATA</td></tr>
 </table>
-<figure><img src="images/manual_20261112/console-running.png" alt="CONSOLE during production"><figcaption>The CONSOLE during production. The screenshots in this manual come from a test environment, so they show a yellow SIMULATION · CAM + PLC tag at the top and TEST BENCH at the bottom right; a production installation shows neither.</figcaption></figure>
+<figure><img src="images/manual_20261209/console.png" alt="CONSOLE"><figcaption>CONSOLE: with a product selected, LIMITS shows its limits; select a batch, LOCK, then START. The screenshots come from a test computer, so they show a yellow SIMULATION · CAM + PLC at the top; a normal installation does not.</figcaption></figure>
 <p>When the camera or PLC is in simulation mode, the interface clearly shows <i>SIMULATED</i> or <i>FakeCamera / FakePLC</i>; no real device is connected then.</p>
 
 <h2>3. Access (no-login edition)</h2>
@@ -87,6 +89,7 @@
 <ul>
   <li>Use it only on a trusted production computer; the factory decides who may operate the computer (for example Windows account passwords and screen lock).</li>
   <li>Before the first setup is finished (no station credential), only CONSOLE and SETTINGS › DIAGNOSTICS are available.</li>
+  <li>The <b>MACHINE page</b> has its own password levels, as on the touch screen; see section 11.5.</li>
   <li><b>SETTINGS › AUDIT LOG</b> records production start and stop, product switches, settings changes (field names only), SAP mapping changes and clearing production data; records cannot be deleted or changed. This edition records no operator name.</li>
 </ul>
 
@@ -94,11 +97,11 @@
 <p>Every product must be created and given limits before it can be produced. This page is read-only while production is running.</p>
 <h3>Create a product</h3>
 <ol>
-  <li>Under <i>Create Product (in the selected Factory)</i>, fill in <i>Product code</i> (you can click the box and scan the product barcode with a scanner to fill it in) and <i>Product name</i>.</li>
+  <li>Under <i>Create Product</i>, fill in <i>Product code</i> (you can click the box and scan the product barcode with a scanner to fill it in) and <i>Product name</i>.</li>
   <li>Click <b>Create Product</b>. Product codes cannot repeat within one factory.</li>
 </ol>
 <h3>Limits (Barcode Profile)</h3>
-<p>Select a product in the list, fill in two values under <i>Limits of the Product selected in the list</i>, and click <b>Save as new version</b>:</p>
+<p>Select a product in the list, fill in two values under <i>Limits</i>, and click <b>Save as new version</b>:</p>
 <table>
   <tr><th style="width:24%">Item</th><th>Meaning</th></tr>
   <tr><td><i>Minimum Score</i></td><td>Lowest acceptable camera read score. Below it the product fails (LOW_SCORE)</td></tr>
@@ -114,18 +117,18 @@
   <li>Use <b>Add title</b> to add a detail, or rename or retire an existing one. After retiring, older scan records keep their values.</li>
   <li><i>Product barcode</i>: click this box and scan the barcode the operator will scan on the line (on the carton or the product). After saving, scanning the same barcode on the Console selects this product automatically. The barcode must be 4–64 characters, without spaces, and not used by another product.</li>
 </ul>
-<figure><img src="images/manual_20261112/profiles.png" alt="PROFILES"><figcaption>PROFILES: on the left, the product list and limit versions; on the right, product details, product barcode and limits.</figcaption></figure>
+<figure><img src="images/manual_20261209/profiles.png" alt="PROFILES"><figcaption>PROFILES: on the left, the product list and limit versions; on the right, product details, product barcode and limits.</figcaption></figure>
 
 <h2>5. Batches (BATCHES)</h2>
 <ol>
-  <li>Under <i>Create Batch (in the selected Factory)</i>, fill in <i>Batch code</i> and click <b>Create Batch</b>.</li>
+  <li>Under <i>Create Batch</i>, fill in <i>Batch code</i> and click <b>Create Batch</b>.</li>
   <li>Select a batch in the list and click <b>Use on Console</b>; the Console then selects this batch.</li>
 </ol>
 <ul>
   <li>Products do not need to be added to a batch by hand: when production starts on the Console with a product, that product is added to the batch automatically and shown under <i>Products in this Batch</i>.</li>
   <li>Scan records are stored by batch and can later be searched and exported by batch in History.</li>
 </ul>
-<figure><img src="images/manual_20261112/batches.png" alt="BATCHES"><figcaption>BATCHES: when a batch is selected, the products it contains are listed on the right.</figcaption></figure>
+<figure><img src="images/manual_20261209/batches.png" alt="BATCHES"><figcaption>BATCHES: when a batch is selected, the products it contains are listed on the right.</figcaption></figure>
 
 <h2>6. Production (CONSOLE)</h2>
 <h3>Starting production</h3>
@@ -175,30 +178,32 @@
 <h2>8. Scan records and export (HISTORY)</h2>
 <p>All scan records are kept; they can be viewed but not changed.</p>
 <ol>
-  <li>Set the conditions under <i>Filters</i>: Batch, Product, Result (PASS / RED / NO_READ), Reason, <i>Barcode (exact)</i> (full barcode), <i>Recorded from (UTC)</i> (start time), then click <b>Search</b>.</li>
+  <li>Set the conditions under <i>Filters</i>: Batch, Product, Result (PASS / RED / NO_READ), Reason, <i>Barcode (exact)</i> (full barcode), <i>Recorded from</i> / <i>To</i> (time range, used when ticked), then click <b>Search</b>.</li>
   <li>Records are listed newest first; click <b>Load more</b> to load more.</li>
-  <li>Export: choose a <i>Template</i> (export template), click <b>Export…</b> and choose where to save. <i>Standard</i> is the built-in full Excel format.</li>
+  <li>Export: choose a <i>Template</i> (export template), press <b>Search</b> first, then click <b>Export…</b> and choose where to save. The export holds every record matching the last Search. <i>Standard</i> is the built-in full Excel format.</li>
 </ol>
 <ul>
   <li>When a CSV file is opened in Excel, long numbers may appear in scientific notation or lose leading zeros; the file itself keeps the original text. Choose an Excel (.xlsx) template when the format must be kept.</li>
 </ul>
-<figure><img src="images/manual_20261112/history.png" alt="HISTORY"><figcaption>HISTORY: set the conditions and click Search; PASS is green, RED is red, NO_READ is yellow.</figcaption></figure>
+<figure><img src="images/manual_20261209/history.png" alt="HISTORY"><figcaption>HISTORY: set the conditions and click Search; PASS is green, RED is red, NO_READ is yellow.</figcaption></figure>
 
 <h2>9. Settings (SETTINGS)</h2>
 <p>Camera and PLC settings can only be changed while <b>production is stopped</b>.</p>
 <table>
   <tr><th style="width:20%">Page</th><th>Contents</th><th style="width:24%">When it takes effect</th></tr>
-  <tr><td><b>CAMERA</b></td><td>Camera (SICK TCP) IP address and port. <b>Test connection</b> tests the connection; <b>Save and apply</b> saves. A live camera image (LIVE VIEW, see section 11.6) can be shown on the right</td><td>Immediately; the camera is connected when production starts</td></tr>
+  <tr><td><b>CAMERA</b></td><td>Camera (SICK TCP) IP address and port. <b>Test connection</b> tests the connection; <b>Save and apply</b> saves. A live camera image (LIVE VIEW, see section 12.6) can be shown on the right</td><td>Immediately; the camera is connected when production starts</td></tr>
   <tr><td><b>PLC</b></td><td>MX Component logical station number, reject signal address (M bit), signal mode (OnOnly or Pulse). The lower part of the page lists the conditions for reject writes</td><td><b>After restarting the software</b></td></tr>
   <tr><td><b>FIXED FIELDS</b></td><td>Fixed fields: fixed values for the factory or a product (for example the line number), stored with every scan record and usable in exports</td><td>For scans after saving</td></tr>
   <tr><td><b>EXPORT TEMPLATES</b></td><td>Export templates: which columns, column headings, time zone and file format (CSV or Excel). Affects exported files only, not the records</td><td>Immediately</td></tr>
   <tr><td><b>AUDIT LOG</b></td><td>Audit log; see section 3</td><td>—</td></tr>
+  <tr><td><b>MACHINE LINK</b></td><td>Which PLC the MACHINE page uses, which machine profile, whether operating is allowed; the licence code; passwords of levels 1 to 5. See sections 11.1 and 11.5</td><td>At once after <b>Save and use</b></td></tr>
+  <tr><td><b>MACHINE PROFILES</b></td><td>Machine profiles: every item of the MACHINE page and its PLC address. See section 11.7</td><td>At once when saved</td></tr>
   <tr><td><b>SAP MAPPINGS</b></td><td>SAP code → DN number and customer mappings, plus the status of picklist import and automatic export; see section 10</td><td>Immediately; affects later scans only</td></tr>
   <tr><td><b>PRODUCTION DATA</b></td><td>Clears commissioning scan data before go-live; see section 10.5</td><td>—</td></tr>
   <tr><td><b>DIAGNOSTICS</b></td><td>Backend and station status; <b>Export diagnostics…</b> exports a diagnostics file (ZIP) to send to the supplier when there is a problem</td><td>—</td></tr>
 </table>
 <div class="note"><b>PLC Test on the PLC page</b> writes signals to the real PLC and is for engineers' commissioning only. Get permission from site staff first and make sure the machine is in a safe state. The engineering settings for the reject signal are made by the PLC engineer with management commands; the interface shows them read-only.</div>
-<figure><img src="images/manual_20261112/diagnostics.png" alt="DIAGNOSTICS"><figcaption>SETTINGS › DIAGNOSTICS: Export diagnostics… at the top left exports a diagnostics file.</figcaption></figure>
+<figure><img src="images/manual_20261209/diagnostics.png" alt="DIAGNOSTICS"><figcaption>SETTINGS › DIAGNOSTICS: Export diagnostics… at the top left exports a diagnostics file.</figcaption></figure>
 
 <h2>10. SAP picklists and carton barcodes</h2>
 <p>This section applies to factories whose product code is the SAP code (6 digits), such as Leschaco. Other factories work as before.</p>
@@ -209,7 +214,7 @@
   <li>When the same SAP code arrives again, the new DN and customer replace the old ones. If one file maps the same SAP code to two different DNs, the whole file is rejected.</li>
   <li>In <b>SETTINGS › SAP MAPPINGS</b> you can view and search the mappings; you can add, change or delete one by hand, and every change is written to the audit log. The right side of the page shows the time and any problem of the last import.</li>
 </ul>
-<figure><img src="images/manual_20261112/sap-mappings.png" alt="SAP MAPPINGS"><figcaption>SETTINGS › SAP MAPPINGS: on the left, the mappings; on the right, the status of picklist import (PICKLIST IMPORT) and automatic export (AUTOMATIC EXPORT). Last problem "none" means everything is fine.</figcaption></figure>
+<figure><img src="images/manual_20261209/sap-mappings.png" alt="SAP MAPPINGS"><figcaption>SETTINGS › SAP MAPPINGS: on the left, the mappings; on the right, the status of picklist import (PICKLIST IMPORT) and automatic export (AUTOMATIC EXPORT). Last problem "none" means everything is fine.</figcaption></figure>
 
 <h3>10.2 Which barcode to scan</h3>
 <table>
@@ -243,12 +248,94 @@
   <li>You can also clear the batches (<i>Also clear the Batches</i>) and the SAP mappings. Click <b>Clear production data…</b> and enter the factory code to confirm.</li>
   <li>The software backs up the database first; if the backup fails, nothing is cleared. After clearing, <b>barcodes scanned before no longer count as duplicates</b> (DUPLICATE) and are treated as new. Products, settings and the audit log are not cleared.</li>
 </ol>
-<figure><img src="images/manual_20261112/production-data.png" alt="PRODUCTION DATA"><figcaption>SETTINGS › PRODUCTION DATA: shows how many scans, batches and SAP mappings exist now.</figcaption></figure>
+<figure><img src="images/manual_20261209/production-data.png" alt="PRODUCTION DATA"><figcaption>SETTINGS › PRODUCTION DATA: shows how many scans, batches and SAP mappings exist now.</figcaption></figure>
 
-<h2 class="newpage">11. Camera images</h2>
+<h2 class="newpage">11. The MACHINE page</h2>
+<p>The MACHINE page replaces the machine's touch screen (HMI): it shows the machine's values and alarms, changes its settings and keeps its recipes. Its tabs follow the touch screen's screens and have the same names.</p>
+
+<h3>11.1 Connecting the machine</h3>
+<ol>
+  <li>Connect the computer with a network cable to the machine's network (the switch of the PLC and the touch screen).</li>
+  <li>In Mitsubishi MX Component's <i>Communication Setup Utility</i>, add a logical station for the PLC (Ethernet, the PLC's IP address) and test it there.</li>
+  <li>Open <b>SETTINGS › MACHINE LINK</b>: <i>Source</i> <b>MX Component (PLC)</b>, the station number, <i>Machine profile</i> <b>Auraplex (built in)</b>, and tick <b>Allow operating the machine</b>.</li>
+  <li>Click <b>Test connection</b> (reads only), then <b>Save and use</b>. This page needs the highest password (section 11.5).</li>
+</ol>
+<figure><img src="images/manual_20261209/machine-link.png" alt="MACHINE LINK"><figcaption>SETTINGS › MACHINE LINK: the connection on the left, LICENCE and PASSWORDS on the right.</figcaption></figure>
+
+<h3>11.2 The page and its colours</h3>
+<ul>
+  <li>At the top in large type: the current <b>RECIPE</b> and the machine <b>SPEED</b>. When the machine's values differ from the recipe, an orange <b>MODIFIED</b> follows the recipe.</li>
+  <li>Tabs: <b>Main, Setting, Setting 3, Recipe, Auto axis, Counters, IO list, System, Alarms</b>; <b>All</b> shows everything.</li>
+  <li>Alarm bar: <b>ALARM RESET</b>, <b>BUZZER RESET</b>, <b>HISTORY</b> (alarm history), and the active alarms.</li>
+</ul>
+<table>
+  <tr><th style="width:24%">What you see</th><th>Meaning</th></tr>
+  <tr><td><b>Blue numbers</b></td><td>Values read from the PLC, shown only (counters, speed, states)</td></tr>
+  <tr><td><b>Boxes with yellow numbers</b></td><td>Settings you can change: click and type a new value</td></tr>
+  <tr><td><b>Orange frame</b></td><td>A value changed but not yet written to the PLC (while not connected); written automatically once connected</td></tr>
+  <tr><td>Green dot / red alarm</td><td>Signal or state ON / an alarm is on</td></tr>
+  <tr><td>Grey button</td><td>Not usable now: not connected, or operating not allowed</td></tr>
+</table>
+<figure><img src="images/manual_20261209/machine-main.png" alt="MACHINE Main"><figcaption>MACHINE › Main: blue values are read from the machine, yellow boxes can be changed.</figcaption></figure>
+
+<h3>11.3 Changing a setting</h3>
+<ol>
+  <li>Click a yellow box, type the new value and press <b>Enter</b>. <b>Esc</b> or clicking elsewhere cancels.</li>
+  <li><b>Connected</b>: written to the PLC at once, as on the touch screen.</li>
+  <li><b>Not connected</b>: the value is kept on this computer, the box gets an <b>orange frame</b> and the top line shows <i>N waiting to be written</i>. The next time the PLC is connected, Smart Track writes these values, only the changed ones.</li>
+</ol>
+<ul>
+  <li>While not connected, the yellow boxes show the preset (the machine's last recipe) and the blue boxes the values last read.</li>
+  <li>Smart Track does not stop the machine. For a setting that needs the machine stopped, stop it at the machine first, as with the touch screen.</li>
+  <li>A setting above your level asks for a password first (section 11.5). Every write is recorded in the AUDIT LOG.</li>
+  <li>Jog buttons on Auto axis move the axis while held and stop when released; the first use asks you to make sure nobody is at the machine.</li>
+</ul>
+<figure><img src="images/manual_20261209/machine-offline.png" alt="Changing while not connected"><figcaption>Not connected: NOT CONNECTED in red at the top, with the preset recipe and the number of values waiting; changed values have an orange frame.</figcaption></figure>
+
+<h3>11.4 Recipes (Recipe tab)</h3>
+<p>Every yellow setting is kept in the recipe. Recipes are kept on this computer, no longer in the touch screen.</p>
+<table>
+  <tr><th style="width:24%">Button</th><th>What it does</th></tr>
+  <tr><td><b>LOAD TO MAIN</b></td><td>Writes every setting of the selected recipe to the machine, then presses MOVE ALL: the axes move to the recipe's positions. Needs the PLC; make sure the machine is safe first</td></tr>
+  <tr><td><b>COPY PARAMETER</b></td><td>Keeps the settings now on the page in the selected recipe (overwrites it)</td></tr>
+  <tr><td><b>NEW</b></td><td>A new recipe, starting from the Auraplex template's default values</td></tr>
+  <tr><td><b>RENAME</b> / <b>DELETE</b></td><td>Renames / deletes the selected recipe</td></tr>
+  <tr><td><b>SAVE TO RECIPE</b> (top of the page)</td><td>Saves every setting on the page as a recipe in one go: an existing number is overwritten, a new number makes a new recipe</td></tr>
+</table>
+<ul>
+  <li>Choosing another recipe in the list asks <i>Switch recipe</i> first, so a click by mistake does not go on changing another recipe.</li>
+  <li>The yellow boxes on the right of the Recipe tab change the <b>recipe's</b> values, not the machine's; LOAD TO MAIN writes them to the machine.</li>
+  <li>The recipe marked <i>◀ on the machine</i> is the one the machine uses now.</li>
+</ul>
+<figure><img src="images/manual_20261209/machine-recipe.png" alt="Recipe tab"><figcaption>MACHINE › Recipe: the recipe list and its buttons on the left, the selected recipe's settings on the right.</figcaption></figure>
+
+<h3>11.5 Passwords and levels</h3>
+<p>As on the touch screen, each button and setting has a level. One above your level asks for a password first.</p>
+<table>
+  <tr><th style="width:24%">Level</th><th>Notes</th></tr>
+  <tr><td>0 USER1</td><td>No password needed</td></tr>
+  <tr><td>1 USER2 – 5 ADMIN</td><td>One password each, set in <b>SETTINGS › MACHINE LINK › PASSWORDS</b> (<b>Set password</b> / <b>Remove password</b>), by that level or a higher one</td></tr>
+  <tr><td>Highest (SYSADMIN)</td><td>Password given by the supplier; <b>it cannot be changed</b>. MACHINE LINK, MACHINE PROFILES and editing the MACHINE page need it; it also resets forgotten passwords of levels 1 to 5</td></tr>
+</table>
+<ul>
+  <li>Click <b>LOGIN</b> on the MACHINE page and enter a password: its level and the ones below are unlocked. <b>LOGOUT</b> logs out; 30 minutes without an operation also log out.</li>
+</ul>
+<figure><img src="images/manual_20261209/machine-password.png" alt="Password screen"><figcaption>The password screen: LEVEL NOW is the current level; below, what each level can operate.</figcaption></figure>
+
+<h3>11.6 Licence</h3>
+<p><b>LICENCE</b> in SETTINGS › MACHINE LINK shows the licence state and this computer's <i>Machine ID</i>. The MACHINE page reminds 30 days before the end; after it the machine stops. Send the Machine ID to the supplier and enter the new code with <b>Licence / enter code</b>.</p>
+
+<h3>11.7 Machine profiles (MACHINE PROFILES)</h3>
+<ul>
+  <li><b>Auraplex (built in)</b> is the general built-in profile and cannot be changed. The two other built-in profiles (FUKA) are for older machines.</li>
+  <li>Another machine: in SETTINGS › MACHINE PROFILES copy a profile (<b>Copy…</b>) or import one from Excel, change the addresses, save, then choose it in MACHINE LINK.</li>
+  <li>Changing the page layout: SETTINGS › MACHINE LINK › <b>Edit the MACHINE page</b>; add, move, change or delete on the page itself, then SAVE. Nothing is written to the PLC while editing.</li>
+</ul>
+
+<h2 class="newpage">12. Camera images</h2>
 <p>Once set up, the CAMERA area of the Console shows the picture the camera took for every scan, so the operator can see which product it was and how the barcode is printed. The pictures are for viewing only: they <b>do not affect the pass/fail decision or rejects</b> and are not stored in the scan records.</p>
 
-<h3>11.1 How the pictures arrive</h3>
+<h3>12.1 How the pictures arrive</h3>
 <div class="flow">
   <div>① The camera takes<br>a picture and reads</div><span>→</span>
   <div>② The picture goes over the<br>network to an image folder</div><span>→</span>
@@ -262,7 +349,7 @@
   <li>Pictures that were not shown are deleted automatically after 60 minutes, also while Smart Track is closed, so the disk does not fill up.</li>
 </ul>
 
-<h3>11.2 First setup (once per computer)</h3>
+<h3>12.2 First setup (once per computer)</h3>
 <p>This needs administrator rights on the computer and changes to the camera settings. An engineer should do it <b>while production is stopped</b>. Changes to the camera settings need the factory's approval first.</p>
 
 <p class="step">Step 1: the computer</p>
@@ -278,7 +365,7 @@
   </li>
 </ol>
 <div class="note"><b>Do not tap or click inside the window</b> while it runs. A click puts "Select" in front of the window title and pauses the program, so it looks frozen. If that happens, press Esc or long-press inside the window; once "Select" disappears the program continues.</div>
-<div class="note">By default the setup tool accepts only the camera at IP <code>192.168.3.100</code>. If the camera has another IP, run it as in section 11.5 and add <code>-CameraIp camera-IP</code>.</div>
+<div class="note">By default the setup tool accepts only the camera at IP <code>192.168.3.100</code>. If the camera has another IP, run it as in section 12.5 and add <code>-CameraIp camera-IP</code>.</div>
 
 <p class="step">Step 2: the camera (in the camera's Nova web page)</p>
 <table>
@@ -305,18 +392,18 @@
   <li>It is recommended to restart both the computer and the camera once and pass another product, to confirm that both sides have saved their settings.</li>
 </ol>
 
-<h3>11.3 Messages below the picture</h3>
+<h3>12.3 Messages below the picture</h3>
 <table>
   <tr><th style="width:34%">Message</th><th>Meaning</th><th style="width:28%">What to do</th></tr>
   <tr><td><i>Waiting for image #N...</i></td><td>The scan result has arrived; waiting for picture N</td><td>Normal; the picture usually follows at once</td></tr>
   <tr><td><i>Image #N · scan time · barcode</i></td><td>The picture of this scan is shown</td><td>—</td></tr>
   <tr><td><i>Image #N not received</i></td><td>Picture N did not arrive within 8 seconds</td><td>Once in a while is fine; if it happens often, see section 13</td></tr>
-  <tr><td><i>No image number in this result</i></td><td>The camera's result has no picture number</td><td>Check the <code>Img=…</code> at the end of the Result String (section 11.2)</td></tr>
+  <tr><td><i>No image number in this result</i></td><td>The camera's result has no picture number</td><td>Check the <code>Img=…</code> at the end of the Result String (section 12.2)</td></tr>
   <tr><td><i>Image is still being written; waiting.</i></td><td>The picture is still being transferred</td><td>Normal; it continues by itself</td></tr>
   <tr><td><i>Image folder unavailable; retrying.</i></td><td>The image folder cannot be found</td><td>Check whether the folder was deleted or renamed; run the setup tool again if needed</td></tr>
 </table>
 
-<h3>11.4 Picture sharpness and speed</h3>
+<h3>12.4 Picture sharpness and speed</h3>
 <p>Image Collection in the camera's Nova has <i>Image downsampling</i>. It affects only the pictures sent to the computer, not the camera's barcode reading:</p>
 <table>
   <tr><th style="width:12%">Setting</th><th style="width:22%">Picture size</th><th>Effect</th></tr>
@@ -326,7 +413,7 @@
 <div class="note">During production, <b>close the Nova web page</b> (including the LIVE VIEW in Smart Track). While it is open, the camera keeps sending live video, which slows down the picture transfer.</div>
 
 <div class="keep">
-<h3>11.5 Moving the image folder to D:, and other changes</h3>
+<h3>12.5 Moving the image folder to D:, and other changes</h3>
 <p>The image folder is <code>C:\SmartTrackImages</code> by default. In the following cases, run the setup tool again from an administrator PowerShell:</p>
 <table>
   <tr><th style="width:40%">To do</th><th>Add at the end of the command</th></tr>
@@ -352,7 +439,7 @@
   <li>Moving to D: needs version 0.11.1 or later.</li>
 </ul>
 
-<h3>11.6 Live camera image (LIVE VIEW)</h3>
+<h3>12.6 Live camera image (LIVE VIEW)</h3>
 <ol>
   <li>Open <b>SETTINGS › CAMERA</b> and look at <i>LIVE VIEW (SICK NOVA)</i> on the right.</li>
   <li>Click <b>Show live view</b>. The camera's Nova web page appears, at the camera IP entered on this page.</li>
@@ -361,11 +448,11 @@
 <ul>
   <li>Use it to watch the image while adjusting the camera's position, focus or lighting. It is not linked to the pictures on the Console or to the scan results.</li>
   <li>Changes made in this web page <b>apply to the camera directly</b>. Only engineers should use it, with the factory's approval.</li>
-  <li>Do not leave it open during production; see section 11.4.</li>
+  <li>Do not leave it open during production; see section 12.4.</li>
   <li>If nothing appears, check the camera IP on this page and the network cable. The computer needs Microsoft Edge WebView2, which Windows 11 includes.</li>
 </ul>
 
-<h2>12. Tablet: touch keyboard</h2>
+<h2>13. Tablet: touch keyboard</h2>
 <p>If tapping an input box in Smart Track on a tablet does not bring up the on-screen keyboard, the usual cause is the barcode scanner: Windows treats it as a physical keyboard and stops showing the touch keyboard. Nothing needs to be set in the software; change the Windows setting.</p>
 <table>
   <tr><th style="width:14%">System</th><th style="width:44%">Where</th><th>Change to</th></tr>
@@ -378,7 +465,7 @@
   <li>Windows 10: long-press an empty part of the taskbar and choose "Show touch keyboard button".</li>
 </ul>
 
-<h2>13. Frequently asked questions</h2>
+<h2>14. Frequently asked questions</h2>
 <table style="break-inside: auto">
   <tr><th style="width:32%">Problem</th><th>What to do</th></tr>
   <tr><td>START is refused</td><td>Read the reason on screen: no product or batch selected, batch not locked, product has no limits (<i>NO BARCODE PROFILE</i>)</td></tr>
@@ -392,20 +479,23 @@
   <tr><td>The Console often shows <i>Image #N not received</i> (no picture)</td><td>
     <ol>
       <li>Close Smart Track (it deletes pictures once shown), trigger the camera a few times and look for <code>nova_im_…</code> files in the image folder.</li>
-      <li>No files: check Image Collection in Nova: the FTP server IP is this computer's IP, the account and password, the camera is in Run mode, and all pictures are uploaded. If the camera's IP changed, run the setup tool again with <code>-CameraIp</code> as in section 11.5.</li>
+      <li>No files: check Image Collection in Nova: the FTP server IP is this computer's IP, the account and password, the camera is in Run mode, and all pictures are uploaded. If the camera's IP changed, run the setup tool again with <code>-CameraIp</code> as in section 12.5.</li>
       <li>Files are in a subfolder, or not named <code>nova_im_number</code>: Output folder must be empty and Filename must be <code>nova_im_{{ImageNumber}}</code>.</li>
     </ol></td></tr>
-  <tr><td>Only NO_READ scans have no picture</td><td>Nova uploads only some pictures; change it to all (section 11.2)</td></tr>
-  <tr><td>The camera image receiver setup window stands still, with "Select" before the title</td><td>The window was clicked and the program paused. Press Esc or long-press inside the window and it continues. See section 11.2</td></tr>
+  <tr><td>Only NO_READ scans have no picture</td><td>Nova uploads only some pictures; change it to all (section 12.2)</td></tr>
+  <tr><td>The camera image receiver setup window stands still, with "Select" before the title</td><td>The window was clicked and the program paused. Press Esc or long-press inside the window and it continues. See section 12.2</td></tr>
   <tr><td>The camera image receiver setup asks for a restart every time</td><td>
     <ol>
       <li>Restart with <b>Start → Power → Restart</b>; shutting down and powering on does not count.</li>
       <li>Open <b>Settings → Windows Update</b>. If it says "Restart required", choose "Update and restart" first (no network needed) and let the update finish.</li>
       <li>If it still fails: press Win + R, type <code>optionalfeatures</code> and press Enter. Expand <i>Internet Information Services</i>, tick <i>FTP Server</i> (with <i>FTP Service</i> and <i>FTP Extensibility</i>) and <i>Web Management Tools → IIS Management Console</i>, click OK, restart when asked, then run the setup tool again. If an error code appears, photograph it and send it to the supplier.</li>
     </ol></td></tr>
-  <tr><td>FTP password forgotten</td><td>Run the setup tool with <code>-ResetPassword</code> as in section 11.5 and enter the new password in the camera</td></tr>
-  <tr><td>Drive C: is short of space</td><td>The image folder can be moved to D:; see section 11.5</td></tr>
-  <tr><td>No keyboard appears when tapping an input box on a tablet</td><td>See section 12</td></tr>
+  <tr><td>FTP password forgotten</td><td>Run the setup tool with <code>-ResetPassword</code> as in section 12.5 and enter the new password in the camera</td></tr>
+  <tr><td>Drive C: is short of space</td><td>The image folder can be moved to D:; see section 12.5</td></tr>
+  <tr><td>No keyboard appears when tapping an input box on a tablet</td><td>See section 13</td></tr>
+  <tr><td>The MACHINE page shows <i>NOT CONNECTED</i></td><td>Check the network cable and the PLC's power; test the logical station in MX Component's Communication Setup Utility; click <b>Test connection</b> in SETTINGS › MACHINE LINK. Values changed meanwhile are kept and written once connected</td></tr>
+  <tr><td>The MACHINE page's buttons are grey</td><td>Not connected, or <b>Allow operating the machine</b> is not ticked in SETTINGS › MACHINE LINK</td></tr>
+  <tr><td>Password of level 1 to 5 forgotten</td><td>Log in with the highest password and set it again in SETTINGS › MACHINE LINK › PASSWORDS</td></tr>
   <tr><td>Message that the database service is not running</td><td>Restart the computer; if that does not help, the computer administrator checks the service SmartTrackV2-PostgreSQL</td></tr>
   <tr><td>Message "already initialized by another Windows account"</td><td>Log in with the Windows account used for the first setup</td></tr>
   <tr><td>Need help from the supplier</td><td>In SETTINGS › DIAGNOSTICS click <b>Export diagnostics…</b> and send the ZIP file to the supplier</td></tr>

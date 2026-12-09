@@ -521,7 +521,7 @@ public sealed class HistoryExportTests : IDisposable
     [Fact]
     public void Without_a_search_the_tab_asks_for_one_and_without_batch_or_product_it_warns_every_factory()
     {
-        Assert.Contains("press Search first", HistoryPresentation.ExportFilters(null, null, null), StringComparison.Ordinal);
+        Assert.Contains("Press Search, then Export", HistoryPresentation.ExportFilters(null, null, null), StringComparison.Ordinal);
         var all = HistoryPresentation.ExportFilters(new HistoryQuery(), null, null);
         Assert.Contains("Batch (any); Product (any); Result (any); Reason (any)", all, StringComparison.Ordinal);
         Assert.Contains("Recorded from (none) to (none)", all, StringComparison.Ordinal);

@@ -75,7 +75,7 @@ public sealed class AuditLogView : OperatorView
         var right = new PageColumn();
         right.Finish();
         Controls.Add(new PageSplit(left, right, rightLogical: 1));
-        Controls.Add(new PageHeader("Audit log", PageKit.Note("Recorded operations for the selected Factory.")));
+        Controls.Add(new PageHeader("Audit log", PageKit.Note("")));
         _search.Click += async (_, _) => await GuardedAsync(SearchAsync);
         _refresh.Click += async (_, _) => await GuardedAsync(RefreshAsync);
         _more.Click += async (_, _) => await GuardedAsync(MoreAsync);

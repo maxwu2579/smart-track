@@ -82,8 +82,7 @@ public sealed class BatchesView : OperatorView
             _consoleLabel.Text = selected is null
                 ? "Console selection: no Batch."
                 : _console.IsBatchLocked
-                    ? $"Console selection: {selected.Code}. The selection is LOCKED in this window (Unlock Batch on the Console"
-                      + " to change it). This is not a status of the Batch: scans are accepted as usual."
+                    ? $"Console selection: {selected.Code} (locked)."
                     : $"Console selection: {selected.Code} (not locked).";
 
             var picked = PickedBatch;
@@ -226,7 +225,7 @@ public sealed class BatchesView : OperatorView
     {
         // R2.1 Batches: the Batches on the left; the selected Batch with its Products, the association and the
         // create form on the right. The controls, their states and their actions are the ones above.
-        var batches = new Card("Batches of the selected Factory");
+        var batches = new Card("Batches");
         batches.SetBody(_batchesList);
 
         var right = new PageColumn();
@@ -239,7 +238,7 @@ public sealed class BatchesView : OperatorView
         selected.Add(_membersList);
         ((DarkButton)_useButton).Kind = ButtonKind.Primary;
         selected.Add(PageKit.Buttons(_useButton));
-        var create = right.Add(new Section("Create Batch (in the selected Factory)"));
+        var create = right.Add(new Section("Create Batch"));
         create.Add(PageKit.Field("Batch code", _batchCodeBox));
         create.Add(PageKit.Buttons(_createBatchButton));
         right.Finish();

@@ -324,7 +324,7 @@ public sealed class CameraSettingsView : OperatorView
         var right = new PageColumn();
         var live = right.Add(new Section("LIVE VIEW (SICK NOVA)"));
         live.Add(_liveView);
-        var source = new Section("In use, approval and saved values");
+        var source = new Section("In use");
         foreach (var line in new[] { _source, _activeMode, _activeEndpoint, _approval, _saved, _precedence })
         {
             source.Add(line);
@@ -334,7 +334,7 @@ public sealed class CameraSettingsView : OperatorView
         _hint.ForeColor = Theme.Ink3;
         source.Add(_hint);
         var preview = new Section("Image preview");
-        preview.Add(PageKit.Note("Optional local-folder preview. Images are matched to scan results by image number (Img). After the camera image receiver tool is installed, C:\\SmartTrackImages is enabled automatically when Smart Track starts. Only the matched image is displayed; processed image files are deleted."));
+        preview.Add(PageKit.Note("Pictures from the camera's FTP folder, matched by image number (Img)."));
         _previewInfo.Font = Theme.Body(9f);
         _previewInfo.ForeColor = Theme.Ink2;
         preview.Add(_previewInfo);
@@ -346,7 +346,7 @@ public sealed class CameraSettingsView : OperatorView
         Controls.Add(new PageSplit(left, right, even: true));
         Controls.Add(new PageHeader(
             "Camera",
-            new Label { AutoSize = true, Text = "Editable while production is stopped." }));
+            new Label { AutoSize = true, Text = "" }));
         BackColor = Theme.Bg;
     }
 

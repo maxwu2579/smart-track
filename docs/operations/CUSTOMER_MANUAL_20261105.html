@@ -37,7 +37,7 @@
 </head>
 <body>
 <h1>Smart Track V2 客户使用说明（无登录版）</h1>
-<div class="meta">2026-11-06（2026-11-10 增加第 10 节：SAP 拣货单与纸箱条码；2026-11-12 增加功能开关和界面截图；2026-11-16 无登录版：去掉登录、账号、权限和授权；2026-12-02 增加第 11 节相机照片、第 12 节平板触摸键盘，常见问题改为第 13 节）</div>
+<div class="meta">2026-11-06（2026-11-10 增加第 10 节：SAP 拣货单与纸箱条码；2026-11-12 增加功能开关和界面截图；2026-11-16 无登录版：去掉登录、账号、权限和授权；2026-12-02 增加第 11 节相机照片、第 12 节平板触摸键盘，常见问题改为第 13 节）；2026-12-09 增加第 11 节机器页面（MACHINE），相机照片、平板、常见问题顺延为第 12–14 节，全部截图换成新版界面</div>
 
 <p>Smart Track V2 在生产线上接收相机读到的每件产品的条码，按产品设定的门槛判定合格与否，不合格的通过 PLC 剔除，并保存全部扫描记录。软件界面为英文，本说明中的按钮和页面名称照界面原样写。</p>
 
@@ -52,6 +52,7 @@
   <li>扫描记录与导出（HISTORY）</li>
   <li>设置（SETTINGS）</li>
   <li>SAP 拣货单与纸箱条码</li>
+  <li>机器页面（MACHINE）</li>
   <li>相机照片</li>
   <li>平板电脑：触摸键盘</li>
   <li>常见问题</li>
@@ -75,12 +76,13 @@
   <tr><th style="width:24%">位置</th><th>内容</th></tr>
   <tr><td>顶部栏</td><td>选择 <b>Factory</b>（工厂）</td></tr>
   <tr><td><b>CONSOLE</b></td><td>生产主画面：选产品和批次、锁定、START / STOP、实时结果</td></tr>
+  <tr><td><b>MACHINE</b></td><td>机器页面：代替触摸屏（HMI）查看和修改机器参数、配方、报警，见第 11 节</td></tr>
   <tr><td><b>PROFILES</b></td><td>建产品、设判定门槛、填产品资料</td></tr>
   <tr><td><b>BATCHES</b></td><td>建批次、查看批次包含的产品</td></tr>
   <tr><td><b>HISTORY</b></td><td>查询和导出扫描记录</td></tr>
-  <tr><td><b>SETTINGS</b></td><td>CAMERA、PLC、FIXED FIELDS、AUDIT LOG、DIAGNOSTICS、EXPORT TEMPLATES、SAP MAPPINGS、PRODUCTION DATA</td></tr>
+  <tr><td><b>SETTINGS</b></td><td>CAMERA、PLC、FIXED FIELDS、AUDIT LOG、MACHINE LINK、MACHINE PROFILES、DIAGNOSTICS、EXPORT TEMPLATES、SAP MAPPINGS、PRODUCTION DATA</td></tr>
 </table>
-<figure><img src="images/manual_20261112/console-running.png" alt="生产中的 CONSOLE。本说明的截图来自测试环境，所以顶部有黄色的 SIMULATION · CAM + PLC、右下角有 TEST BENCH，正式安装的界面没有这两项。"><figcaption>生产中的 CONSOLE。本说明的截图来自测试环境，所以顶部有黄色的 SIMULATION · CAM + PLC、右下角有 TEST BENCH，正式安装的界面没有这两项。</figcaption></figure>
+<figure><img src="images/manual_20261209/console.png" alt="CONSOLE"><figcaption>CONSOLE：选好产品后 LIMITS 显示它的门槛；再选批次、LOCK，然后按 START。本说明的截图来自测试电脑，所以顶部有黄色的 SIMULATION · CAM + PLC，正式安装的界面没有这一项。</figcaption></figure>
 <p>相机或 PLC 处于模拟模式时，界面会明确显示 <i>SIMULATED</i> 或 <i>FakeCamera / FakePLC</i>，此时不会连接真实设备。</p>
 
 <h2>3. 使用权限（无登录版）</h2>
@@ -88,6 +90,7 @@
 <ul>
   <li>请只在可信的生产电脑上使用，并由工厂自行管理谁可以操作这台电脑（例如 Windows 账户密码、锁屏）。</li>
   <li>还没完成首次设置（没有工位凭据）时，只能查看 CONSOLE 和 SETTINGS › DIAGNOSTICS。</li>
+  <li><b>MACHINE 页面</b>有自己的密码等级（和触摸屏一样），见第 11.5 节。</li>
   <li><b>SETTINGS › AUDIT LOG</b> 记录开始和停止生产、切换产品、设置修改（只记录字段名）、SAP 对照变更和清空生产数据，记录不能删除或修改。无登录版不记录操作人。</li>
 </ul>
 
@@ -95,11 +98,11 @@
 <p>每个产品必须先建好并设定判定门槛，才能用来生产。生产进行中此页为只读。</p>
 <h3>新建产品</h3>
 <ol>
-  <li>在 <i>Create Product (in the selected Factory)</i> 填写 <i>Product code</i>（可以点这个框，用扫码枪扫产品条码自动填入）和 <i>Product name</i>。</li>
+  <li>在 <i>Create Product</i> 填写 <i>Product code</i>（可以点这个框，用扫码枪扫产品条码自动填入）和 <i>Product name</i>。</li>
   <li>点 <b>Create Product</b>。产品编码在同一工厂内不能重复。</li>
 </ol>
 <h3>判定门槛（Barcode Profile）</h3>
-<p>在列表选中产品，在 <i>Limits of the Product selected in the list</i> 填写两项，点 <b>Save as new version</b>：</p>
+<p>在列表选中产品，在 <i>Limits</i> 填写两项，点 <b>Save as new version</b>：</p>
 <table>
   <tr><th style="width:24%">项目</th><th>意思</th></tr>
   <tr><td><i>Minimum Score</i></td><td>相机读码分数的下限。低于它判为不合格（LOW_SCORE）</td></tr>
@@ -116,10 +119,10 @@
   <li><i>Product barcode</i>：点这个框，用扫码枪扫产线上操作员会扫的条码（纸箱或产品上的），保存后在 Console 扫同一个条码就会自动选中这个产品。条码须为 4–64 个字符、不含空格，且不能与其他产品重复。</li>
 </ul>
 
-<figure><img src="images/manual_20261112/profiles.png" alt="PROFILES：左边是产品列表和门槛版本，右边填产品资料、产品条码和门槛。"><figcaption>PROFILES：左边是产品列表和门槛版本，右边填产品资料、产品条码和门槛。</figcaption></figure>
+<figure><img src="images/manual_20261209/profiles.png" alt="PROFILES：左边是产品列表和门槛版本，右边填产品资料、产品条码和门槛。"><figcaption>PROFILES：左边是产品列表和门槛版本，右边填产品资料、产品条码和门槛。</figcaption></figure>
 <h2>5. 批次（BATCHES）</h2>
 <ol>
-  <li>在 <i>Create Batch (in the selected Factory)</i> 填写 <i>Batch code</i>，点 <b>Create Batch</b>。</li>
+  <li>在 <i>Create Batch</i> 填写 <i>Batch code</i>，点 <b>Create Batch</b>。</li>
   <li>在列表选中批次，点 <b>Use on Console</b>，Console 上就会选中这个批次。</li>
 </ol>
 <ul>
@@ -127,7 +130,7 @@
   <li>扫描记录按批次保存，以后可以在 History 按批次查询和导出。</li>
 </ul>
 
-<figure><img src="images/manual_20261112/batches.png" alt="BATCHES：选中批次后，右边列出这个批次包含的产品。"><figcaption>BATCHES：选中批次后，右边列出这个批次包含的产品。</figcaption></figure>
+<figure><img src="images/manual_20261209/batches.png" alt="BATCHES：选中批次后，右边列出这个批次包含的产品。"><figcaption>BATCHES：选中批次后，右边列出这个批次包含的产品。</figcaption></figure>
 <h2>6. 生产（CONSOLE）</h2>
 <h3>开始生产</h3>
 <ol>
@@ -176,31 +179,33 @@
 <h2>8. 扫描记录与导出（HISTORY）</h2>
 <p>保存全部扫描记录，只能查看，不能修改。</p>
 <ol>
-  <li>在 <i>Filters</i> 设定条件：Batch、Product、Result（PASS / RED / NO_READ）、Reason、<i>Barcode (exact)</i>（完整条码）、<i>Recorded from (UTC)</i>（起始时间），点 <b>Search</b>。</li>
+  <li>在 <i>Filters</i> 设定条件：Batch、Product、Result（PASS / RED / NO_READ）、Reason、<i>Barcode (exact)</i>（完整条码）、<i>Recorded from</i> / <i>To</i>（时间范围，勾选后生效），点 <b>Search</b>。</li>
   <li>记录按最新在前排列，点 <b>Load more</b> 加载更多。</li>
-  <li>导出：选择 <i>Template</i>（导出模板），点 <b>Export…</b>，选择保存位置。<i>Standard</i> 是内置的完整 Excel 格式。</li>
+  <li>导出：选择 <i>Template</i>（导出模板），先按 <b>Search</b>，再点 <b>Export…</b>，选择保存位置。导出的是上次 Search 条件下的全部记录。<i>Standard</i> 是内置的完整 Excel 格式。</li>
 </ol>
 <ul>
   <li>CSV 文件用 Excel 打开时，长数字可能显示成科学计数法或丢掉开头的 0；文件本身保存的是原始文字。需要保留格式时请选 Excel（.xlsx）模板。</li>
 </ul>
 
-<figure><img src="images/manual_20261112/history.png" alt="HISTORY：设好条件点 Search；PASS 绿色、RED 红色、NO_READ 黄色。"><figcaption>HISTORY：设好条件点 Search；PASS 绿色、RED 红色、NO_READ 黄色。</figcaption></figure>
+<figure><img src="images/manual_20261209/history.png" alt="HISTORY：设好条件点 Search；PASS 绿色、RED 红色、NO_READ 黄色。"><figcaption>HISTORY：设好条件点 Search；PASS 绿色、RED 红色、NO_READ 黄色。</figcaption></figure>
 <h2>9. 设置（SETTINGS）</h2>
 <p>相机和 PLC 设置只能在<b>停止生产</b>时修改。</p>
 <table>
   <tr><th style="width:20%">页面</th><th>内容</th><th style="width:24%">何时生效</th></tr>
-  <tr><td><b>CAMERA</b></td><td>相机（SICK TCP）的 IP 地址和端口。<b>Test connection</b> 可测试连接；<b>Save and apply</b> 保存。右边可显示相机实时画面（LIVE VIEW，见第 11.6 节）</td><td>立即生效；开始生产时才连接相机</td></tr>
+  <tr><td><b>CAMERA</b></td><td>相机（SICK TCP）的 IP 地址和端口。<b>Test connection</b> 可测试连接；<b>Save and apply</b> 保存。右边可显示相机实时画面（LIVE VIEW，见第 12.6 节）</td><td>立即生效；开始生产时才连接相机</td></tr>
   <tr><td><b>PLC</b></td><td>MX Component 逻辑站号、剔除信号地址（M 位）、信号方式（OnOnly 或 Pulse）。页面下方列出剔除写入的各项条件</td><td><b>重启软件后</b>生效</td></tr>
   <tr><td><b>FIXED FIELDS</b></td><td>固定字段：为工厂或产品设定固定值（例如生产线号），随每条扫描记录保存，可用于导出</td><td>保存后用于之后的扫描</td></tr>
   <tr><td><b>EXPORT TEMPLATES</b></td><td>导出模板：选择哪些列、列标题、时区和文件格式（CSV 或 Excel）。只影响导出文件，不改记录</td><td>立即</td></tr>
   <tr><td><b>AUDIT LOG</b></td><td>操作记录，见第 3 节</td><td>—</td></tr>
+  <tr><td><b>MACHINE LINK</b></td><td>MACHINE 页面连哪台 PLC、用哪个机器模板、是否允许操作；授权码；1–5 级密码。见第 11.1、11.5 节</td><td>点 <b>Save and use</b> 后立即</td></tr>
+  <tr><td><b>MACHINE PROFILES</b></td><td>机器模板：MACHINE 页面上的每一项和它的 PLC 地址。见第 11.7 节</td><td>保存后立即</td></tr>
   <tr><td><b>SAP MAPPINGS</b></td><td>SAP 编码 → DN 号和客户的对照表，以及拣货单导入、自动导出的状态，见第 10 节</td><td>立即；只影响之后的扫描</td></tr>
   <tr><td><b>PRODUCTION DATA</b></td><td>上线前清空调试时的扫描数据，见第 10.5 节</td><td>—</td></tr>
   <tr><td><b>DIAGNOSTICS</b></td><td>查看后台和工位状态；<b>Export diagnostics…</b> 导出诊断文件（ZIP），出问题时发给供应商</td><td>—</td></tr>
 </table>
 <div class="note"><b>PLC 页的 PLC Test</b> 会向真实 PLC 写入信号，仅供工程师调试使用。使用前须得到现场人员同意，并确认机器处于安全状态。剔除信号的工程设置由 PLC 工程师通过管理命令完成，界面上只读显示。</div>
 
-<figure><img src="images/manual_20261112/diagnostics.png" alt="SETTINGS › DIAGNOSTICS：左上角 Export diagnostics… 导出诊断文件。"><figcaption>SETTINGS › DIAGNOSTICS：左上角 Export diagnostics… 导出诊断文件。</figcaption></figure>
+<figure><img src="images/manual_20261209/diagnostics.png" alt="SETTINGS › DIAGNOSTICS：左上角 Export diagnostics… 导出诊断文件。"><figcaption>SETTINGS › DIAGNOSTICS：左上角 Export diagnostics… 导出诊断文件。</figcaption></figure>
 <h2>10. SAP 拣货单与纸箱条码</h2>
 <p>本节适用于产品编码就是 SAP 编码（6 位数字）的工厂，例如 Leschaco。其他工厂的用法不变。</p>
 
@@ -211,7 +216,7 @@
   <li>在 <b>SETTINGS › SAP MAPPINGS</b> 可以查看、搜索对照表，可以手动新增、修改或删除一条，每次修改都记入操作记录。页面右侧显示最后一次导入的时间和问题。</li>
 </ul>
 
-<figure><img src="images/manual_20261112/sap-mappings.png" alt="SETTINGS › SAP MAPPINGS：左边是对照表；右边是拣货单导入（PICKLIST IMPORT）和自动导出（AUTOMATIC EXPORT）的状态，Last problem 是 none 表示正常。"><figcaption>SETTINGS › SAP MAPPINGS：左边是对照表；右边是拣货单导入（PICKLIST IMPORT）和自动导出（AUTOMATIC EXPORT）的状态，Last problem 是 none 表示正常。</figcaption></figure>
+<figure><img src="images/manual_20261209/sap-mappings.png" alt="SETTINGS › SAP MAPPINGS：左边是对照表；右边是拣货单导入（PICKLIST IMPORT）和自动导出（AUTOMATIC EXPORT）的状态，Last problem 是 none 表示正常。"><figcaption>SETTINGS › SAP MAPPINGS：左边是对照表；右边是拣货单导入（PICKLIST IMPORT）和自动导出（AUTOMATIC EXPORT）的状态，Last problem 是 none 表示正常。</figcaption></figure>
 <h3>10.2 扫哪个条码</h3>
 <table>
   <tr><th style="width:30%">条码</th><th>结果</th></tr>
@@ -245,11 +250,93 @@
   <li>软件先备份数据库，备份失败就不清空。清空后，<b>以前扫过的条码不再算重复</b>（DUPLICATE），会被当作新条码。产品、设置和操作记录不会被清空。</li>
 </ol>
 
-<figure><img src="images/manual_20261112/production-data.png" alt="SETTINGS › PRODUCTION DATA：显示现在有多少条扫描、批次和 SAP 对照。"><figcaption>SETTINGS › PRODUCTION DATA：显示现在有多少条扫描、批次和 SAP 对照。</figcaption></figure>
-<h2 class="newpage">11. 相机照片</h2>
+<figure><img src="images/manual_20261209/production-data.png" alt="SETTINGS › PRODUCTION DATA：显示现在有多少条扫描、批次和 SAP 对照。"><figcaption>SETTINGS › PRODUCTION DATA：显示现在有多少条扫描、批次和 SAP 对照。</figcaption></figure>
+<h2 class="newpage">11. 机器页面（MACHINE）</h2>
+<p>MACHINE 页面代替机器上的触摸屏（HMI）：看机器的数值和报警，修改参数，管理配方。页面按触摸屏的画面分页，名字也一样。</p>
+
+<h3>11.1 连接机器</h3>
+<ol>
+  <li>用网线把电脑接到机器的网络（PLC 和触摸屏所在的交换机）。</li>
+  <li>在三菱 MX Component 的 <i>Communication Setup Utility</i> 里为这台 PLC 建一个逻辑站号（以太网，PLC 的 IP 地址），并在那里测试通过。</li>
+  <li>打开 <b>SETTINGS › MACHINE LINK</b>：<i>Source</i> 选 <b>MX Component (PLC)</b>，填逻辑站号，<i>Machine profile</i> 选 <b>Auraplex (built in)</b>，勾选 <b>Allow operating the machine</b>。</li>
+  <li>点 <b>Test connection</b>（只读，不写 PLC），通过后点 <b>Save and use</b>。这一页需要最高级密码（见第 11.5 节）。</li>
+</ol>
+<figure><img src="images/manual_20261209/machine-link.png" alt="MACHINE LINK"><figcaption>SETTINGS › MACHINE LINK：左边是连接，右边是授权（LICENCE）和密码（PASSWORDS）。</figcaption></figure>
+
+<h3>11.2 页面和颜色</h3>
+<ul>
+  <li>上方大字：当前配方 <b>RECIPE</b> 和机器速度 <b>SPEED</b>。机器上的值和配方不同时，配方后面显示橙色的 <b>MODIFIED</b>。</li>
+  <li>分页：<b>Main、Setting、Setting 3、Recipe、Auto axis、Counters、IO list、System、Alarms</b>，<b>All</b> 显示全部。</li>
+  <li>报警栏：<b>ALARM RESET</b>、<b>BUZZER RESET</b>、<b>HISTORY</b>（报警记录），右边显示当前报警。</li>
+</ul>
+<table>
+  <tr><th style="width:24%">看到的</th><th>意思</th></tr>
+  <tr><td><b>蓝色数字</b></td><td>从 PLC 读到的值，只显示，不能改（计数、速度、状态）</td></tr>
+  <tr><td><b>黄色数字的框</b></td><td>可以修改的参数。点一下输入新值</td></tr>
+  <tr><td><b>橙色边框</b></td><td>已经改了、还没写进 PLC 的值（没连上机器时），连上后自动写入</td></tr>
+  <tr><td>绿色圆点 / 红色报警</td><td>信号或状态为 ON / 有报警</td></tr>
+  <tr><td>灰色按钮</td><td>现在不能用：没连上机器，或不允许操作</td></tr>
+</table>
+<figure><img src="images/manual_20261209/machine-main.png" alt="MACHINE Main"><figcaption>MACHINE › Main：蓝色是读到的值，黄色框可以修改。</figcaption></figure>
+
+<h3>11.3 修改参数</h3>
+<ol>
+  <li>点黄色框，输入新值，按 <b>Enter</b>。按 <b>Esc</b> 或点别处取消。</li>
+  <li><b>连着机器</b>：马上写进 PLC，和在触摸屏上改一样。</li>
+  <li><b>没连机器</b>：值先保存在本机，框变成<b>橙色边框</b>，页面上方显示 <i>N waiting to be written</i>。下次连上 PLC 时，软件自动把这些值写进去，只写改过的值。</li>
+</ol>
+<ul>
+  <li>没连机器时，黄色框显示预设值（机器上次的配方），蓝色框显示上次读到的值。</li>
+  <li>Smart Track 不会让机器停下来。需要停机修改的参数，请先在机器上停机，和用触摸屏时一样。</li>
+  <li>高于当前等级的参数会先要求输入密码（第 11.5 节）。每次写入都记入 AUDIT LOG。</li>
+  <li>Auto axis 页的点动（Jog）按钮：按住时轴移动，松开就停；第一次使用会先确认周围没有人。</li>
+</ul>
+<figure><img src="images/manual_20261209/machine-offline.png" alt="没连机器时修改"><figcaption>没连机器：上方红字 NOT CONNECTED，显示预设配方和等待写入的数量；改过的值是橙色边框。</figcaption></figure>
+
+<h3>11.4 配方（Recipe 页）</h3>
+<p>所有黄色参数都保存在配方里，配方保存在本机，不再存在触摸屏里。</p>
+<table>
+  <tr><th style="width:24%">按钮</th><th>作用</th></tr>
+  <tr><td><b>LOAD TO MAIN</b></td><td>把选中配方的全部参数写进机器，然后按 MOVE ALL，各轴移到配方的位置。需要连着机器；请先确认机器周围安全</td></tr>
+  <tr><td><b>COPY PARAMETER</b></td><td>把页面上现在的参数存进选中的配方（覆盖）</td></tr>
+  <tr><td><b>NEW</b></td><td>新建配方，用模板 Auraplex 的默认值开始</td></tr>
+  <tr><td><b>RENAME</b> / <b>DELETE</b></td><td>改名 / 删除选中的配方</td></tr>
+  <tr><td><b>SAVE TO RECIPE</b>（页面上方）</td><td>一键把整个页面的参数存成配方：输入已有的配方号就覆盖，输入新号就新建</td></tr>
+</table>
+<ul>
+  <li>在列表里换配方时会先询问 <i>Switch recipe</i>，避免改到一半点错配方。</li>
+  <li>Recipe 页右边的黄色框改的是<b>配方里的值</b>，不是机器上的值；按 LOAD TO MAIN 才写进机器。</li>
+  <li>列表里标着 <i>◀ on the machine</i> 的是机器现在用的配方。</li>
+</ul>
+<figure><img src="images/manual_20261209/machine-recipe.png" alt="Recipe 页"><figcaption>MACHINE › Recipe：左边是配方列表和按钮，右边是选中配方的参数。</figcaption></figure>
+
+<h3>11.5 密码和等级</h3>
+<p>和触摸屏一样，每个按钮和参数都有一个等级。高于当前等级的会先要求输入密码。</p>
+<table>
+  <tr><th style="width:24%">等级</th><th>说明</th></tr>
+  <tr><td>0 USER1</td><td>不需要密码</td></tr>
+  <tr><td>1 USER2 – 5 ADMIN</td><td>各有一个密码，在 <b>SETTINGS › MACHINE LINK › PASSWORDS</b> 设置（<b>Set password</b> / <b>Remove password</b>）。本级或更高级的人可以修改</td></tr>
+  <tr><td>最高级（SYSADMIN）</td><td>密码由供应商提供，<b>不能修改</b>。MACHINE LINK、MACHINE PROFILES、编辑 MACHINE 页面需要它；忘记 1–5 级密码时也用它重设</td></tr>
+</table>
+<ul>
+  <li>MACHINE 页面点 <b>LOGIN</b>，输入密码登录，登录后可以用这一级及以下的功能。点 <b>LOGOUT</b> 退出；30 分钟没有操作自动退出。</li>
+</ul>
+<figure><img src="images/manual_20261209/machine-password.png" alt="密码画面"><figcaption>密码画面：LEVEL NOW 是现在的等级，下面列出每一级能操作什么。</figcaption></figure>
+
+<h3>11.6 授权（LICENCE）</h3>
+<p>SETTINGS › MACHINE LINK 的 <b>LICENCE</b> 显示授权状态和本机的 <i>Machine ID</i>。到期前 30 天 MACHINE 页面会提醒；到期后机器停止运行，需要把 Machine ID 发给供应商，拿到新授权码后点 <b>Licence / enter code</b> 输入。</p>
+
+<h3>11.7 机器模板（MACHINE PROFILES）</h3>
+<ul>
+  <li><b>Auraplex (built in)</b> 是内置的通用模板，不能修改。另外两个内置模板（FUKA）供旧机器使用。</li>
+  <li>别的机器：在 SETTINGS › MACHINE PROFILES 复制一个模板（<b>Copy…</b>）或从 Excel 导入，改好地址后保存，再在 MACHINE LINK 选它。</li>
+  <li>调整页面布局：SETTINGS › MACHINE LINK 点 <b>Edit the MACHINE page</b>，在页面上直接增加、移动、修改、删除，最后点 SAVE。编辑时不会写 PLC。</li>
+</ul>
+
+<h2 class="newpage">12. 相机照片</h2>
 <p>设置好以后，Console 的 CAMERA 区域会显示每次扫描时相机拍的照片，方便操作员看清是哪件产品、条码印得怎样。照片只用来看，<b>不影响合格判定和剔除</b>，也不会存进扫描记录。</p>
 
-<h3>11.1 照片是怎么来的</h3>
+<h3>12.1 照片是怎么来的</h3>
 <div class="flow">
   <div>① 相机拍照<br>并读码</div><span>→</span>
   <div>② 照片通过网线<br>传到本机图片文件夹</div><span>→</span>
@@ -263,7 +350,7 @@
   <li>没被显示的照片超过 60 分钟会自动删除，Smart Track 没打开时也一样，不会占满硬盘。</li>
 </ul>
 
-<h3>11.2 第一次设置（每台电脑一次）</h3>
+<h3>12.2 第一次设置（每台电脑一次）</h3>
 <p>需要电脑管理员权限，也要修改相机设置，请由工程师在<b>停产时</b>完成。修改相机设置须先经工厂同意。</p>
 
 <p class="step">第 1 步：电脑端</p>
@@ -279,7 +366,7 @@
   </li>
 </ol>
 <div class="note">运行时<b>不要点窗口里面</b>。点了以后，窗口标题前面会出现“选择”（Select），程序会暂停，看起来像卡住了。遇到这种情况，按 Esc，或在窗口里长按一下，“选择”消失后程序会继续运行。</div>
-<div class="note">设置工具默认只接收 IP 为 <code>192.168.3.100</code> 的相机。相机不是这个 IP 时，请按第 11.5 节的方法运行，并加上 <code>-CameraIp 相机IP</code>。</div>
+<div class="note">设置工具默认只接收 IP 为 <code>192.168.3.100</code> 的相机。相机不是这个 IP 时，请按第 12.5 节的方法运行，并加上 <code>-CameraIp 相机IP</code>。</div>
 
 <p class="step">第 2 步：相机端（在相机的 Nova 网页里）</p>
 <table>
@@ -306,18 +393,18 @@
   <li>建议把电脑和相机都重启一次，再过一个产品，确认两边的设置都已保存。</li>
 </ol>
 
-<h3>11.3 照片下方的提示</h3>
+<h3>12.3 照片下方的提示</h3>
 <table>
   <tr><th style="width:34%">提示</th><th>意思</th><th style="width:28%">怎么做</th></tr>
   <tr><td><i>Waiting for image #N...</i></td><td>扫描结果已到，正在等第 N 张照片</td><td>正常，一般马上就会显示</td></tr>
   <tr><td><i>Image #N · scan 时间 · 条码</i></td><td>正在显示这次扫描的照片</td><td>—</td></tr>
   <tr><td><i>Image #N not received</i></td><td>8 秒内没有收到这张照片</td><td>偶尔一次可以不管；经常出现见第 13 节</td></tr>
-  <tr><td><i>No image number in this result</i></td><td>相机发来的结果里没有照片编号</td><td>检查 Result String 末尾的 <code>Img=…</code>（第 11.2 节）</td></tr>
+  <tr><td><i>No image number in this result</i></td><td>相机发来的结果里没有照片编号</td><td>检查 Result String 末尾的 <code>Img=…</code>（第 12.2 节）</td></tr>
   <tr><td><i>Image is still being written; waiting.</i></td><td>照片还在传输中</td><td>正常，会自动继续</td></tr>
   <tr><td><i>Image folder unavailable; retrying.</i></td><td>找不到图片文件夹</td><td>检查文件夹是否被删除或改名，需要时重新运行设置工具</td></tr>
 </table>
 
-<h3>11.4 照片的清晰度和速度</h3>
+<h3>12.4 照片的清晰度和速度</h3>
 <p>相机 Nova 的 Image Collection 里有 <i>Image downsampling</i>（缩小倍数），只影响传给电脑的照片，不影响相机读码：</p>
 <table>
   <tr><th style="width:12%">设置</th><th style="width:22%">照片大小</th><th>特点</th></tr>
@@ -327,7 +414,7 @@
 <div class="note">生产时请<b>关闭 Nova 网页</b>（包括 Smart Track 里的 LIVE VIEW）。网页开着时，相机会一直发送实时画面，拖慢照片传输。</div>
 
 <div class="keep">
-<h3>11.5 图片文件夹放到 D 盘，以及其他调整</h3>
+<h3>12.5 图片文件夹放到 D 盘，以及其他调整</h3>
 <p>图片文件夹默认是 <code>C:\SmartTrackImages</code>。下列情况需要用管理员 PowerShell 重新运行设置工具：</p>
 <table>
   <tr><th style="width:40%">要做的</th><th>在命令最后加上</th></tr>
@@ -353,7 +440,7 @@
   <li>改到 D 盘需要 0.11.1 及以后的版本。</li>
 </ul>
 
-<h3>11.6 相机实时画面（LIVE VIEW）</h3>
+<h3>12.6 相机实时画面（LIVE VIEW）</h3>
 <ol>
   <li>打开 <b>SETTINGS › CAMERA</b>，看右边的 <i>LIVE VIEW (SICK NOVA)</i>。</li>
   <li>点 <b>Show live view</b>，会显示相机的 Nova 网页，地址就是本页填写的相机 IP。</li>
@@ -362,11 +449,11 @@
 <ul>
   <li>用于调整相机位置、对焦、光线时观察画面，和 Console 上的照片、扫描结果没有关系。</li>
   <li>在这个网页里做的修改会<b>直接改到相机上</b>，请只由工程师操作，并先经工厂同意。</li>
-  <li>生产时不要开着，原因见第 11.4 节。</li>
+  <li>生产时不要开着，原因见第 12.4 节。</li>
   <li>显示不出来时，检查本页的相机 IP 和网线。电脑需要有 Microsoft Edge WebView2，Windows 11 已自带。</li>
 </ul>
 
-<h2>12. 平板电脑：触摸键盘</h2>
+<h2>13. 平板电脑：触摸键盘</h2>
 <p>在平板上点 Smart Track 的输入框却不弹出屏幕键盘，多半是因为接了扫码枪：Windows 把扫码枪当成了实体键盘，就不再弹出触摸键盘。软件里不用设置，改 Windows 设置即可。</p>
 <table>
   <tr><th style="width:14%">系统</th><th style="width:44%">设置位置</th><th>改成</th></tr>
@@ -379,7 +466,7 @@
   <li>Windows 10：长按任务栏空白处，选“显示触摸键盘按钮”。</li>
 </ul>
 
-<h2>13. 常见问题</h2>
+<h2>14. 常见问题</h2>
 <table style="break-inside: auto">
   <tr><th style="width:32%">问题</th><th>怎么做</th></tr>
   <tr><td>按 START 被拒绝</td><td>看界面上的原因：未选产品或批次、未锁定、产品没设门槛（<i>NO BARCODE PROFILE</i>）</td></tr>
@@ -393,20 +480,23 @@
   <tr><td>Console 经常显示 <i>Image #N not received</i>（没有照片）</td><td>
     <ol>
       <li>关闭 Smart Track（它会删除显示过的照片），触发相机几次，看图片文件夹里有没有 <code>nova_im_…</code> 文件。</li>
-      <li>没有文件：检查 Nova 的 Image Collection，包括 FTP server IP 是不是本机 IP、账号和密码、相机是否在 Run 模式、是否上传全部图片；相机 IP 改过的，按第 11.5 节加 <code>-CameraIp</code> 重新运行设置工具。</li>
+      <li>没有文件：检查 Nova 的 Image Collection，包括 FTP server IP 是不是本机 IP、账号和密码、相机是否在 Run 模式、是否上传全部图片；相机 IP 改过的，按第 12.5 节加 <code>-CameraIp</code> 重新运行设置工具。</li>
       <li>有文件但在子文件夹里，或名字不是 <code>nova_im_数字</code>：Output folder 要留空，Filename 要填 <code>nova_im_{{ImageNumber}}</code>。</li>
     </ol></td></tr>
-  <tr><td>只有 NO_READ 时没有照片</td><td>Nova 里设了只上传部分图片，改成全部（第 11.2 节）</td></tr>
-  <tr><td>相机图片接收设置的窗口停着不动，标题前有“选择”（Select）</td><td>窗口被点了一下，程序暂停了。按 Esc，或在窗口里长按一下，程序就会继续。见第 11.2 节</td></tr>
+  <tr><td>只有 NO_READ 时没有照片</td><td>Nova 里设了只上传部分图片，改成全部（第 12.2 节）</td></tr>
+  <tr><td>相机图片接收设置的窗口停着不动，标题前有“选择”（Select）</td><td>窗口被点了一下，程序暂停了。按 Esc，或在窗口里长按一下，程序就会继续。见第 12.2 节</td></tr>
   <tr><td>相机图片接收设置每次都提示需要重启</td><td>
     <ol>
       <li>重启要用 <b>开始 → 电源 → 重启</b>，关机再开机不算。</li>
       <li>打开 <b>设置 → Windows 更新</b>：如果显示“需要重启”，先点“更新并重启”（不需要网络），等更新装完。</li>
       <li>仍然不行：按 Win + R，输入 <code>optionalfeatures</code>，回车。展开 <i>Internet Information Services</i>，勾选 <i>FTP Server</i>（以及其中的 <i>FTP Service</i>、<i>FTP Extensibility</i>）和 <i>Web Management Tools → IIS Management Console</i>，点确定，按提示重启，然后再运行设置工具。如果出现错误代码，请拍照发给供应商。</li>
     </ol></td></tr>
-  <tr><td>忘记 FTP 密码</td><td>按第 11.5 节加 <code>-ResetPassword</code> 运行设置工具，并把新密码填到相机里</td></tr>
-  <tr><td>C 盘空间不足</td><td>图片文件夹可以改到 D 盘，见第 11.5 节</td></tr>
-  <tr><td>平板上点输入框不弹出键盘</td><td>见第 12 节</td></tr>
+  <tr><td>忘记 FTP 密码</td><td>按第 12.5 节加 <code>-ResetPassword</code> 运行设置工具，并把新密码填到相机里</td></tr>
+  <tr><td>C 盘空间不足</td><td>图片文件夹可以改到 D 盘，见第 12.5 节</td></tr>
+  <tr><td>平板上点输入框不弹出键盘</td><td>见第 13 节</td></tr>
+  <tr><td>MACHINE 页面显示 <i>NOT CONNECTED</i></td><td>检查网线和 PLC 电源；在 MX Component 的 Communication Setup Utility 里测试逻辑站号；在 SETTINGS › MACHINE LINK 点 <b>Test connection</b>。没连上时改的值会保留，连上后自动写入</td></tr>
+  <tr><td>MACHINE 页面的按钮是灰色的</td><td>没连上机器，或 SETTINGS › MACHINE LINK 没勾选 <b>Allow operating the machine</b></td></tr>
+  <tr><td>忘记 1–5 级密码</td><td>用最高级密码登录，在 SETTINGS › MACHINE LINK › PASSWORDS 重新设置</td></tr>
   <tr><td>提示数据库服务未运行</td><td>重启电脑；仍不行请电脑管理员检查服务 SmartTrackV2-PostgreSQL</td></tr>
   <tr><td>提示“已由其他 Windows 账户完成初始化”</td><td>改用最初设置的 Windows 账户登录</td></tr>
   <tr><td>需要供应商协助</td><td>在 SETTINGS › DIAGNOSTICS 点 <b>Export diagnostics…</b>，把生成的 ZIP 文件发给供应商</td></tr>

@@ -32,13 +32,7 @@ public sealed class ProductionDataView : OperatorView
         ForeColor = Theme.Ink;
         var left = new PageColumn();
         var what = left.Add(new Section("What is cleared"));
-        what.Add(PageKit.Note(
-            "Every scan of the selected Factory: History, decisions, Reject Requests and the barcode duplicate check. "
-            + "Kept: Products, Barcode Profiles, settings, accounts, the license, export templates and the audit log. "
-            + "Camera photos stay in the camera's FTP folder."));
-        what.Add(PageKit.Note(
-            "After clearing, barcodes scanned before are no longer DUPLICATE: they count as new barcodes."));
-        what.Add(PageKit.Note("A database backup is taken first; without a backup nothing is cleared. It can take a minute."));
+        what.Add(PageKit.Note("All scans of the selected Factory. Products and settings are kept. A backup is taken first."));
         what.Add(_summary);
         what.Add(PageKit.Buttons(_batches, _mappings));
         what.Add(PageKit.Buttons(_refresh, _clear));
@@ -47,7 +41,7 @@ public sealed class ProductionDataView : OperatorView
         var right = new PageColumn();
         right.Finish();
         Controls.Add(new PageSplit(left, right, rightLogical: 1));
-        Controls.Add(new PageHeader("Production data", PageKit.Note("Stop production first. A database backup is taken before anything is deleted.")));
+        Controls.Add(new PageHeader("Production data", PageKit.Note("")));
         _refresh.Click += async (_, _) => await GuardedAsync(async token => await SummaryAsync(token));
         _clear.Click += async (_, _) => await GuardedAsync(ClearAsync);
         _console.Changed += ContextChanged;

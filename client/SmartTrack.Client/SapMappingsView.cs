@@ -65,7 +65,6 @@ public sealed class SapMappingsView : OperatorView
         records.Add(_list);
         records.Add(_more);
         var edit = left.Add(new Section("Change by hand"));
-        edit.Add(PageKit.Note("Picklist files from the customer overwrite a SAP code again. Scans already recorded keep the DN they were recorded with."));
         edit.Add(PageKit.Field("SAP code (6 digits)", _sap));
         edit.Add(PageKit.Field("DN number", _dn));
         edit.Add(PageKit.Field("Customer", _customer));
@@ -86,12 +85,11 @@ public sealed class SapMappingsView : OperatorView
         exportValues.Add("Last file", _exportLast);
         exportValues.Add("Last problem", _exportError);
         export.Add(exportValues);
-        export.Add(PageKit.Note("Folders are set with the management commands sap-import and sap-export."));
         export.Add(PageKit.Buttons(_refreshStatus));
         right.Finish();
 
         Controls.Add(new PageSplit(left, right, rightLogical: 360));
-        Controls.Add(new PageHeader("SAP mappings", PageKit.Note("SAP code → DN number and customer, copied into every scan of that product.")));
+        Controls.Add(new PageHeader("SAP mappings", PageKit.Note("")));
         _search.Click += async (_, _) => await GuardedAsync(token => LoadAsync(_query.Text, 0, token));
         _more.Click += async (_, _) => await GuardedAsync(token => LoadAsync(_applied, _loaded, token));
         _query.KeyDown += async (_, e) =>

@@ -84,13 +84,6 @@ public sealed class MachineProfilesView : OperatorView
         pick.Add(_state);
 
         var rows = column.Add(new Section("Rows"));
-        rows.Add(PageKit.Note("One row per thing on the MACHINE page. Kind: Value (shows a D register), Setting (shows it and changes it), "
-            + "Reset (shows it, writes 0), Switch (M on/off), Button (M press), Hold (M on while held: a jog), Alarm (red, only while on), Lamp (green), Recipe (the "
-            + "machine's recipe number, loaded with Load… and when the console's product changes). Address: D100, D100.3 (bit 3), M12, "
-            + "X10, Y5 (X and Y octal), SM400, SD210 (X, Y, SM, SD read only). Type for D: Int16, Int32 (two registers), Float. "
-            + "Shown value = PLC value × Scale. Texts: 0=Off;1=On. Min / Max limit a Setting. Confirm: ask before writing. Status: a bit a Button shows (HOMING...). Trigger: an M "
-            + "bit pressed after a Setting or Recipe is written. Level: the password level needed to operate it, as on the HMI (passwords in "
-            + "Settings › Machine link). Rows with the same Group form one section; Tab / Panel (like Auto axis / Vertical Axis) makes a framed panel inside a tab. The last empty line adds a row."));
         rows.Add(_grid);
         var moveUp = Action("Move up", () => { MoveRow(-1); return Task.CompletedTask; });
         var moveDown = Action("Move down", () => { MoveRow(1); return Task.CompletedTask; });
@@ -101,7 +94,7 @@ public sealed class MachineProfilesView : OperatorView
         rows.Add(_message);
         column.Finish();
         Controls.Add(column);
-        Controls.Add(new PageHeader("Machine profiles", PageKit.Note("What the MACHINE page shows and may operate, for each kind of machine. Choose the one in use in Settings › Machine link.")));
+        Controls.Add(new PageHeader("Machine profiles", PageKit.Note("")));
 
         StyleGrid();
         _save.Click += (_, _) => Save();

@@ -64,12 +64,6 @@ internal sealed class MachinePasswordScreen : Form
             AutoSize = true, Text = "LEVEL NOW", Font = Theme.Body(9.5f, FontStyle.Bold), ForeColor = Theme.Ink3, UseMnemonic = false,
         });
         layout.Controls.Add(_level);
-        layout.Controls.Add(new Label
-        {
-            AutoSize = true, ForeColor = Theme.Ink3, UseMnemonic = false, MaximumSize = new Size(Px(1000), 0),
-            Text = $"A password unlocks its level and the ones below it. Back to USER1 after {MachineAccess.IdleLimit.TotalMinutes:0} minutes "
-                + "without an operation, or with LOGOUT. A function above the level asks for a password when it is used.",
-        });
         layout.Controls.Add(PageKit.Buttons(enter, change, low, close));
         layout.Controls.Add(_message);
         // Tall profiles scroll inside the screen rather than past its bottom.
@@ -119,8 +113,6 @@ internal sealed class MachinePasswordScreen : Form
             Row($"{level} >> {MachineLevels.Name(level)}", password, unlocks, header: false, unlocked: level <= now);
         }
 
-        Row("", "", "The highest password is fixed: it unlocks every row and Settings › Machine link, Machine profiles, editing the "
-            + "MACHINE page and the passwords.", header: false, unlocked: false);
 
         _levels.ResumeLayout(true);
     }
@@ -152,11 +144,11 @@ internal sealed class MachinePasswordScreen : Form
     {
         if (_access.Passwords.Levels().Count == 0)
         {
-            Say(false, "No password is set yet: CHANGE PASSWORD sets one (SYSADMIN first).");
+            Say(false, "No password is set yet.");
             return;
         }
 
-        if (MachineAccessPrompt.Unlock(this, _access, "Enter your password to log in. The password decides the level.", _console, _audit))
+        if (MachineAccessPrompt.Unlock(this, _access, "Password", _console, _audit))
         {
             Say(true, $"Logged in: {MachineLevels.Name(_access.Level)}.");
         }
@@ -190,17 +182,9 @@ internal sealed class MachinePasswordScreen : Form
         var cancel = new DarkButton("Cancel", ButtonKind.Neutral) { AutoSize = true, DialogResult = DialogResult.Cancel };
         var layout = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Dock = DockStyle.Fill, BackColor = Theme.Panel };
         Label Caption(string text) => new() { AutoSize = true, Text = text, ForeColor = Theme.Ink2, Margin = new Padding(0, 8, 0, 2), UseMnemonic = false };
-        layout.Controls.Add(new Label
-        {
-            AutoSize = true, MaximumSize = new Size(Px(560), 0), ForeColor = Theme.Ink3, UseMnemonic = false,
-            Text = _access.SettingsProtected
-                ? "A password is changed by its level or a higher one: unlocked as SUPERVISOR, you change the SUPERVISOR, USER3 and USER2 "
-                  + "passwords; only SYSADMIN changes the SYSADMIN one."
-                : "SYSADMIN has no password yet: set it first. From then on, a password is changed by its level or a higher one.",
-        });
         layout.Controls.Add(Caption("Level"));
         layout.Controls.Add(level);
-        layout.Controls.Add(Caption($"New password ({MachinePasswordStore.MinLength} to {MachinePasswordStore.MaxLength} characters)"));
+        layout.Controls.Add(Caption("New password"));
         layout.Controls.Add(first);
         layout.Controls.Add(Caption("New password again"));
         layout.Controls.Add(again);

@@ -124,7 +124,7 @@ public static class HistoryPresentation
     {
         if (query is null)
         {
-            return "Excel export: press Search first; the export uses the filters of the last Search.";
+            return "Press Search, then Export.";
         }
 
         static string Bound(DateTimeOffset? value) =>

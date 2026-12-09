@@ -46,7 +46,7 @@ public sealed class ExportTemplatesView : OperatorView
         var right = new PageColumn();
         right.Add(_editor);
         Controls.Add(new PageSplit(left, right, even: true));
-        Controls.Add(new PageHeader("Export templates", new Label { AutoSize = true, Text = "Factory-specific columns, headers, UTC offset and file format. Changes affect exports only." }));
+        Controls.Add(new PageHeader("Export templates", new Label { AutoSize = true, Text = "" }));
         foreach (var control in new Control[] { _templates, _sources, _name, _zone, _format, _fieldKind, _fieldName })
         {
             control.BackColor = Theme.Well;
@@ -380,7 +380,7 @@ public sealed class ExportTemplatesView : OperatorView
             var source = (_fieldKind.SelectedIndex == 1 ? "camera:" : "fixed:") + ExportTemplateDraft.NameKey(name);
             if (!ExportTemplateDraft.ValidSource(source))
             {
-                _message.Text = _fieldKind.SelectedIndex == 1 ? "相机字段名只能用英文字母开头，后面是英文字母、数字和 _ . -。" : FixedFieldAddRules.NameProblem(name) ?? "字段名不能为空。";
+                _message.Text = _fieldKind.SelectedIndex == 1 ? "A camera field name starts with a letter, then letters, digits, _ . or -." : FixedFieldAddRules.NameProblem(name) ?? "The field name is empty.";
                 return;
             }
             AddColumn(source, name);

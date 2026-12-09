@@ -46,7 +46,7 @@ internal sealed class DiagnosticsView : UserControl
         TouchHeight = 40,
         Enabled = false,
     };
-    private const string CameraLinesMemoryNote = "Current-session memory only; not written to logs or diagnostic packages. Selecting rows pauses refresh; Copy clears the selection and resumes refresh.";
+    private const string CameraLinesMemoryNote = "";
     private readonly Label _cameraLinesNote = PageKit.Note(CameraLinesMemoryNote);
     private readonly System.Windows.Forms.Timer _cameraLinesTimer = new() { Interval = 1000 };
     private CameraLineLog? _cameraLineLog;
@@ -196,7 +196,7 @@ internal sealed class DiagnosticsView : UserControl
 
         var left = new PageColumn();
         var export = left.Add(new Section("Support diagnostics"));
-        export.Add(PageKit.Note("Export the last seven days of local logs (up to 50 MB) and a redacted settings summary. No database, credentials or images are included."));
+        export.Add(PageKit.Note("Logs of the last 7 days, without passwords or images."));
         export.Add(PageKit.Buttons(_export, _openFolder));
         export.Add(_exportResult);
         var station = left.Add(new Section("Backend and station"));
@@ -233,7 +233,6 @@ internal sealed class DiagnosticsView : UserControl
             states.Add(PageKit.Note(meaning));
         }
 
-        states.Add(PageKit.Note("Old requests are never sent again — not after a restart, a reconnection or a resume."));
         right.Finish();
 
         Controls.Add(new PageSplit(left, right, even: true));
@@ -242,7 +241,7 @@ internal sealed class DiagnosticsView : UserControl
             new Label
             {
                 AutoSize = true, UseMnemonic = false,
-                Text = "View station status, dispatch state explanations and export local support logs.",
+                Text = "",
             }));
     }
 

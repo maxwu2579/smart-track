@@ -889,7 +889,7 @@ public sealed class SimulatedMachineReader(TimeProvider time) : IMachineWordRead
         PutDouble(232, BitConverter.SingleToInt32Bits(3.0f));
         Put("D238", 50);
         Put("D239", 30);
-        Put("D250", 3);
+        Put("D250", 1);
         PutDouble(20, (int)(42.50 / 0.000781));
         PutDouble(30, (int)(118.20 / 0.000781));
         PutDouble(50, (int)(86.00 / 0.000781));
