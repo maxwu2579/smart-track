@@ -109,19 +109,18 @@ internal sealed class MachinePasswordScreen : Form
         _levels.RowStyles.Clear();
         _levels.RowCount = 0;
         Row("LEVEL", "PASSWORD", $"WHAT IT UNLOCKS IN \"{_profile.Name}\"", header: true, unlocked: false);
-        for (var level = MachineLevels.Lowest; level <= MachineLevels.Top; level++)
+        // Levels 0 to 5; the highest (SYSADMIN) has a fixed password and is not listed.
+        for (var level = MachineLevels.Lowest; level <= MachineLevels.Changeable; level++)
         {
             var rows = _profile.Items.Where(item => item.Writes && item.Level == level).ToList();
             var unlocks = rows.Count == 0 ? "—" : string.Join("\n", rows.GroupBy(MachineProfile.GroupOf)
                 .Select(group => $"{group.Key}: {string.Join(", ", group.Select(item => item.Name))}"));
-            if (level == MachineLevels.Top)
-            {
-                unlocks = (rows.Count == 0 ? "" : unlocks + "\n") + "Settings › Machine link, Machine profiles, editing the MACHINE page, the passwords.";
-            }
-
             var password = level == MachineLevels.Lowest ? "none needed" : set.Contains(level) ? "set" : "not set";
             Row($"{level} >> {MachineLevels.Name(level)}", password, unlocks, header: false, unlocked: level <= now);
         }
+
+        Row("", "", "The highest password is fixed: it unlocks every row and Settings › Machine link, Machine profiles, editing the "
+            + "MACHINE page and the passwords.", header: false, unlocked: false);
 
         _levels.ResumeLayout(true);
     }
@@ -173,12 +172,12 @@ internal sealed class MachinePasswordScreen : Form
             BackColor = Theme.Panel, ForeColor = Theme.Ink, Padding = new Padding(16), ShowInTaskbar = false, Font = Theme.Body(10f),
         };
         var level = new DarkCombo { Width = Px(320), DropDownStyle = ComboBoxStyle.DropDownList };
-        for (var i = MachineLevels.Lowest + 1; i <= MachineLevels.Top; i++)
+        for (var i = MachineLevels.Lowest + 1; i <= MachineLevels.Changeable; i++)
         {
             level.Items.Add($"{i} >> {MachineLevels.Name(i)}");
         }
 
-        level.SelectedIndex = _access.SettingsProtected ? Math.Max(0, Math.Min(_access.Level, MachineLevels.Top) - 1) : MachineLevels.Top - 1;
+        level.SelectedIndex = Math.Clamp(_access.Level, 1, MachineLevels.Changeable) - 1;
         TextBox Box() => new()
         {
             Width = Px(320), BackColor = Theme.Well, ForeColor = Theme.Ink, UseSystemPasswordChar = true, MaxLength = MachinePasswordStore.MaxLength,

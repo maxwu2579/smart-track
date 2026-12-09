@@ -143,7 +143,9 @@ public static class MachineRecipes
 public sealed class MachineRecipeStore(string directory)
 {
     public const string FolderName = "machine-recipes";
-    private const int Format = 1;
+    // 2 since 0.11.37: a recipe of format 1 (0.11.36) was given 0 for the values with no known default (axis speeds and
+    // travels, system delays); those zeros are dropped when it is read, so LOAD TO MAIN does not write them.
+    private const int Format = 2;
 
     private sealed record StoredRecipe(int Number, string Name, Dictionary<string, double> Values);
 
@@ -161,12 +163,14 @@ public sealed class MachineRecipeStore(string directory)
             if (path is not null && File.Exists(path))
             {
                 var stored = JsonSerializer.Deserialize<Stored>(File.ReadAllText(path));
-                if (stored is { Format: Format, Recipes: not null })
+                if (stored is { Format: 1 or Format, Recipes: not null })
                 {
+                    var old = stored.Format == 1;
                     return stored.Recipes
                         .Where(recipe => MachineRecipes.NumberProblem(recipe.Number) is null && MachineRecipes.NameProblem(recipe.Name) is null)
                         .DistinctBy(recipe => recipe.Number).OrderBy(recipe => recipe.Number)
-                        .Select(recipe => new MachineRecipeEntry(recipe.Number, recipe.Name.Trim(), WithDefaults(profile, recipe.Values)))
+                        .Select(recipe => new MachineRecipeEntry(recipe.Number, recipe.Name.Trim(),
+                            WithDefaults(profile, old ? WithoutGivenZeros(profile, recipe.Values) : recipe.Values)))
                         .ToList();
                 }
             }
@@ -176,6 +180,17 @@ public sealed class MachineRecipeStore(string directory)
         }
 
         return BuiltInProfiles.Recipes(profile);
+    }
+
+    // The zeros 0.11.36 gave the values with no known default (not in the built-in recipe).
+    private static Dictionary<string, double>? WithoutGivenZeros(MachineProfile profile, Dictionary<string, double>? values)
+    {
+        if (values is null || BuiltInProfiles.Recipes(profile).FirstOrDefault() is not { } builtIn)
+        {
+            return values;
+        }
+
+        return values.Where(pair => pair.Value != 0 || builtIn.Values.ContainsKey(pair.Key)).ToDictionary(StringComparer.Ordinal);
     }
 
     // A value the profile gained after the recipe was saved (FUKA without HMI: the label offset and Setting 3's

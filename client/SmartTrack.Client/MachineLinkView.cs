@@ -147,18 +147,17 @@ public sealed class MachineLinkView : OperatorView
             passwords.Add(_passwordState);
             passwords.Add(PageKit.Note("Like the HMI's Password screen: each row of the MACHINE page needs a level (the page's editor shows "
                 + "it); a row above the logged-in level asks for a password. USER1 needs none. One password per level: LOGIN on the MACHINE "
-                + "page with it gives that level and the ones below. Logged out after 30 minutes without an operation, or with LOGOUT. Set "
-                + "SYSADMIN first: from then on this page, Machine profiles and editing the MACHINE page need SYSADMIN, and a password is "
-                + "changed by its level or a higher one (a "
-                + "SUPERVISOR changes the SUPERVISOR, USER3 and USER2 passwords). Forgotten passwords: delete "
-                + "machine-passwords.json in the client state folder."));
-            for (var level = MachineLevels.Lowest + 1; level <= MachineLevels.Top; level++)
+                + "page with it gives that level and the ones below. Logged out after 30 minutes without an operation, or with LOGOUT. The "
+                + "passwords of levels 1 to 5 are set here, each by its level or a higher one (a SUPERVISOR changes the SUPERVISOR, USER3 "
+                + "and USER2 passwords). The highest password is fixed: this page, Machine profiles and editing the MACHINE page need it. "
+                + "Forgotten passwords of levels 1 to 5: the highest password changes them."));
+            for (var level = MachineLevels.Lowest + 1; level <= MachineLevels.Changeable; level++)
             {
                 _passwordLevel.Items.Add($"{level} {MachineLevels.Name(level)}");
             }
 
             _passwordLevel.DropDownStyle = ComboBoxStyle.DropDownList;
-            _passwordLevel.SelectedIndex = MachineLevels.Top - 1;
+            _passwordLevel.SelectedIndex = MachineLevels.Changeable - 1;
             _password.UseSystemPasswordChar = _passwordAgain.UseSystemPasswordChar = true;
             _password.MaxLength = _passwordAgain.MaxLength = MachinePasswordStore.MaxLength;
             passwords.Add(PageKit.Field("Level", _passwordLevel));

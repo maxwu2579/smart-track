@@ -663,50 +663,47 @@ public sealed class MachineView : UserControl
         }
 
         var (left, right) = MachinePageLayout.Arrange(Shown, _choice, Editing);
-        _left.Clear();
-        _right.Clear();
-        ClearPairs();
-        foreach (var row in MachinePageLayout.Rows(left, TwoColumns))
+        // The right column (the alarms) is the same on every tab: laid out again only when it changes.
+        var rightNow = right.Select(group => (Control)_sections[group]).ToList();
+        var sameRight = _right.Controls.Cast<Control>().Take(rightNow.Count).SequenceEqual(rightNow) && _right.Controls.Count == rightNow.Count;
+        if (!sameRight)
         {
-            if (row.Count == 1)
-            {
-                _left.Add(_sections[row[0]]);
-                continue;
-            }
-
-            // Two framed panels beside each other, as high as the taller one.
-            var pair = new TableLayoutPanel
-            {
-                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, RowCount = 1, BackColor = Color.Transparent,
-                Margin = new Padding(0, 0, 0, 10), Padding = new Padding(0),
-            };
-            pair.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            pair.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            pair.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            for (var column = 0; column < 2; column++)
-            {
-                var section = _sections[row[column]];
-                section.Dock = DockStyle.Fill;
-                section.Margin = new Padding(column == 0 ? 0 : PairGap / 2, 0, column == 0 ? PairGap / 2 : 0, 0);
-                pair.Controls.Add(section, column, 0);
-            }
-
-            _pairs.Add(pair);
-            _left.Add(pair);
+            _right.Clear();
         }
 
-        if (left.Count == 0)
+        // Each tab's rows stay in the column, hidden while another tab is shown (taking them out and putting them back
+        // laid every section out again: up to a second).
+        _left.SuspendLayout();
+        var rows = left.Count == 0 ? [_noValues] : TabRows(left);
+        foreach (var row in rows.Where(row => row.Parent != _left))
         {
-            _left.Add(_noValues);
+            _left.Add(row);
         }
 
-        foreach (var group in right)
+        foreach (Control control in _left.Controls)
         {
-            _right.Add(_sections[group]);
+            var visible = rows.Contains(control);
+            if (control.Visible != visible)
+            {
+                control.Visible = visible;
+            }
         }
 
         _left.Finish();
-        _right.Finish();
+        _left.ResumeLayout(true);
+        _left.AutoScrollPosition = Point.Empty;
+        if (!sameRight)
+        {
+            foreach (var section in rightNow)
+            {
+                _right.Add(section);
+            }
+        }
+
+        if (!sameRight)
+        {
+            _right.Finish();
+        }
         // Paused while the values change: the shown tables innermost first (the sections, their rows, the columns), and
         // the sections not shown.
         var shown = Tables(_content!).ToList();
@@ -731,8 +728,101 @@ public sealed class MachineView : UserControl
     }
 
     // The rows of two panels, without the panels (they are put elsewhere at the next Arrange).
+    // The rows of each tab (its sections, two side by side in a pair), made once and kept in the left column.
+    private readonly Dictionary<string, List<Control>> _tabRows = new(StringComparer.Ordinal);
+
+    private List<Control> TabRows(IReadOnlyList<string> left)
+    {
+        var key = $"{_choice}|{TwoColumns}|{_width}";
+        if (_tabRows.TryGetValue(key, out var kept)
+            && left.All(group => _sections[group].Parent is { } parent && (parent == _left ? kept.Contains(parent) || kept.Contains(_sections[group]) : kept.Contains(parent))))
+        {
+            return kept;
+        }
+
+        // Made again (its sections went to another tab, All): the old rows go.
+        if (kept is not null)
+        {
+            foreach (var row in kept)
+            {
+                if (row is TableLayoutPanel pair && _pairs.Contains(pair))
+                {
+                    foreach (var section in pair.Controls.OfType<Section>().ToList())
+                    {
+                        Detach(section);
+                    }
+
+                    _pairs.Remove(pair);
+                    pair.Parent?.Controls.Remove(pair);
+                    pair.Dispose();
+                }
+            }
+        }
+
+        var rows = new List<Control>();
+        foreach (var row in MachinePageLayout.Rows(left, TwoColumns))
+        {
+            if (row.Count == 1)
+            {
+                rows.Add(Detach(_sections[row[0]]));
+                continue;
+            }
+
+            // Two framed panels beside each other, as high as the taller one.
+            var pair = new TableLayoutPanel
+            {
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, RowCount = 1, BackColor = Color.Transparent,
+                Margin = new Padding(0, 0, 0, 10), Padding = new Padding(0),
+            };
+            pair.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            pair.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            pair.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            for (var column = 0; column < 2; column++)
+            {
+                var section = Detach(_sections[row[column]]);
+                section.Dock = DockStyle.Fill;
+                section.Margin = new Padding(column == 0 ? 0 : PairGap / 2, 0, column == 0 ? PairGap / 2 : 0, 0);
+                pair.Controls.Add(section, column, 0);
+            }
+
+            _pairs.Add(pair);
+            rows.Add(pair);
+        }
+
+        // Rows of other tabs that lost a section to this one are made again when chosen.
+        foreach (var other in _tabRows.Where(entry => entry.Key != key).ToList())
+        {
+            if (other.Value.Any(row => row.Parent != _left && row is Section || row is TableLayoutPanel pair && _pairs.Contains(pair) && pair.Controls.Count < 2))
+            {
+                _tabRows.Remove(other.Key);
+            }
+        }
+
+        _tabRows[key] = rows;
+        return rows;
+    }
+
+    // A section out of the pair or column it is in, ready for another.
+    private Section Detach(Section section)
+    {
+        if (section.Parent is TableLayoutPanel pair && _pairs.Contains(pair))
+        {
+            pair.Controls.Remove(section);
+            section.Dock = DockStyle.None;
+            section.Margin = new Padding(0, 0, 0, 10);
+        }
+        else
+        {
+            section.Parent?.Controls.Remove(section);
+        }
+
+        section.Visible = true;
+        return section;
+    }
+
     private void ClearPairs()
     {
+        _tabRows.Clear();
         foreach (var pair in _pairs)
         {
             foreach (var section in pair.Controls.OfType<Section>().ToList())
@@ -772,8 +862,10 @@ public sealed class MachineView : UserControl
             section.Add(RecipeHead(head));
         }
 
+        // A value in the top bar (the recipe, the speed) is shown there only (its row is seen while editing the page).
         var values = items.Where(item => item.Kind is MachineItemKind.Value or MachineItemKind.Setting or MachineItemKind.Reset or MachineItemKind.Recipe
-                                         && !(item.Kind == MachineItemKind.Recipe && item.RecipeValue)).ToList();
+                                         && !(item.Kind == MachineItemKind.Recipe && item.RecipeValue)
+                                         && (Editing || item.Bar == MachineBarPlace.None || item.IsBit)).ToList();
         if (values.Count > 0)
         {
             // Like the HMI: the name (with its unit) right-aligned before its box, a button after it where it has one; in
@@ -1795,12 +1887,39 @@ public sealed class MachineView : UserControl
         var filling = false;
         list.SelectedIndexChanged += (_, _) =>
         {
-            if (!filling && list.SelectedIndex >= 0 && list.SelectedIndex < _recipeList.Count)
+            if (filling || list.SelectedIndex < 0 || list.SelectedIndex >= _recipeList.Count)
             {
-                _rcp = _recipeList[list.SelectedIndex].Number;
-                _result = "";
-                Render();
+                return;
             }
+
+            var chosen = _recipeList[list.SelectedIndex];
+            if (chosen.Number == _rcp)
+            {
+                return;
+            }
+
+            // Asked first, so a click by mistake does not go on changing another recipe.
+            var from = _recipeList.FirstOrDefault(recipe => recipe.Number == _rcp);
+            if (from is not null && MessageBox.Show(this, $"Switch from recipe {from.Title} to recipe {chosen.Title}?\n\nThe boxes below then show "
+                    + $"and change recipe {chosen.Title}.", "Switch recipe", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            {
+                filling = true;
+                try
+                {
+                    list.SelectedIndex = _recipeList.ToList().FindIndex(recipe => recipe.Number == from.Number);
+                }
+                finally
+                {
+                    filling = false;
+                }
+
+                return;
+            }
+
+            _rcp = chosen.Number;
+            _result = "";
+            Render();
         };
         _renderers.Add(reading =>
         {
@@ -1947,12 +2066,12 @@ public sealed class MachineView : UserControl
             return;
         }
 
-        // It starts with the values of the recipe shown (change them, or COPY PARAMETER at the machine).
-        var from = Selected;
-        var values = new Dictionary<string, double>(from?.Values ?? BuiltInProfiles.Recipes(_monitor.Profile).FirstOrDefault()?.Values
-            ?? new Dictionary<string, double>(), StringComparer.Ordinal);
+        // It starts from the template: the profile's default values (change them here, or COPY PARAMETER at the machine).
+        // A profile of one's own has no template values: the recipe shown is copied then.
+        var values = new Dictionary<string, double>(BuiltInProfiles.Recipes(_monitor.Profile).FirstOrDefault()?.Values
+            ?? Selected?.Values ?? new Dictionary<string, double>(), StringComparer.Ordinal);
         KeepRecipes([.. _recipeList, new MachineRecipeEntry(number, name.Trim(), values)], number,
-            $"Recipe {number} · {name.Trim()} made with the values of {from?.Title ?? "the defaults"}. Change them here, or COPY PARAMETER at the machine.",
+            $"Recipe {number} · {name.Trim()} made from the template {_monitor.Profile.Name}. Change its values here, or COPY PARAMETER at the machine.",
             "RecipeAdded", number.ToString(CultureInfo.InvariantCulture));
     }
 
@@ -2688,10 +2807,21 @@ internal sealed class ValueBox : Control
         }
     }
 
+    // Measured once per text (a layout asks many times: nested auto-sized tables).
+    private (string Text, Font Font, int Dpi, Size Size) _wanted;
+
     private Size Wanted()
     {
+        var dpi = DeviceDpi;
+        if (_wanted.Font == Font && _wanted.Text == _value && _wanted.Dpi == dpi)
+        {
+            return _wanted.Size;
+        }
+
         var text = TextRenderer.MeasureText(_value, Font, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
-        return new Size(Math.Max(PageKit.Px(this, 150), text.Width + PageKit.Px(this, 24)), PageKit.Px(this, 36));
+        var size = new Size(Math.Max(PageKit.Px(this, 150), text.Width + PageKit.Px(this, 24)), PageKit.Px(this, 36));
+        _wanted = (_value, Font, dpi, size);
+        return size;
     }
 
     public override Size GetPreferredSize(Size proposedSize) => Wanted();

@@ -14,6 +14,9 @@ public static class MachineLevels
     public const int Lowest = 0;
     public const int Top = 7;
 
+    /// <summary>The highest level whose password can be set: 1..5. DEVICE (6) has none; SYSADMIN (7) has a fixed one.</summary>
+    public const int Changeable = 5;
+
     public static readonly IReadOnlyList<string> Names = ["USER1", "USER2", "USER3", "SUPERVISOR", "ENGINEER", "ADMIN", "DEVICE", "SYSADMIN"];
 
     public static string Name(int level) => level is >= Lowest and <= Top ? Names[level] : level.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -64,13 +67,20 @@ public sealed class MachinePasswordStore(string directory)
 
     public string FilePath { get; } = Path.Combine(directory, FileName);
 
-    /// <summary>The levels with a password.</summary>
+    // SYSADMIN's password, fixed (the Owner's choice): its SHA-256, so the code does not show it.
+    private static readonly byte[] FixedHash = Convert.FromHexString("EB57F949956CC9F3C32EB7F249BBE56A74C253015AF4DDDB0C98CDE49157CBD0");
+
+    /// <summary>The password is SYSADMIN's fixed one.</summary>
+    public static bool IsFixed(string? password) =>
+        password is not null && CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(password)), FixedHash);
+
+    /// <summary>The levels with a password: those set (1..5) and SYSADMIN (fixed).</summary>
     public IReadOnlyList<int> Levels()
     {
         lock (_gate)
         {
-            return Read().Levels.Keys.Select(key => MachineLevels.Parse(key)).OfType<int>().Where(level => level > MachineLevels.Lowest)
-                .Order().ToList();
+            return Read().Levels.Keys.Select(key => MachineLevels.Parse(key)).OfType<int>()
+                .Where(level => level is > MachineLevels.Lowest and <= MachineLevels.Changeable).Append(MachineLevels.Top).Order().ToList();
         }
     }
 
@@ -84,12 +94,18 @@ public sealed class MachinePasswordStore(string directory)
             return null;
         }
 
+        if (IsFixed(password))
+        {
+            return MachineLevels.Top;
+        }
+
         lock (_gate)
         {
             int? found = null;
             foreach (var (key, entry) in Read().Levels)
             {
-                if (MachineLevels.Parse(key) is { } level and > MachineLevels.Lowest && Matches(entry, password) && (found is null || level > found))
+                if (MachineLevels.Parse(key) is { } level and > MachineLevels.Lowest and <= MachineLevels.Changeable && Matches(entry, password)
+                    && (found is null || level > found))
                 {
                     found = level;
                 }
@@ -107,17 +123,27 @@ public sealed class MachinePasswordStore(string directory)
                 ? "A password has no spaces at its ends and no control characters."
                 : null;
 
-    /// <summary>Sets (or, with null, removes) the password of a level 1..7. Null when saved, otherwise why not.</summary>
+    /// <summary>Sets (or, with null, removes) the password of a level 1..5. Null when saved, otherwise why not.</summary>
     public string? Set(int level, string? password)
     {
-        if (level is <= MachineLevels.Lowest or > MachineLevels.Top)
+        if (level <= MachineLevels.Lowest)
         {
             return "USER1 has no password.";
+        }
+
+        if (level > MachineLevels.Changeable)
+        {
+            return $"Only the passwords of levels 1 to {MachineLevels.Changeable} can be changed: {MachineLevels.Name(MachineLevels.Top)}'s is fixed.";
         }
 
         if (password is not null && PasswordProblem(password) is { } problem)
         {
             return problem;
+        }
+
+        if (IsFixed(password))
+        {
+            return $"{MachineLevels.Name(MachineLevels.Top)} has this password already: each level needs its own.";
         }
 
         lock (_gate)

@@ -175,7 +175,7 @@ public sealed class MachineProfileTests
 
             Assert.NotNull(store.Save(BuiltInProfiles.Fuka));
             Assert.Null(store.Save(copy));
-            Assert.Equal([BuiltInProfiles.FukaId, BuiltInProfiles.FukaNoHmiId, copy.Id], store.List().Select(profile => profile.Id));
+            Assert.Equal([BuiltInProfiles.AuraplexId, BuiltInProfiles.FukaId, BuiltInProfiles.FukaNoHmiId, copy.Id], store.List().Select(profile => profile.Id));
             Assert.Equal(copy.Items, store.Find(copy.Id).Items);
             Assert.Null(store.Delete(copy.Id));
             Assert.Same(BuiltInProfiles.Fuka, store.Find(copy.Id));
@@ -378,6 +378,45 @@ public sealed class MachineRecipeTests
         // A setting of the machine still needs operating allowed.
         var (speed, _) = MachineCommand.Set(profile.Items.First(item => item.Address == "D160" && !item.RecipeValue), 20);
         Assert.False((await monitor.SendAsync(speed!, CancellationToken.None)).Ok);
+    }
+
+    [Fact]
+    public void Auraplex_is_FUKA_without_HMI_without_Setting_2_and_its_recipe_has_only_known_defaults()
+    {
+        var profile = BuiltInProfiles.Auraplex;
+        Assert.Empty(profile.Problems());
+        Assert.DoesNotContain("Setting 2", MachinePageLayout.Choices(profile));
+        Assert.DoesNotContain(profile.Items, item => item.Address is "D234" or "D232" or "D238" or "D239" or "D236");
+        Assert.Equal(55, MachineRecipes.Fields(profile).Count);
+        var recipe = Assert.Single(BuiltInProfiles.Recipes(profile));
+        Assert.Equal("1 · AURAPLEX", recipe.Title);
+        // No made-up value for an axis speed: LOAD TO MAIN leaves it as it is.
+        Assert.False(recipe.Values.ContainsKey("D268"));
+        Assert.DoesNotContain(MachineRecipes.Load(profile, recipe).Command!.Writes, write => write.Device == "D268");
+    }
+
+    [Fact]
+    public void The_zeros_0_11_36_gave_values_without_a_default_are_dropped_when_read()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"machine-recipes-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(folder, MachineRecipeStore.FolderName));
+            File.WriteAllText(Path.Combine(folder, MachineRecipeStore.FolderName, "builtin-fuka-mc3-nohmi.json"),
+                """{"Format":1,"Recipes":[{"Number":1,"Name":"FUKA","Values":{"D160":25,"D268":0,"D260":120,"D164":0}}]}""");
+            var recipe = new MachineRecipeStore(folder).List(BuiltInProfiles.FukaNoHmi).Single();
+            Assert.False(recipe.Values.ContainsKey("D268"));
+            Assert.Equal(120, recipe.Values["D260"]);
+            Assert.Equal(25, recipe.Values["D160"]);
+            Assert.Equal(0, recipe.Values["D164"]);
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
     }
 
     [Fact]

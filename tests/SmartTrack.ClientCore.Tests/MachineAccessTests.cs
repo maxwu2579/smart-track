@@ -35,20 +35,35 @@ public sealed class MachineAccessTests : IDisposable
         Assert.Null(MachineLevels.Parse("BOSS"));
     }
 
+    // The Owner's fixed SYSADMIN password.
+    private const string Fixed = "1597";
+
     [Fact]
     public void Only_a_hash_of_each_password_is_saved_and_the_highest_matching_level_wins()
     {
         var store = new MachinePasswordStore(_directory);
         Assert.Null(store.Set(3, "1111"));
-        Assert.Null(store.Set(7, "7777"));
+        Assert.Null(store.Set(5, "5555"));
 
         Assert.DoesNotContain("1111", File.ReadAllText(store.FilePath));
-        Assert.DoesNotContain("7777", File.ReadAllText(store.FilePath));
-        Assert.Equal([3, 7], new MachinePasswordStore(_directory).Levels());
+        Assert.DoesNotContain("5555", File.ReadAllText(store.FilePath));
+        // SYSADMIN always has its fixed password.
+        Assert.Equal([3, 5, 7], new MachinePasswordStore(_directory).Levels());
         Assert.Equal(3, store.Match("1111"));
-        Assert.Equal(7, store.Match("7777"));
+        Assert.Equal(5, store.Match("5555"));
+        Assert.Equal(7, store.Match(Fixed));
         Assert.Null(store.Match("2222"));
         Assert.Null(store.Match(""));
+    }
+
+    [Fact]
+    public void Levels_6_and_7_cannot_be_given_a_password_and_SYSADMINs_cannot_be_reused()
+    {
+        var store = new MachinePasswordStore(_directory);
+        Assert.Contains("fixed", store.Set(7, "7777"));
+        Assert.Contains("fixed", store.Set(6, "6666"));
+        Assert.Contains("already", store.Set(3, Fixed));
+        Assert.Equal([7], store.Levels());
     }
 
     [Fact]
@@ -63,7 +78,7 @@ public sealed class MachineAccessTests : IDisposable
         Assert.NotNull(store.Set(0, "1234"));
         Assert.NotNull(store.Set(8, "1234"));
         Assert.Null(store.Set(3, null));
-        Assert.Empty(store.Levels());
+        Assert.Equal([7], store.Levels());
     }
 
     [Fact]
@@ -113,38 +128,31 @@ public sealed class MachineAccessTests : IDisposable
     }
 
     [Fact]
-    public void The_settings_need_SYSADMIN_once_it_has_a_password()
+    public void The_settings_need_the_fixed_SYSADMIN_password()
     {
         var store = new MachinePasswordStore(_directory);
         var access = new MachineAccess(store, _time);
         store.Set(3, "1111");
-        Assert.True(access.AllowsSettings);
-
-        store.Set(7, "7777");
         Assert.False(access.AllowsSettings);
         access.Unlock("1111");
         Assert.False(access.AllowsSettings);
-        access.Unlock("7777");
+        access.Unlock(Fixed);
         Assert.True(access.AllowsSettings);
     }
 
     [Fact]
-    public void A_password_is_changed_by_its_level_or_a_higher_one_once_SYSADMIN_has_one()
+    public void A_password_is_changed_by_its_level_or_a_higher_one()
     {
         var store = new MachinePasswordStore(_directory);
         var access = new MachineAccess(store, _time);
-        Assert.True(access.AllowsPasswordChange(7));
-
-        store.Set(7, "7777");
         store.Set(3, "3333");
         Assert.False(access.AllowsPasswordChange(1));
         access.Unlock("3333");
         Assert.True(access.AllowsPasswordChange(1));
         Assert.True(access.AllowsPasswordChange(3));
         Assert.False(access.AllowsPasswordChange(5));
-        Assert.False(access.AllowsPasswordChange(7));
-        access.Unlock("7777");
-        Assert.True(access.AllowsPasswordChange(7));
+        access.Unlock(Fixed);
+        Assert.True(access.AllowsPasswordChange(5));
     }
 
     [Fact]

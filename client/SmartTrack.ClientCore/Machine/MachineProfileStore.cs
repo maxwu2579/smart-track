@@ -47,9 +47,9 @@ public sealed partial class MachineProfileStore(string directory)
         return [.. BuiltInProfiles.All, .. saved.OrderBy(profile => profile.Name, StringComparer.CurrentCultureIgnoreCase)];
     }
 
-    /// <summary>The profile with this id; the built-in FUKA profile when none is found.</summary>
+    /// <summary>The profile with this id; none chosen yet, the general template Auraplex; one no longer there, FUKA.</summary>
     public MachineProfile Find(string? id) =>
-        BuiltInProfiles.All.FirstOrDefault(profile => profile.Id == id) ?? (id is { Length: > 0 } ? Load(id) : null) ?? BuiltInProfiles.Fuka;
+        BuiltInProfiles.All.FirstOrDefault(profile => profile.Id == id) ?? (id is { Length: > 0 } ? Load(id) ?? BuiltInProfiles.Fuka : BuiltInProfiles.Auraplex);
 
     private MachineProfile? Load(string id)
     {

@@ -746,7 +746,27 @@ public static class BuiltInProfiles
         Items = BuildFuka(hmi: false),
     };
 
-    public static IReadOnlyList<MachineProfile> All { get; } = [Fuka, FukaNoHmi];
+    public const string AuraplexId = "builtin-auraplex";
+
+    /// <summary>
+    /// Auraplex: the company's general template for a labeller run from Smart Track alone, made from the FUKA MC3 without
+    /// its HMI without Setting 2 (FUKA's own weight check): its tab and its values in the recipe are gone.
+    /// </summary>
+    public static MachineProfile Auraplex { get; } = new()
+    {
+        Id = AuraplexId,
+        Name = "Auraplex (built in)",
+        BuiltIn = true,
+        Items = WithoutSetting2(BuildFuka(hmi: false)),
+    };
+
+    public static IReadOnlyList<MachineProfile> All { get; } = [Auraplex, Fuka, FukaNoHmi];
+
+    private static List<MachineItem> WithoutSetting2(List<MachineItem> items)
+    {
+        var weight = items.Where(item => MachineProfile.TabOf(item.Group) == "Setting 2").Select(item => item.Address).ToHashSet(StringComparer.Ordinal);
+        return items.Where(item => MachineProfile.TabOf(item.Group) != "Setting 2" && !(item.RecipeValue && weight.Contains(item.Address))).ToList();
+    }
 
     private static List<MachineItem> BuildFuka(bool hmi)
     {
@@ -1065,20 +1085,25 @@ public static class BuiltInProfiles
     /// </summary>
     public static IReadOnlyList<MachineRecipeEntry> Recipes(MachineProfile profile)
     {
-        if (profile.Id != FukaNoHmiId)
+        if (profile.Id is not (FukaNoHmiId or AuraplexId))
         {
             return [];
         }
 
-        var values = MachineRecipes.Fields(profile).ToDictionary(MachineRecipes.Key, field => field.Address switch
-        {
-            "D166" => 1.0,
-            "D160" => 20.0,
-            "D161" => 100.0,
-            "D134" => 0.03,
-            _ => 0.0,
-        }, StringComparer.Ordinal);
-        return [new MachineRecipeEntry(1, "FUKA", values)];
+        // Only values with a known default: the HMI's (its start macro: label offset 1.0 mm, 20 m/min, 100 mm, 30 ms),
+        // 0 for the rest of its two recipe screens and Setting 3. The others (axis speeds and travels, system delays) are
+        // left out: LOAD TO MAIN leaves them as they are on the machine until a recipe keeps them (SAVE TO RECIPE).
+        var known = RecipeFields;
+        var values = MachineRecipes.Fields(profile).Where(field => known.Contains(field.Address) || field.Address.StartsWith("$M", StringComparison.Ordinal))
+            .ToDictionary(MachineRecipes.Key, field => field.Address switch
+            {
+                "D166" => 1.0,
+                "D160" => 20.0,
+                "D161" => 100.0,
+                "D134" => 0.03,
+                _ => 0.0,
+            }, StringComparer.Ordinal);
+        return [new MachineRecipeEntry(1, profile.Id == AuraplexId ? "AURAPLEX" : "FUKA", values)];
     }
 
     private static MachineItem Item(string group, string name, MachineItemKind kind, string address) =>
