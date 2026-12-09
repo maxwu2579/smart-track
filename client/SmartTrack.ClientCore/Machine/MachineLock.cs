@@ -64,7 +64,7 @@ public static class MachineLock
     private const ushort NoEnd = 0xFFFF;
 
     /// <summary>The Owner's public key (Ed25519), the one of the Smart Track licence tool.</summary>
-    public static readonly byte[] PublicKey = Convert.FromBase64String("Kt4zl/yhD1/tSZm3CzKO6mejUlEqpcwTfTih6W/Mtdc=");
+    public static readonly byte[] PublicKey = Convert.FromBase64String("TGbQuBuXZ7ODHY3DZDKl0D7e2RiEzihtlv4MZRHrwSY=");
 
     /// <summary>D240, D241 and D242: written only by the machine lock, never by a page, a profile or the write test.</summary>
     public static bool Protected(string device) =>

@@ -28,7 +28,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 # The repository (no private key may be kept in it); none for the portable .exe, which runs from its own temporary folder.
 REPO = None if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
-PUBLIC_KEY = base64.b64decode("Kt4zl/yhD1/tSZm3CzKO6mejUlEqpcwTfTih6W/Mtdc=")
+PUBLIC_KEY = base64.b64decode("TGbQuBuXZ7ODHY3DZDKl0D7e2RiEzihtlv4MZRHrwSY=")
 DOMAIN = b"SmartTrackV2.MachineLock.v1\n"
 EPOCH = date(2026, 1, 1)
 UNTIL, PERMANENT = 1, 2
@@ -126,6 +126,40 @@ def load_private() -> Ed25519PrivateKey:
     return private
 
 
+def init_command() -> None:
+    """A new key pair: the private key encrypted with the Owner's passphrase in %USERPROFILE%/SmartTrackLicense, the
+    public key (not secret) printed and written beside it, for MachineLock.cs and PUBLIC_KEY above."""
+    root = Path(os.environ.get("USERPROFILE") or Path.home()).resolve()
+    directory = (root / "SmartTrackLicense").resolve()
+    if REPO is not None and directory.is_relative_to(REPO.resolve()):
+        raise ToolError("私钥目录不能位于仓库内。")
+    path = directory / "license_private_key.pem"
+    if path.exists():
+        raise ToolError(f"已经有私钥 {path}，不会覆盖。要换新的，请先把 SmartTrackLicense 文件夹改名。")
+    print("=== 新建 Smart Track 私钥 ===")
+    print("口令至少 12 个字符，输入时屏幕上不显示。请记住它：口令丢了就不能再发授权码。")
+    phrase = getpass.getpass("新口令：")
+    if len(phrase) < 12:
+        raise ToolError("口令至少要 12 个字符。什么都没有生成。")
+    if getpass.getpass("再输入一次：") != phrase:
+        raise ToolError("两次输入的口令不一样。什么都没有生成。")
+    private = Ed25519PrivateKey.generate()
+    pem = private.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                serialization.BestAvailableEncryption(phrase.encode("utf-8")))
+    directory.mkdir(parents=True, exist_ok=True)
+    with path.open("xb") as stream:
+        stream.write(pem)
+    # The key just written opens with the passphrase (a check, before anything else depends on it).
+    reopened = serialization.load_pem_private_key(path.read_bytes(), password=phrase.encode("utf-8"))
+    public = base64.b64encode(reopened.public_key().public_bytes(serialization.Encoding.Raw,
+                                                                 serialization.PublicFormat.Raw)).decode("ascii")
+    (directory / "license_public_key.txt").write_text(public + chr(10), encoding="ascii")
+    print()
+    print(f"完成。私钥：{path}")
+    print(f"公钥（可以公开）：{public}")
+    print("请把整个 SmartTrackLicense 文件夹备份到 U 盘。")
+
+
 def log_issued(machine: bytes, kind: int, until: date | None, now: datetime, note: str) -> None:
     """Metadata only: never the code itself, never key material."""
     path = private_directory() / "machine_lock_issued.csv"
@@ -179,11 +213,14 @@ def main(argv: list[str] | None = None) -> int:
     issue.add_argument("--until", help="最后一天，例如 2027-06-30")
     issue.add_argument("--permanent", action="store_true")
     issue.add_argument("--note", default="")
+    commands.add_parser("init", help="新建私钥（只在换钥匙时用）")
     verify = commands.add_parser("verify", help="检查一个解锁码")
     verify.add_argument("code")
     args = parser.parse_args(argv)
     try:
-        if args.command == "issue":
+        if args.command == "init":
+            init_command()
+        elif args.command == "issue":
             issue_command(args.machine, args.permanent, args.until, args.note)
         elif args.command == "verify":
             verify_command(args.code)
