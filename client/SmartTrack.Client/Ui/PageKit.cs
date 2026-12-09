@@ -12,6 +12,91 @@ internal static class PageKit
     /// <summary>Sizes passed here are 96-dpi pixels; they are converted with the control's own scaling.</summary>
     public static int Px(Control control, int logical) => (int)Math.Round(logical * Theme.Scale(control));
 
+    /// <summary>
+    /// A hidden page is not laid out by its parent and keeps the size it was made with (150 px wide): a page built while
+    /// hidden (DeferredPage, MACHINE) came out narrow and very tall, and was laid out again when first shown, a column
+    /// trimming its scroll area in a dozen passes (MACHINE LINK: two seconds). The host's hidden pages, and the view in
+    /// each, follow the host's size.
+    /// </summary>
+    public static void FitHiddenPages(Control host)
+    {
+        host.Layout += (_, _) =>
+        {
+            foreach (Control page in host.Controls)
+            {
+                if (page.Visible || page.Dock != DockStyle.Fill)
+                {
+                    continue;
+                }
+
+                if (page.Bounds != host.DisplayRectangle)
+                {
+                    page.Bounds = host.DisplayRectangle;
+                }
+
+                FitView(page);
+            }
+        };
+    }
+
+    /// <summary>A hidden page's filling view, sized to the page (its parent does not lay it out while hidden).</summary>
+    public static void FitView(Control page)
+    {
+        foreach (Control view in page.Controls)
+        {
+            if (view.Dock == DockStyle.Fill && view.Bounds != page.DisplayRectangle)
+            {
+                view.Bounds = page.DisplayRectangle;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Shows or hides a whole page with one layout. Shown plainly, each nested panel that turns visible makes its column
+    /// measure every row again (about 15 times on the MACHINE page, 6 to 8 ms each); suspended, the column is laid out once.
+    /// </summary>
+    public static void SetVisible(Control page, bool visible)
+    {
+        if (page.Visible == visible)
+        {
+            return;
+        }
+
+        var containers = new List<Control>();
+        void Collect(Control control)
+        {
+            if (control.Controls.Count == 0)
+            {
+                return;
+            }
+
+            containers.Add(control);
+            foreach (Control child in control.Controls)
+            {
+                Collect(child);
+            }
+        }
+
+        Collect(page);
+        foreach (var container in containers)
+        {
+            container.SuspendLayout();
+        }
+
+        try
+        {
+            page.Visible = visible;
+        }
+        finally
+        {
+            // The deepest first: each lays itself out while its parent still waits, then the parent once.
+            for (var i = containers.Count - 1; i >= 0; i--)
+            {
+                containers[i].ResumeLayout(visible);
+            }
+        }
+    }
+
     /// <summary>A caption above its input (R2.1 "field").</summary>
     public static TableLayoutPanel Field(string caption, Control input)
     {
@@ -683,6 +768,7 @@ internal sealed class PageColumn : TableLayoutPanel
             _resetting = false;
         }
     }
+
 
     // Laid out once it is in the window, just after its window is made (before it is painted): by then the page has
     // docked it at its real width.

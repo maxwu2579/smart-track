@@ -207,7 +207,8 @@ public sealed class MachineCommandTests
 
         Assert.True(monitor.IsSimulated);
         Assert.True(reading.Of(Find("Running"))!.On);
-        Assert.Equal(3, reading.Of(Find("Recipe no."))!.Number);
+        // Recipe 1: one the built-in recipe list has (3 showed "not in the list").
+        Assert.Equal(1, reading.Of(Find("Recipe no."))!.Number);
     }
 
     [Fact]

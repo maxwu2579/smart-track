@@ -96,6 +96,8 @@ internal sealed class DeferredPage<T> : Panel, IPreparablePage where T : Control
         // is shown, so pages that read their data when shown (and catch up in RenderNow) do so now.
         page.Visible = false;
         Controls.Add(page);
+        // Built while hidden (Prepare): at the size it will be shown at, not the 150 px a new control has.
+        PageKit.FitView(this);
         _built?.Invoke(page);
         page.Visible = true;
         return page;

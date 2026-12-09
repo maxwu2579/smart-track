@@ -53,6 +53,7 @@ internal sealed class DarkButton : Button
 
     protected override void OnDpiChangedAfterParent(EventArgs e)
     {
+        _measured = null;
         base.OnDpiChangedAfterParent(e);
         ApplyTouch();
     }
@@ -101,8 +102,24 @@ internal sealed class DarkButton : Button
     /// <summary>As wide as its text and padding (the stock button adds more), at least the touch height.</summary>
     public override Size GetPreferredSize(Size proposedSize)
     {
-        var text = TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.NoPrefix);
+        // Measured once per text and font: a table asks a button its size many times in one layout (the MACHINE page's
+        // first layout measured its buttons thousands of times, half a second).
+        if (_measured is not { } known || known.Text != Text || !ReferenceEquals(known.Font, Font))
+        {
+            known = (Text, Font, TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.NoPrefix));
+            _measured = known;
+        }
+
+        var text = known.Size;
         return new Size(text.Width + Padding.Horizontal + 4, Math.Max(text.Height + 12, MinimumSize.Height));
+    }
+
+    private (string Text, Font Font, Size Size)? _measured;
+
+    protected override void OnFontChanged(EventArgs e)
+    {
+        _measured = null;
+        base.OnFontChanged(e);
     }
 
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }

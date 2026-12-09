@@ -21,6 +21,7 @@ internal sealed class SettingsView : UserControl
         BackColor = Theme.Bg;
         ForeColor = Theme.Ink;
         Controls.Add(_body);
+        PageKit.FitHiddenPages(_body);
         Controls.Add(_tabs);
         _tabs.Paint += (_, e) =>
         {

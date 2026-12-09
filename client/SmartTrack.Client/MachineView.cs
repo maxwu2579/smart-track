@@ -156,7 +156,8 @@ public sealed class MachineView : UserControl
         Controls.Add(_lockBar);
         Controls.Add(new PageHeader("Machine", _subtitle));
         BuildLockBar();
-        Build();
+        // Not built here: the page has no width yet (150 px), and was built again at its real width when first shown
+        // (half a second, then the new controls created and painted: over a second). OnLayout builds it once it is sized.
         monitor.SourceChanged += SourceChanged;
         if (access is not null)
         {
@@ -199,8 +200,15 @@ public sealed class MachineView : UserControl
         }
 
         base.OnLayout(e);
+        // Not built yet and sized by the main window (still hidden, before its handle exists): built now, for this width.
+        if (_content is null && !IsHandleCreated && Width >= PageKit.Px(this, 400))
+        {
+            Build();
+            return;
+        }
+
         // Wider or narrower: the page is built again with as many columns as fit (once the layout is done).
-        if (!_relayout && IsHandleCreated && _content is not null && Resized())
+        if (!_relayout && IsHandleCreated && (_content is null || Resized()))
         {
             _relayout = true;
             BeginInvoke(() =>

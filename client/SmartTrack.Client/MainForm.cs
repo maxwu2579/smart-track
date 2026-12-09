@@ -383,6 +383,10 @@ public partial class MainForm : Form
         view.Dock = DockStyle.Fill;
         page.Controls.Add(view);
         _content.Controls.Add(page);
+        if (_pages.Count == 0)
+        {
+            PageKit.FitHiddenPages(_content);
+        }
         DarkButton? button = null;
         if (title is not null)
         {
@@ -465,9 +469,10 @@ public partial class MainForm : Form
         }
 
         _page = key;
-        foreach (var (name, (page, button)) in _pages)
+        // The old page is hidden first, then the new one shown with a single layout (PageKit.SetVisible).
+        foreach (var (name, (page, button)) in _pages.OrderBy(pair => pair.Key == key))
         {
-            page.Visible = name == key;
+            PageKit.SetVisible(page, name == key);
             if (button is not null)
             {
                 button.Selected = name == key;
