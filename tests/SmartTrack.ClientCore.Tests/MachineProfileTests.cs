@@ -312,8 +312,8 @@ public sealed class MachineRecipeTests
         var profile = BuiltInProfiles.FukaNoHmi;
         var recipe = Assert.Single(BuiltInProfiles.Recipes(profile));
         Assert.Equal("1 · FUKA", recipe.Title);
-        // The HMI's two recipe screens (16 settings) and Setting 3 (30 of Smart Track's own words, $M400..$M429).
-        Assert.Equal(46, MachineRecipes.Fields(profile).Count);
+        // Every yellow box of the machine (29 settings) and Setting 3 (30 of Smart Track's own words, $M400..$M429).
+        Assert.Equal(59, MachineRecipes.Fields(profile).Count);
         Assert.True(MachineRecipes.Kept(profile));
         Assert.False(MachineRecipes.Kept(BuiltInProfiles.Fuka));
 
@@ -357,9 +357,12 @@ public sealed class MachineRecipeTests
         Assert.Equal(("1A", "$M400"), (mechanical[0].Name, mechanical[0].Address));
         Assert.Equal(("2A", "$M406"), (mechanical[6].Name, mechanical[6].Address));
         Assert.Equal(("5F", "$M429"), (mechanical[29].Name, mechanical[29].Address));
-        // The recipe page: its head, then LABEL DISPENSER (9) and CATCHER DEVICE (7), the recipe's values, not read from the PLC.
+        // The recipe page: its head, then LABEL DISPENSER (9), CATCHER DEVICE (7), AUTO AXIS (8), SYSTEM (5) and MECHANICAL
+        // SETTINGS (30): the recipe's values, not read from the PLC.
         var page = profile.Items.Where(item => MachineProfile.TabOf(item.Group) == "Recipe").ToList();
-        Assert.Equal(17, page.Count);
+        Assert.Equal(60, page.Count);
+        Assert.Equal(MachineRecipes.Fields(profile).Select(MachineRecipes.Key).Order(),
+            page.Where(item => item.Kind == MachineItemKind.Setting).Select(MachineRecipes.Key).Order());
         Assert.True(page.All(item => item.RecipeValue));
         // The machine's recipe number is still the Main page's row (read from D250), not the page's head.
         Assert.False(MachineRecipes.NumberRow(profile)!.RecipeValue);
@@ -378,12 +381,42 @@ public sealed class MachineRecipeTests
     }
 
     [Fact]
+    public void Values_typed_without_the_PLC_are_kept_for_their_profile_until_written()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"machine-pending-{Guid.NewGuid():N}");
+        try
+        {
+            var memory = new MachineMemory(folder);
+            memory.AddPending("p1", [("D160", 5143), ("D161", 1543)]);
+            // Kept across a restart, only for its profile.
+            var again = new MachineMemory(folder);
+            Assert.Equal(2, again.Pending("p1").Count);
+            Assert.Empty(again.Pending("p2"));
+            // Typed again before it was written: not forgotten.
+            again.AddPending("p1", [("D161", 1600)]);
+            again.ClearPending("p1", [("D160", 5143), ("D161", 1543)]);
+            Assert.Equal(new Dictionary<string, short> { ["D161"] = 1600 }, again.Pending("p1"));
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void A_missing_value_or_number_is_refused_and_the_product_loads_its_recipe_from_the_list()
     {
         var profile = BuiltInProfiles.FukaNoHmi;
         var recipe = BuiltInProfiles.Recipes(profile)[0];
+        // A value the recipe does not keep is left as it is on the machine.
         var partial = recipe with { Values = recipe.Values.Where(pair => pair.Key != "D161").ToDictionary() };
-        Assert.Contains("Label length", MachineRecipes.Load(profile, partial).Problem, StringComparison.Ordinal);
+        var (loaded, refused) = MachineRecipes.Load(profile, partial);
+        Assert.Null(refused);
+        Assert.DoesNotContain(loaded!.Writes, write => write.Device == "D161");
+        Assert.Contains("left as they are", loaded.Text, StringComparison.Ordinal);
 
         var offer = MachineRecipe.For(Options(), profile, Product, [Detail("MachineRecipe", "1")], [recipe]);
         Assert.Equal("M207", offer.Command!.Trigger);

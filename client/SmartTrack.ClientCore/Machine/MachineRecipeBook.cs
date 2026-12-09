@@ -55,12 +55,15 @@ public static class MachineRecipes
             return (null, $"The profile \"{profile.Name}\" keeps no recipes in Smart Track.");
         }
 
+        // A value the recipe does not have (a recipe made before it was kept) is left as it is on the machine.
         var writes = new List<(string Device, short Value)>();
+        var missing = 0;
         foreach (var field in fields)
         {
             if (!recipe.Values.TryGetValue(Key(field), out var value))
             {
-                return (null, $"Recipe {recipe.Title} has no value for {field.Title}. Set it, or COPY the machine's values into the recipe.");
+                missing++;
+                continue;
             }
 
             var (command, problem) = MachineCommand.Set(field, value);
@@ -83,7 +86,8 @@ public static class MachineRecipes
         writes.AddRange(number.Writes);
         var expected = writes.ToList();
         var trigger = numberRow.Trigger.Length > 0 && MachineAddress.Parse(numberRow.Trigger) is { } pressed ? pressed.Text : null;
-        return (new MachineCommand($"Load recipe {recipe.Title}", MachineAddress.Parse(numberRow.Address)!.Text, "recipe", recipe.Number, null,
+        var text = missing == 0 ? $"Load recipe {recipe.Title}" : $"Load recipe {recipe.Title} ({missing} values it does not keep left as they are)";
+        return (new MachineCommand(text, MachineAddress.Parse(numberRow.Address)!.Text, "recipe", recipe.Number, null,
             writes, words => expected.All(write => words.TryGetValue(write.Device, out var read) && read == write.Value),
             writes.Select(write => write.Device).Distinct().ToList(), trigger), null);
     }

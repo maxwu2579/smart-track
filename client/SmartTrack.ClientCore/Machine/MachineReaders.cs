@@ -515,6 +515,117 @@ public sealed class MachineMemory(string? directory)
 
     public static bool Holds(string device) => device.StartsWith("$M", StringComparison.OrdinalIgnoreCase);
 
+    public const string PendingFileName = "machine-pending.json";
+    private Dictionary<string, short>? _pending;
+    private string _pendingProfile = "";
+
+    /// <summary>
+    /// Words typed while the PLC was not connected, for the profile <paramref name="profileId"/>: written to the PLC when it
+    /// connects (kept across restarts). Another profile's are dropped.
+    /// </summary>
+    public IReadOnlyDictionary<string, short> Pending(string profileId)
+    {
+        lock (_gate)
+        {
+            LoadPending();
+            return _pendingProfile == profileId ? new Dictionary<string, short>(_pending!, StringComparer.Ordinal) : new Dictionary<string, short>();
+        }
+    }
+
+    public void AddPending(string profileId, IEnumerable<(string Device, short Value)> words)
+    {
+        lock (_gate)
+        {
+            LoadPending();
+            if (_pendingProfile != profileId)
+            {
+                _pending!.Clear();
+                _pendingProfile = profileId;
+            }
+
+            foreach (var (device, value) in words)
+            {
+                _pending![device.ToUpperInvariant()] = value;
+            }
+
+            SavePending();
+        }
+    }
+
+    /// <summary>Forgets the words written (those not typed again meanwhile).</summary>
+    public void ClearPending(string profileId, IEnumerable<(string Device, short Value)> written)
+    {
+        lock (_gate)
+        {
+            LoadPending();
+            if (_pendingProfile != profileId)
+            {
+                return;
+            }
+
+            foreach (var (device, value) in written)
+            {
+                if (_pending!.TryGetValue(device, out var now) && now == value)
+                {
+                    _pending.Remove(device);
+                }
+            }
+
+            SavePending();
+        }
+    }
+
+    private void LoadPending()
+    {
+        if (_pending is not null)
+        {
+            return;
+        }
+
+        _pending = new Dictionary<string, short>(StringComparer.Ordinal);
+        try
+        {
+            if (directory is not null && File.Exists(Path.Combine(directory, PendingFileName))
+                && System.Text.Json.JsonSerializer.Deserialize<PendingWords>(File.ReadAllText(Path.Combine(directory, PendingFileName))) is { Words: { } kept } file)
+            {
+                _pending = new Dictionary<string, short>(kept, StringComparer.Ordinal);
+                _pendingProfile = file.Profile ?? "";
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException)
+        {
+        }
+    }
+
+    private void SavePending()
+    {
+        if (directory is null)
+        {
+            return;
+        }
+
+        var path = Path.Combine(directory, PendingFileName);
+        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(temporary, System.Text.Json.JsonSerializer.Serialize(new PendingWords(_pendingProfile, _pending!)));
+            File.Move(temporary, path, overwrite: true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            try
+            {
+                File.Delete(temporary);
+            }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    private sealed record PendingWords(string? Profile, Dictionary<string, short> Words);
+
     /// <summary>The PLC's words of its last reading (kept across restarts), and when.</summary>
     public (IReadOnlyDictionary<string, short> Words, DateTimeOffset? At) LastPlc()
     {

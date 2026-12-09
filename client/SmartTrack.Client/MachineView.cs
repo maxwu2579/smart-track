@@ -484,11 +484,20 @@ public sealed class MachineView : UserControl
             _bar.Controls.Add(button);
         }
 
+        // SAVE TO RECIPE: every value on the page (the machine's, or the preset and the changes typed) into a recipe.
+        var saveRecipe = !Editing && RecipesKept ? BarButton("SAVE TO RECIPE", ButtonKind.Warn) : null;
+        if (saveRecipe is not null)
+        {
+            saveRecipe.Margin = new Padding(tabs ? PageKit.Px(this, 24) : 0, 0, 8, 8);
+            saveRecipe.Click += (_, _) => SaveToRecipe();
+            _bar.Controls.Add(saveRecipe);
+        }
+
         _levelButton = null;
         if (_access is not null)
         {
             _levelButton = BarButton(LevelText(), ButtonKind.Neutral);
-            _levelButton.Margin = new Padding(tabs ? PageKit.Px(this, 24) : 0, 0, 8, 8);
+            _levelButton.Margin = new Padding(tabs && saveRecipe is null ? PageKit.Px(this, 24) : 0, 0, 8, 8);
             _levelButton.Click += (_, _) => LevelClicked();
             _bar.Controls.Add(_levelButton);
         }
@@ -822,10 +831,23 @@ public sealed class MachineView : UserControl
                 }
                 else
                 {
-                    _renderers.Add(reading => box.Value = reading?.Of(item) is { } value ? kept ? RecipeText(value, reading, out _) : Plain(value) : "—");
-                    if (entry)
+                    _renderers.Add(reading =>
+                    {
+                        box.Value = reading?.Of(item) is { } value ? kept ? RecipeText(value, reading, out _) : Plain(value) : "—";
+                        box.Pending = item.Kind == MachineItemKind.Setting && IsPending(item);
+                    });
+                    if (item.Kind == MachineItemKind.Setting)
+                    {
+                        // Typed whatever the connection: without the PLC it is written as soon as it is connected.
+                        box.Ready = true;
+                    }
+                    else if (entry)
                     {
                         _boxes.Add(box);
+                    }
+
+                    if (entry)
+                    {
                         box.Click += async (_, _) =>
                         {
                             if (kept)
@@ -1790,7 +1812,8 @@ public sealed class MachineView : UserControl
             }
 
             // The list, the machine's recipe marked.
-            var loaded = MachineRecipes.NumberRow(_monitor.Profile) is { } row && reading?.Of(row)?.Number is { } number ? (int)Math.Round(number) : 0;
+            // Only a reading of the machine says which recipe it has (not the preset shown without it).
+            var loaded = MachineRecipes.NumberRow(_monitor.Profile) is { } row && _last?.Of(row)?.Number is { } number ? (int)Math.Round(number) : 0;
             var titles = _recipeList.Select(entry => entry.Number == loaded ? $"{entry.Title}   ◀ on the machine" : entry.Title).ToList();
             filling = true;
             try
@@ -1854,19 +1877,20 @@ public sealed class MachineView : UserControl
     // COPY PARAMETER: the machine's settings (and Setting 3) into the recipe shown, as the HMI.
     private void CopyParameter(MachineItem head)
     {
-        if (Selected is not { } recipe || !CanOperate())
+        if (Selected is not { } recipe)
         {
             return;
         }
 
-        if (_last is not { } reading || MachineRecipes.Current(_monitor.Profile, reading) is not { } values)
+        // The values shown on the page: the machine's, or (not connected) the preset with the changes typed.
+        var values = new Dictionary<string, double>(recipe.Values, StringComparer.Ordinal);
+        foreach (var (key, value) in ShownValues(out _))
         {
-            ShowResult(false, "The machine's values have not all been read yet. Try again in a moment.");
-            return;
+            values[key] = value;
         }
 
         if (!Require(head, $"Changing recipe {recipe.Title}")
-            || MessageBox.Show(this, $"Overwrite recipe {recipe.Title} with the machine's current settings and Setting 3?\n\nThe values kept in the "
+            || MessageBox.Show(this, $"Overwrite recipe {recipe.Title} with the values shown on the page?\n\nThe values kept in the "
                     + "recipe now are replaced. This cannot be undone.", "Copy parameter", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2) != DialogResult.Yes)
         {
@@ -1874,7 +1898,7 @@ public sealed class MachineView : UserControl
         }
 
         KeepRecipes([.. _recipeList.Select(entry => entry.Number == recipe.Number ? entry with { Values = new Dictionary<string, double>(values, StringComparer.Ordinal) } : entry)],
-            recipe.Number, $"The machine's settings were copied into recipe {recipe.Title}.", "RecipeCopied", recipe.Number.ToString(CultureInfo.InvariantCulture));
+            recipe.Number, $"The values on the page were copied into recipe {recipe.Title}.", "RecipeCopied", recipe.Number.ToString(CultureInfo.InvariantCulture));
     }
 
     private void NewRecipe(MachineItem head)
@@ -1983,8 +2007,7 @@ public sealed class MachineView : UserControl
     private string? Why() =>
         _sending ? "Another operation is still being sent. Try again in a moment."
         : !_monitor.Options.ControlEnabled ? "Operating the machine is off: turn on \"Allow operating the machine\" in Settings › Machine link."
-        : _last is null ? "Not connected to the machine: its values are changed once the page shows them. A recipe can be changed on the Recipe tab "
-                          + "now and sent with LOAD TO MAIN later." + (_error.Length > 0 ? " (" + _error + ")" : "")
+        : _last is null ? "Not connected to the machine: LOAD TO MAIN needs the PLC." + (_error.Length > 0 ? " (" + _error + ")" : "")
         : null;
 
     // Whether the machine can be changed now; when not, the status line says why (no window to close).
@@ -1999,21 +2022,16 @@ public sealed class MachineView : UserControl
         return true;
     }
 
-    // A box of the machine (or of Setting 3) typed in place: written when Enter is pressed.
+    // A yellow box typed in place, as on the HMI. Connected (and operating allowed): written to the machine when Enter
+    // is pressed. Not connected: kept, shown with an orange frame, and written as soon as the PLC is connected.
     private void Edit(MachineItem item, ValueBox box)
     {
-        var local = MachineMemory.Holds(item.Address);
-        if (!local && !CanOperate())
-        {
-            return;
-        }
-
         if (!Allowed(item))
         {
             return;
         }
 
-        var now = (_last ?? MemoryReading())?.Of(item)?.Number;
+        var now = Displayed()?.Of(item)?.Number;
         box.Edit(now?.ToString("F" + Math.Clamp(item.Decimals, 0, 6).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture) ?? "", async typed =>
         {
             if (Number(typed) is not { } value)
@@ -2028,19 +2046,230 @@ public sealed class MachineView : UserControl
                 return;
             }
 
-            await SendAsync(command, null);
+            if (MachineMemory.Holds(item.Address) || (_last is not null && _monitor.Options.ControlEnabled && !_sending))
+            {
+                await SendAsync(command, null);
+                return;
+            }
+
+            if (command.Writes.Any(write => MachineLock.Protected(write.Device)))
+            {
+                ShowResult(false, MachineLock.ProtectedProblem);
+                return;
+            }
+
+            _monitor.Memory.AddPending(_monitor.Profile.Id, command.Writes);
+            var when = _last is null ? "as soon as the PLC is connected" : "as soon as operating is allowed (Settings › Machine link)";
+            ShowResult(true, $"{item.Title} = {Plain(new MachineItemValue(item, value, null))}: written to the machine {when}.");
         });
     }
 
-    // While the PLC is not read: Setting 3 and the machine's numbers as last read (the HMI keeps showing its numbers too).
-    private MachineReading? MemoryReading()
+    // What the page shows. Connected: the machine. Not connected: the preset (the recipe the machine had, else the one
+    // chosen on the Recipe tab), Setting 3, and the numbers last read that no recipe keeps. Either way the changes typed
+    // and not yet written to the machine are shown instead of its values.
+    private MachineReading? Displayed()
     {
-        var (reading, at) = _monitor.ReadKnown();
-        _knownAt = at;
-        return reading.Values.Count > 0 ? reading : null;
+        var profile = _monitor.Profile;
+        _pendingNow = _monitor.Memory.Pending(profile.Id);
+        var basis = _last;
+        _knownAt = null;
+        _preset = null;
+        if (basis is null)
+        {
+            (basis, _knownAt) = _monitor.ReadKnown();
+            var number = MachineRecipes.NumberRow(profile) is { } row && basis.Of(row)?.Number is { } read ? (int?)(int)Math.Round(read) : null;
+            _preset = _recipeList.FirstOrDefault(recipe => recipe.Number == number) ?? Selected;
+        }
+
+        var values = new List<MachineItemValue>(profile.Items.Count);
+        foreach (var item in profile.Items)
+        {
+            var value = basis.Of(item);
+            if (item.Kind == MachineItemKind.Setting && !item.RecipeValue && !MachineMemory.Holds(item.Address))
+            {
+                if (PendingNumber(item) is { } typed)
+                {
+                    value = new MachineItemValue(item, typed, null);
+                }
+                else if (_preset is not null && item.InRecipe && _preset.Values.TryGetValue(MachineRecipes.Key(item), out var kept))
+                {
+                    value = new MachineItemValue(item, kept, null);
+                }
+            }
+            else if (value is null && _preset is not null && ReferenceEquals(item, MachineRecipes.NumberRow(profile)))
+            {
+                // The top bar: the preset's recipe.
+                value = new MachineItemValue(item, _preset.Number, null);
+            }
+
+            if (value is not null)
+            {
+                values.Add(value);
+            }
+        }
+
+        return values.Count == 0 ? null : new MachineReading(profile, values);
     }
 
+    private IReadOnlyDictionary<string, short> _pendingNow = new Dictionary<string, short>();
+    private MachineRecipeEntry? _preset;
     private DateTimeOffset? _knownAt;
+
+    // The value typed for a row and not yet written, or null.
+    private double? PendingNumber(MachineItem item)
+    {
+        if (_pendingNow.Count == 0)
+        {
+            return null;
+        }
+
+        var one = _monitor.Profile with { Items = [item] };
+        var words = one.Words();
+        return words.Count > 0 && words.All(_pendingNow.ContainsKey) ? MachineReading.Decode(one, _pendingNow).Values[0].Number : null;
+    }
+
+    private bool IsPending(MachineItem item) => PendingNumber(item) is not null;
+
+    private string OfflineNote()
+    {
+        var shown = _preset is { } preset ? $"The yellow boxes show the preset, recipe {preset.Title}"
+            : _knownAt is { } at ? $"The numbers shown are those last read, {at.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}"
+            : "No values yet";
+        var waiting = _monitor.Profile.Items.Where(item => item.Kind == MachineItemKind.Setting && IsPending(item))
+            .Select(MachineRecipes.Key).Distinct(StringComparer.Ordinal).Count();
+        return waiting > 0
+            ? $"{shown}; {(waiting == 1 ? "1 change (orange frame) is" : $"{waiting} changes (orange frame) are")} written to the machine as soon as the PLC is connected."
+            : $"{shown}. Change any yellow box: it is written to the machine as soon as the PLC is connected.";
+    }
+
+    // The changes typed while not connected, written once the machine is read (as if typed now on the HMI).
+    private DateTimeOffset _flushWait;
+
+    private async Task FlushPendingAsync()
+    {
+        if (_sending || _last is null || !_monitor.Options.ControlEnabled || DateTimeOffset.UtcNow < _flushWait)
+        {
+            return;
+        }
+
+        var profile = _monitor.Profile;
+        var pending = _monitor.Memory.Pending(profile.Id);
+        if (pending.Count == 0)
+        {
+            return;
+        }
+
+        var writes = pending.Select(pair => (Device: pair.Key, Value: pair.Value)).ToList();
+        var names = profile.Items.Where(item => item.Kind == MachineItemKind.Setting && !item.RecipeValue
+                                                && (profile with { Items = [item] }).Words() is { Count: > 0 } words && words.All(pending.ContainsKey))
+            .DistinctBy(MachineRecipes.Key).Select(item => item.Name).ToList();
+        var command = new MachineCommand($"Changes made while not connected: {string.Join(", ", names)}", writes[0].Device, "set", null, null, writes,
+            words => writes.All(write => words.TryGetValue(write.Device, out var read) && read == write.Value), writes.Select(write => write.Device).ToList());
+        if (await SendAsync(command, null))
+        {
+            _monitor.Memory.ClearPending(profile.Id, writes);
+            ShowResult(true, $"Written to the machine: {string.Join(", ", names)} (changed while not connected).");
+        }
+        else
+        {
+            _flushWait = DateTimeOffset.UtcNow.AddSeconds(30);
+        }
+    }
+
+    // Every value on the page now, as a recipe keeps it; the count of the recipe's fields with no value shown.
+    private Dictionary<string, double> ShownValues(out int missing)
+    {
+        var reading = Displayed();
+        var values = new Dictionary<string, double>(StringComparer.Ordinal);
+        missing = 0;
+        foreach (var field in MachineRecipes.Fields(_monitor.Profile))
+        {
+            if (reading?.Of(field)?.Number is { } number)
+            {
+                values[MachineRecipes.Key(field)] = number;
+            }
+            else
+            {
+                missing++;
+            }
+        }
+
+        return values;
+    }
+
+    // SAVE TO RECIPE: the whole setting shown on the page into a recipe, a new one or one to overwrite.
+    private void SaveToRecipe()
+    {
+        if (_recipeStore is null || MachineRecipes.NumberRow(_monitor.Profile) is not { } head)
+        {
+            return;
+        }
+
+        var values = ShownValues(out var missing);
+        if (values.Count == 0)
+        {
+            ShowResult(false, "There are no values on the page yet to keep in a recipe.");
+            return;
+        }
+
+        var free = Enumerable.Range(MachineRecipes.MinNumber, MachineRecipes.MaxNumber).FirstOrDefault(number => _recipeList.All(recipe => recipe.Number != number));
+        var typed = NumberDialog.Ask(this, "Save to recipe",
+            $"Keep the {values.Count} values shown on the page in recipe number ({MachineRecipes.MinNumber} to {MachineRecipes.MaxNumber}). "
+            + $"A number in use overwrites that recipe; a new number makes a new recipe."
+            + (missing > 0 ? $"\n\n{missing} values have no number on the page yet: an existing recipe keeps its own for them." : ""),
+            (Selected?.Number ?? free).ToString(CultureInfo.InvariantCulture), "Next");
+        if (typed is null)
+        {
+            return;
+        }
+
+        if (!int.TryParse(typed.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var number) || MachineRecipes.NumberProblem(number) is not null)
+        {
+            ShowResult(false, $"\"{typed}\" is not a recipe number ({MachineRecipes.MinNumber} to {MachineRecipes.MaxNumber}).");
+            return;
+        }
+
+        if (_recipeList.FirstOrDefault(recipe => recipe.Number == number) is { } existing)
+        {
+            if (!Require(head, $"Changing recipe {existing.Title}")
+                || MessageBox.Show(this, $"Overwrite recipe {existing.Title} with the {values.Count} values shown on the page?", "Save to recipe",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            var merged = new Dictionary<string, double>(existing.Values, StringComparer.Ordinal);
+            foreach (var (key, value) in values)
+            {
+                merged[key] = value;
+            }
+
+            KeepRecipes([.. _recipeList.Select(entry => entry.Number == number ? entry with { Values = merged } : entry)], number,
+                $"Recipe {existing.Title} keeps the {values.Count} values shown on the page.", "RecipeSaved", number.ToString(CultureInfo.InvariantCulture));
+            return;
+        }
+
+        var name = NumberDialog.Ask(this, "Save to recipe", $"Name of the new recipe {number} (the product or the customer, at most {MachineRecipes.MaxNameLength} characters).",
+            "", "Create");
+        if (name is null)
+        {
+            return;
+        }
+
+        if (MachineRecipes.NameProblem(name) is { } problem)
+        {
+            ShowResult(false, problem);
+            return;
+        }
+
+        if (!Require(head, "Making a recipe"))
+        {
+            return;
+        }
+
+        KeepRecipes([.. _recipeList, new MachineRecipeEntry(number, name.Trim(), values)], number,
+            $"Recipe {number} · {name.Trim()} made with the {values.Count} values shown on the page.", "RecipeAdded", number.ToString(CultureInfo.InvariantCulture));
+    }
 
     // A recipe number for the machine's own recipes (a profile with the HMI): asked, confirmed, then loaded.
     private async Task ChangeAsync(MachineItem item)
@@ -2105,21 +2334,23 @@ public sealed class MachineView : UserControl
             : null);
     }
 
-    private async Task SendAsync(MachineCommand command, string? question)
+    // True when the machine took it.
+    private async Task<bool> SendAsync(MachineCommand command, string? question)
     {
         var local = command.PressDevice is null && command.Trigger is null && command.Writes.Count > 0
                     && command.Writes.All(write => MachineMemory.Holds(write.Device));
         if (_sending || (!_monitor.Options.ControlEnabled && !local) || _closing is not { } closing)
         {
-            return;
+            return false;
         }
 
         if (question is not null && MessageBox.Show(this, question, command.Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                 MessageBoxDefaultButton.Button2) != DialogResult.Yes)
         {
-            return;
+            return false;
         }
 
+        var ok = false;
         _sending = true;
         _result = "";
         Render();
@@ -2133,7 +2364,7 @@ public sealed class MachineView : UserControl
             }
 
             _result = result.Message;
-            _resultOk = result.Ok;
+            _resultOk = ok = result.Ok;
         }
         catch (ObjectDisposedException)
         {
@@ -2147,6 +2378,8 @@ public sealed class MachineView : UserControl
                 _ = RefreshAsync();
             }
         }
+
+        return ok;
     }
 
     private void ShowResult(bool ok, string text)
@@ -2194,6 +2427,7 @@ public sealed class MachineView : UserControl
             _last = reading;
             _error = "";
             Render();
+            _ = FlushPendingAsync();
             Set(_subtitle, $"{profile.Name} · {(_monitor.Options.ControlEnabled ? "operating allowed" : "view only")} · "
                 + $"{_monitor.Source} · updated {SiteTime.Text(DateTimeOffset.UtcNow, "HH:mm:ss")}");
         }
@@ -2236,8 +2470,8 @@ public sealed class MachineView : UserControl
 
         try
         {
-            // Not connected: Smart Track's own values (Setting 3) are still shown.
-            var reading = _last ?? MemoryReading();
+            // Not connected: the preset (the recipe) with the changes typed, and Setting 3; connected: the machine.
+            var reading = Displayed();
             foreach (var render in _renderers)
             {
                 render(reading);
@@ -2299,10 +2533,13 @@ public sealed class MachineView : UserControl
                   + "to rename, move or delete it. + ADD ROW, + TAB and + PANEL (a framed box in the tab shown) add. Nothing is sent to the PLC. SAVE keeps the changes, CANCEL drops them.",
                 _result.Length > 0 && !_resultOk ? Theme.BadText : Theme.InfoText);
         }
+        else if (_error.Length > 0 && _result.Length > 0)
+        {
+            Set(_status, _result + "  ·  NOT CONNECTED: " + _error, _resultOk ? Theme.WarnText : Theme.BadText);
+        }
         else if (_error.Length > 0)
         {
-            Set(_status, "NO CONNECTION — " + _error + (_knownAt is { } at
-                ? $" The numbers shown are those last read, {at.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}." : ""), Theme.BadText);
+            Set(_status, "NOT CONNECTED — " + _error + " " + OfflineNote(), Theme.BadText);
         }
         else if (_result.Length > 0)
         {
@@ -2529,7 +2766,7 @@ internal sealed class ValueBox : Control
         base.OnPaint(e);
         // As the HMI, whatever the connection: an entry keeps its thick frame and yellow digits, a value its blue ones.
         var live = _entry && _ready;
-        var border = _always && _hover ? Theme.Cyan : !_entry ? Theme.Line : live && (_hover || Focused) ? Theme.Cyan : Theme.Ink2;
+        var border = _always && _hover ? Theme.Cyan : !_entry ? Theme.Line : live && (_hover || Focused) ? Theme.Cyan : _pending ? Theme.Hex(0xF97316) : Theme.Ink2;
         var width = Math.Max(1, PageKit.Px(this, _entry ? 2 : 1));
         using (var pen = new Pen(border, width))
         {
@@ -2547,8 +2784,24 @@ internal sealed class ValueBox : Control
     private static readonly Color EntryInk = Theme.Hex(0xFDE68A);
 
     private TextBox? _editor;
+    private bool _pending;
 
     public bool Editing => _editor is not null;
+
+    /// <summary>Typed while not connected, not yet written to the machine: an orange frame.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool Pending
+    {
+        get => _pending;
+        set
+        {
+            if (_pending != value)
+            {
+                _pending = value;
+                Invalidate();
+            }
+        }
+    }
 
     /// <summary>
     /// Typing in the box itself, like the HMI's keypad over its entry: Enter keeps the number (<paramref name="commit"/>),

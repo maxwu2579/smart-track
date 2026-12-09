@@ -990,8 +990,10 @@ public static class BuiltInProfiles
         if (!hmi)
         {
             items.RemoveAll(item => item.Address is "D251");
-            var recipeFields = RecipeFields;
-            items = items.Select(item => item.Kind == MachineItemKind.Setting && recipeFields.Contains(item.Address) ? item with { InRecipe = true } : item)
+            // Every yellow box of the machine is kept in a recipe (the whole setting of the machine), not only the HMI's
+            // two recipe screens.
+            items = items.Select(item => item.Kind == MachineItemKind.Setting && MachineAddress.Parse(item.Address) is { } address
+                                         && !MachineLock.Protected(address.WordName) ? item with { InRecipe = true } : item)
                 .ToList();
             const string mechanical = "Setting 3" + sep + "Mechanical settings";
             var setting3 = (from column in Enumerable.Range(0, 5)
@@ -1000,7 +1002,10 @@ public static class BuiltInProfiles
                                 with { Minimum = -9999, Maximum = 9999, InRecipe = true, Level = 3 }).ToList();
             const string page1 = "Recipe" + sep + "Label dispenser";
             const string page2 = "Recipe" + sep + "Catcher device";
-            var live = items.Where(item => item.InRecipe).DistinctBy(item => item.Address).ToDictionary(item => item.Address, StringComparer.Ordinal);
+            var live = items.Concat(setting3).Where(item => item.InRecipe).DistinctBy(item => item.Address).ToDictionary(item => item.Address, StringComparer.Ordinal);
+            const string page3 = "Recipe" + sep + "Auto axis";
+            const string page4 = "Recipe" + sep + "System";
+            const string page5 = "Recipe" + sep + "Mechanical settings";
             MachineItem Kept(string group, string name, string address) =>
                 live[address] with { Group = group, Name = name, RecipeValue = true, InRecipe = false, Bar = MachineBarPlace.None, Trigger = "", Level = 3 };
             var recipe = new List<MachineItem>
@@ -1023,7 +1028,21 @@ public static class BuiltInProfiles
                 Kept(page2, "Weight offset", "D232"),
                 Kept(page2, "Weight detection time", "D238"),
                 Kept(page2, "Cylinder delay off", "D239"),
+                Kept(page3, "Appc vertical move speed", "D260"),
+                Kept(page3, "Appc horizontal move speed", "D270"),
+                Kept(page3, "Centering horizontal move speed", "D280"),
+                Kept(page3, "Appc vertical max move", "D200"),
+                Kept(page3, "Appc horizontal max move", "D202"),
+                Kept(page3, "Centering horizontal max move", "D204"),
+                Kept(page3, "Homing speed", "D266"),
+                Kept(page3, "Jog speed", "D268"),
+                Kept(page4, "Buzzer delay off", "D192"),
+                Kept(page4, "Gap detect alarm delay on", "D190"),
+                Kept(page4, "Camera delay off", "D355"),
+                Kept(page4, "Weight adjust", "D400"),
+                Kept(page4, "BTJD speed", "D221"),
             };
+            recipe.AddRange(setting3.Select(item => Kept(page5, item.Name, item.Address)));
             var after = items.FindLastIndex(item => MachineProfile.TabOf(item.Group) == "Setting 2") + 1;
             items.InsertRange(after, [.. setting3, .. recipe]);
         }
