@@ -199,7 +199,11 @@ public static class ServiceCollectionExtensions
             provider.GetRequiredService<AuditReporter>(),
             // Trigger mode: the bottle counter named in Settings › Machine link, read through its own MX Component control.
             () => provider.GetRequiredService<MachineMonitor>().Options,
-            new MxBottleCounterSource()));
+            new MxBottleCounterSource(),
+            // Trigger mode: one row of times per bottle, for measuring the line (no Barcode, no camera text).
+            new BottleTimingLog(
+                Path.Combine(provider.GetRequiredService<StateDirectoryLock>().Directory, "timing"),
+                provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<BottleTimingLog>>())));
         services.AddSingleton<ConfigurationEditor>();
         // Phase 1.1G-M2 operator fixed fields of the selected Factory.
         services.AddSingleton<FixedFieldEditor>();

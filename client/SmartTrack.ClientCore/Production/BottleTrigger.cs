@@ -187,7 +187,12 @@ public sealed class BottleCounter
 
 /// <summary>A bottle stopped under the camera (the counter went up by one) and a trigger is about to be sent.</summary>
 /// <param name="Counter">The bottle counter's word when this bottle was counted: its number for the PLC.</param>
-public sealed record BottleArrivedEvent(long Seq, DateTimeOffset At, long Timestamp, short Counter = 0) : CameraAdapterEvent(At);
+/// <param name="ReadMilliseconds">How long the counter read that saw this bottle took (for the timing record).</param>
+public sealed record BottleArrivedEvent(long Seq, DateTimeOffset At, long Timestamp, short Counter = 0, double ReadMilliseconds = 0)
+    : CameraAdapterEvent(At);
+
+/// <summary>The trigger of a bottle was handed to the Camera connection (for the timing record only).</summary>
+public sealed record BottleSentEvent(long Seq, long Timestamp, DateTimeOffset At) : CameraAdapterEvent(At);
 
 /// <summary>
 /// The bottle's answer is due: <see cref="Why"/> is <c>NONE</c> (no answer within the answer time) or <c>NOT_SENT</c>
@@ -224,9 +229,12 @@ public sealed class BottleTriggerLoop(
         while (!stop.IsCancellationRequested)
         {
             short value;
+            double readMs;
             try
             {
+                var started = time.GetTimestamp();
                 var words = await reader.ReadAsync([settings.CounterDevice], stop).ConfigureAwait(false);
+                readMs = time.GetElapsedTime(started).TotalMilliseconds;
                 value = words[settings.CounterDevice];
             }
             catch (MachineReadException exception)
@@ -261,7 +269,7 @@ public sealed class BottleTriggerLoop(
                             + "Check them by hand.", true, Now()));
                     }
 
-                    await TriggerAsync(++seq, value, stop).ConfigureAwait(false);
+                    await TriggerAsync(++seq, value, readMs, stop).ConfigureAwait(false);
                     break;
                 case CounterStepKind.Reset:
                     Post(new BottleCounterEvent(
@@ -274,10 +282,10 @@ public sealed class BottleTriggerLoop(
         }
     }
 
-    private async Task TriggerAsync(long seq, short counter, CancellationToken stop)
+    private async Task TriggerAsync(long seq, short counter, double readMs, CancellationToken stop)
     {
         // Announced before it is sent, so the answer can never arrive before the bottle is known.
-        Post(new BottleArrivedEvent(seq, Now(), time.GetTimestamp(), counter));
+        Post(new BottleArrivedEvent(seq, Now(), time.GetTimestamp(), counter, readMs));
         bool sent;
         try
         {
@@ -294,6 +302,8 @@ public sealed class BottleTriggerLoop(
             Post(new BottleAnswerDueEvent(seq, BottleAnswerDueEvent.NotSent, Now()));
             return;
         }
+
+        Post(new BottleSentEvent(seq, time.GetTimestamp(), Now()));
 
         _ = AnswerDueLaterAsync(seq, stop);
     }

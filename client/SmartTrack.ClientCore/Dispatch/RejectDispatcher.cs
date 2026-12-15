@@ -88,6 +88,9 @@ public sealed record DispatchOutcome(
 
     /// <summary>The Reject driver this outcome is about, as shown to the operator. Set by the dispatcher.</summary>
     public string Driver { get; init; } = "FakePLC";
+
+    /// <summary>When the driver call returned, on the process's monotonic clock (timing record); null when not called.</summary>
+    public long? DriverFinishedTimestamp { get; init; }
 }
 
 /// <summary>
@@ -205,6 +208,7 @@ public sealed class RejectDispatcher(
 
         DriverResult result;
         var invoked = false;
+        long? finished = null;
         if (deadline is { IsExpired: true } passed)
         {
             // Authorised, but the window passed while waiting for it: nothing is written.
@@ -230,6 +234,8 @@ public sealed class RejectDispatcher(
                     ex.GetType().Name, sourceEventId);
                 result = DriverResult.Uncertain;
             }
+
+            finished = _time.GetTimestamp();
         }
 
         var (status, report) = result switch
@@ -249,11 +255,13 @@ public sealed class RejectDispatcher(
         }
         catch (OperationCanceledException)
         {
-            return new(status, invoked, false, null, attemptId, "The outcome was not reported: the client is closing.");
+            return new(status, invoked, false, null, attemptId, "The outcome was not reported: the client is closing.")
+            { DriverFinishedTimestamp = finished };
         }
 
         return new(
             status, invoked, recorded.IsConfirmed, recorded.Value?.State, attemptId,
-            recorded.IsConfirmed ? "" : recorded.Message);
+            recorded.IsConfirmed ? "" : recorded.Message)
+        { DriverFinishedTimestamp = finished };
     }
 }

@@ -82,6 +82,9 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
     private readonly AuditReporter? _audit;
     private readonly Func<MachineOptions>? _machine;
     private readonly IBottleCounterSource? _counters;
+    private readonly BottleTimingLog? _timingLog;
+    private BottleTimingBook? _timing;
+    private int _timedSinceNote;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly CancellationTokenSource _exit = new();
     private SickCameraTcpAdapter? _adapter;
@@ -113,9 +116,10 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
         CameraSourceConfiguration configuration, ProductionConsole console, TimeProvider time,
         ILogger<CameraFeed> logger, ILogger<SickCameraTcpAdapter> adapterLogger, CameraLineLog? lineLog = null,
         AuditReporter? audit = null, Func<MachineOptions>? machine = null,
-        IBottleCounterSource? counters = null)
+        IBottleCounterSource? counters = null, BottleTimingLog? timing = null)
     {
         _configuration = configuration;
+        _timingLog = timing;
         _machine = machine;
         _counters = counters;
         _console = console;
@@ -387,6 +391,7 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
             {
                 _triggerNote = "";
                 _bottleNumberDevice = "";
+                _timing = null;
                 adapter.Start();
                 _pump = Task.Run(() => PumpAsync(adapter.Events, null, _exit.Token));
                 return;
@@ -396,6 +401,8 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
             _triggerNote = $" · one picture per bottle (counter {trigger.CounterDevice}"
                            + (trigger.NumberDevice.Length == 0 ? ")" : $", bottle number to {trigger.NumberDevice})");
             _bottleNumberDevice = trigger.NumberDevice;
+            _timing = new BottleTimingBook(_time);
+            _timedSinceNote = 0;
             var merged = Channel.CreateUnbounded<CameraAdapterEvent>(new UnboundedChannelOptions { SingleReader = true });
             var counter = _counters!.Open(machine!);
             _counter = counter;
@@ -519,7 +526,9 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
                         if (book.Answer(frame.Result.Frame!) is { } answered)
                         {
                             // The bottle's moment, not the answer's: the Reject time window runs from the bottle.
-                            await OnFrameAsync(frame with { Timestamp = answered.Timestamp, Bottle = Mark(answered) }, exit).ConfigureAwait(false);
+                            var result = await OnFrameAsync(
+                                frame with { Timestamp = answered.Timestamp, Bottle = Mark(answered) }, exit).ConfigureAwait(false);
+                            Timed(answered.Seq, frame.Timestamp, frame.Timestamp ?? _time.GetTimestamp(), "OK", result);
                         }
                         else
                         {
@@ -530,17 +539,23 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
                         break;
                     case BottleArrivedEvent bottle when book is not null:
                         book.Arrived(bottle);
+                        _timing?.Arrived(bottle);
+                        break;
+                    case BottleSentEvent sent:
+                        _timing?.Sent(sent);
                         break;
                     case BottleAnswerDueEvent due when book is not null:
                         // Null when the answer came in time: nothing more for that bottle.
                         if (book.Due(due) is { } unanswered)
                         {
+                            var madeAt = _time.GetTimestamp();
                             _logger.LogWarning("Bottle {Seq}: no Camera answer ({Why}); recorded as NO_READ.", due.Seq, due.Why);
-                            await OnFrameAsync(
+                            var result = await OnFrameAsync(
                                 new CameraFrameEvent(unanswered.NoRead, due.At)
                                 {
                                     Timestamp = unanswered.Bottle.Timestamp, Bottle = Mark(unanswered.Bottle),
                                 }, exit).ConfigureAwait(false);
+                            Timed(due.Seq, null, madeAt, due.Why, result);
                         }
 
                         break;
@@ -608,20 +623,41 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
     private RejectBottle? Mark(BottleArrivedEvent bottle) =>
         _bottleNumberDevice.Length == 0 ? null : new RejectBottle(_bottleNumberDevice, bottle.Counter);
 
-    private async Task OnFrameAsync(CameraFrameEvent frame, CancellationToken exit)
+    // Trigger mode: one timing row per bottle, and now and then the summary in the Camera status.
+    private void Timed(long seq, long? answeredAt, long handledFrom, string answer, ConsoleScanResult? result)
+    {
+        if (_timing?.Done(seq, answeredAt, handledFrom, answer, result) is not { } row)
+        {
+            return;
+        }
+
+        _timingLog?.Add(row);
+        if (++_timedSinceNote >= 20 || row.Seq == 1)
+        {
+            _timedSinceNote = 0;
+            var summary = _timing.Summary();
+            _logger.LogInformation("Bottle timing: {Summary}.", summary);
+            if (Status.State == CameraFeedState.Connected)
+            {
+                SetStatus(CameraFeedState.Connected, $"Camera {Endpoint}: CONNECTED{_triggerNote} · {summary}");
+            }
+        }
+    }
+
+    private async Task<ConsoleScanResult?> OnFrameAsync(CameraFrameEvent frame, CancellationToken exit)
     {
         var emission = _console.EmitCameraResult(frame.Result, frame.At, frame.Timestamp, frame.Bottle);
         if (emission is null)
         {
             FramesNotSubmitted++;
             _logger.LogInformation("A Camera frame was received while production was not running; it was not submitted.");
-            return;
+            return null;
         }
 
         if (emission.Fault is { } fault)
         {
             FaultReceived?.Invoke(this, fault);
-            return;
+            return null;
         }
 
         var scan = emission.Scan!;
@@ -629,6 +665,7 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
         // One at a time: the next frame waits, so results keep the Camera's order.
         var result = await _console.ProcessAsync(scan, exit).ConfigureAwait(false);
         ScanProcessed?.Invoke(this, result);
+        return result;
     }
 
     private void SetStatus(CameraFeedState state, string text)
@@ -655,6 +692,10 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
             _disposed = true;
             _exit.Cancel();
             await StopCoreAsync().ConfigureAwait(false);
+            if (_timingLog is not null)
+            {
+                await _timingLog.DisposeAsync().ConfigureAwait(false);
+            }
         }
         finally
         {

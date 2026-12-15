@@ -246,12 +246,14 @@ public class BottleTriggerTests
                     ConnectTimeoutSeconds = 2, ReconnectDelayMilliseconds = 100, MaxReconnectDelayMilliseconds = 400,
                 }),
                 Station.Console, TimeProvider.System, NullLogger<CameraFeed>.Instance, NullLogger<SickCameraTcpAdapter>.Instance,
-                machine: () => machine, counters: counters);
+                machine: () => machine, counters: counters, timing: Timing);
             Feed.ScanProcessed += (_, r) => { lock (_gate) { Processed.Add(r); } };
             Feed.FaultReceived += (_, f) => { lock (_gate) { Faults.Add(f); } };
         }
 
         public FakeSickCameraServer Server { get; } = new();
+        public BottleTimingLog Timing { get; } = new(
+            Path.Combine(Path.GetTempPath(), "stv2-timing-" + Guid.NewGuid().ToString("N")), NullLogger<BottleTimingLog>.Instance);
         public ConsoleBackend Backend { get; } = new();
         public Guid Product { get; }
         public Guid Batch { get; }
@@ -288,6 +290,10 @@ public class BottleTriggerTests
         {
             await Feed.DisposeAsync();
             Server.Dispose();
+            if (Directory.Exists(Timing.Directory))
+            {
+                Directory.Delete(Timing.Directory, recursive: true);
+            }
         }
     }
 
@@ -398,6 +404,25 @@ public class BottleTriggerTests
         Assert.Equal(new RejectBottle("D201", 1001), processed[0].Scan.Observation.Bottle);
         // Timing metadata: never sent to the backend.
         Assert.All(rig.Backend.To(HttpMethod.Post, "/scan-events"), request => Assert.DoesNotContain("D201", request.Json.GetRawText()));
+
+        // One timing row per bottle, numbers only: written when the feed closes at the latest.
+        Assert.Contains("ms from counter to Reject", rig.Feed.Status.Text);
+        await rig.Feed.DisposeAsync();
+        var lines = File.ReadAllLines(rig.Timing.PathFor(DateTimeOffset.UtcNow));
+        Assert.Equal(BottleTimingRow.Header, lines[0]);
+        var rows = lines.Skip(1).Select(line => line.Split(',')).ToList();
+        Assert.Equal(["1", "2", "3"], rows.Select(r => r[1]));
+        Assert.Equal(["1001", "1002", "1003"], rows.Select(r => r[2]));
+        Assert.Equal(["PASS", "RED", "NO_READ"], rows.Select(r => r[3]));
+        Assert.Equal(["OK", "OK", "NONE"], rows.Select(r => r[4]));
+        // The camera time exists for an answer, the Reject time for a written Reject; the total always.
+        Assert.Equal([true, true, false], rows.Select(r => r[6].Length > 0));
+        Assert.Equal([false, true, true], rows.Select(r => r[7].Length > 0));
+        Assert.All(rows, r => Assert.True(double.Parse(r[8], System.Globalization.CultureInfo.InvariantCulture) >= 0));
+        // The NO_READ waited for its answer time (300 ms) before it was decided.
+        Assert.True(double.Parse(rows[2][8], System.Globalization.CultureInfo.InvariantCulture) >= 290);
+        Assert.Equal(["NotRequired", "Dispatched", "Dispatched"], rows.Select(r => r[9]));
+        Assert.DoesNotContain(lines, line => line.Contains("PASS-417017", StringComparison.Ordinal) || line.Contains("SYN-RED", StringComparison.Ordinal));
     }
 
     [Fact]
