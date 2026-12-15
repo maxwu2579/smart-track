@@ -1,0 +1,84 @@
+# Smart Track USB 相机读码（vision）
+
+> 分支 `feature/usb-camera`，开发中，不是发布版本。SICK 完成版见标签 `v0.11.41-nl`。
+
+用普通 USB 相机（或工业相机）代替 SICK 智能相机：电脑拍照、读标签上的数字，结果按 **SICK 的格式**通过 TCP 发给 Smart Track。
+Smart Track 不用改：Settings › Camera 选 SICK TCP，地址 `127.0.0.1`，端口 `2111`。
+
+```
+相机 → 找二维码（只定位，不读内容）→ 按二维码把数字那一行切出来、转正 → OCR 读数字 → 检查 → TCP 发给 Smart Track
+```
+
+## 发给 Smart Track 的结果
+
+| 情况 | 发出的行 |
+|---|---|
+| 读到 | `OCR=417017;Score=99.75;Count=6;Img=12` |
+| 读不到（没找到二维码、没读到字、有非数字字符） | `OCR=;Score=0;Count=0;Img=12` |
+
+- 不猜：有一个字符不是数字就当读不到，不会发一个可能错的号码。
+- `Score` = 识别置信度 × 100。分数低但字符合法时照发，由 Smart Track 的 Minimum Score 判 LOW_SCORE。
+- `Count` = 位数，位数要求由 Smart Track 产品设置判断（COUNT_TOO_SHORT），号码可以不是 6 位。
+- `Img` = 图片编号；加 `--image-folder` 时，先发结果，再把图片存为 `usb_im_<编号>.jpg`（先写临时文件再改名，不会被读到一半），Smart Track 的图片配对（按编号；安装版启动器设为最多等 8 秒）直接可用。单独放进文件夹、没有同编号结果的图片不会显示。
+
+## 环境
+
+```powershell
+cd C:\Dev\SmartTrackV2\vision
+python -m venv --system-site-packages .venv
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.venv\Scripts\python.exe -m pytest
+```
+
+## 使用
+
+```powershell
+# 1. 教一次：样张里数字那一行的位置（x y 宽 高，像素），数字要是正的
+.venv\Scripts\python.exe -m smarttrack_vision teach 样张.jpg --box 448 925 170 53 --out layout.json
+#    检查 layout.preview.png 里切出来的是不是那一行数字
+
+# 2. 测照片：文件夹里的照片用正确号码命名（417017.jpg、417017_反光.jpg），出识别率和 bench_report.csv
+.venv\Scripts\python.exe -m smarttrack_vision bench 照片文件夹 --layout layout.json
+
+# 3. 当相机用：照片文件夹假装相机（每秒 3 张），或笔记本摄像头（只适合桌面测试）
+.venv\Scripts\python.exe -m smarttrack_vision serve --layout layout.json --folder 照片文件夹 --per-second 3 --repeat
+.venv\Scripts\python.exe -m smarttrack_vision serve --layout layout.json --webcam 0
+```
+
+相机固定、每张标签位置都一样时，`teach` 加 `--fixed`，直接按图片里的固定位置切，不找二维码。
+
+## 触发模式（产线用）：一个瓶子一个结果
+
+瓶子停在相机下时，PLC 给"到位"信号（一个 M 点）。Smart Track 本来就通过 MX Component 连着 PLC，由它看这个点，每来一个瓶子就在相机连接上发一行：
+
+```
+TRIGGER;Seq=<编号>
+```
+
+本程序**每一行触发只回一行结果**，带同一个 `Seq`：
+
+```
+OCR=417017;Score=99.75;Count=6;Img=12;Seq=57
+OCR=;Score=0;Count=0;Img=13;Seq=58        ← 没拍到、没有标签或读不出：读不到，要剔除
+```
+
+- 每个停下的瓶子都有一个结果，同一个瓶子不会读两次（不会变成 DUPLICATE）。
+- 拍照按时间选图：摄像头一直在出图，程序记住最近约 3 秒的图和到达时间，触发后用"触发时刻 + `--latency-ms`"之后到达的第一张。上一个瓶子还在识别时，下一个瓶子的图也不会拍晚。
+- 在 `--window-ms`（默认 150 毫秒）内没有图到达，就是读不到，不会拿瓶子已经开走时的图。
+- 本程序是 64 位 Python，电脑上的 MX Component 是 32 位，所以不直接读 PLC，由 Smart Track 转发触发。
+
+```bat
+:: 识别程序（触发模式）
+.venv\Scripts\python.exe -m smarttrack_vision serve --layout layout.json --webcam 0 --trigger command --latency-ms 60
+:: 测试：代替 Smart Track 每秒发 3 个触发，检查每个触发都有一个 Seq 对得上的回答
+.venv\Scripts\python.exe -m smarttrack_vision trigger --count 30 --per-second 3
+```
+
+`--latency-ms` 是摄像头从拍下到图片到达电脑的延迟，每个型号不同，要在贴标机上实测后设定。
+
+## 还没做
+
+- Smart Track 这边：看 PLC 到位信号、发 `TRIGGER;Seq=`、按 Seq 对结果；规定时间内没回答也当读不到。
+- 工业相机取图（硬件触发、短曝光）——选好相机后加一个取图来源，其他部分不变。
+- Smart Track 里的 USB Camera 选项、启动时自动带起本程序、打包。
+- NO_READ 改为剔除（后端判定规则）。
