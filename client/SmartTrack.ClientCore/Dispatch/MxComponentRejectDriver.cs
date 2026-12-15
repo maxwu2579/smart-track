@@ -66,7 +66,7 @@ public interface IMxComponentSessionFactory
 /// Closing the driver never closes a session a call is still using: that call
 /// closes it when it ends.
 /// </summary>
-public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
+public sealed partial class MxComponentRejectDriver : IRejectDriver, IDisposable
 {
     private const int SignalOn = 1;
 
@@ -198,8 +198,17 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
     /// device's own thread immediately before the vendor call. Once the vendor call has begun it cannot be stopped:
     /// an unclear outcome from then on is UNCERTAIN and latches the interlock.
     /// </summary>
+    public Task<DriverResult> SendRejectAsync(
+        Guid sourceEventId, Guid attemptId, RejectDeadline? deadline, CancellationToken cancellationToken) =>
+        SendRejectAsync(sourceEventId, attemptId, deadline, null, cancellationToken);
+
+    /// <summary>
+    /// As above; with a <paramref name="bottle"/> (trigger mode) its number is written to its D register first, on the
+    /// same station and under the same conditions. When that write is refused, fails or does not answer in time, the
+    /// Reject signal is NOT written (Failed): the PLC could not tell which bottle it is for. Nothing is retried.
+    /// </summary>
     public async Task<DriverResult> SendRejectAsync(
-        Guid sourceEventId, Guid attemptId, RejectDeadline? deadline, CancellationToken cancellationToken)
+        Guid sourceEventId, Guid attemptId, RejectDeadline? deadline, RejectBottle? bottle, CancellationToken cancellationToken)
     {
         if (_options.WriteBlockReason is { } blocked)
         {
@@ -279,6 +288,16 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
 
             // Set above (EnsureSessionAsync returned Ready) or kept from an earlier call; only this gate holder changes it.
             var current = _session!;
+            if (bottle is not null)
+            {
+                var (written, holdGate) = await WriteBottleNumberAsync(current, bottle, sourceEventId, deadline, cancellationToken).ConfigureAwait(false);
+                if (!written)
+                {
+                    keepGate = holdGate;
+                    return DriverResult.Failed;
+                }
+            }
+
             var ticket = new WriteTicket();
             bool MayStart() => ticket.TryStart(() =>
                 !_disposed && !_interlock.IsLatched && !(deadline?.IsExpired ?? false) && !cancellationToken.IsCancellationRequested);
@@ -376,6 +395,79 @@ public sealed class MxComponentRejectDriver : IRejectDriver, IDisposable
             }
         }
     }
+
+    /// <summary>
+    /// Writes the bottle's number before its Reject (under the gate, after the write-ahead record). Returns whether it
+    /// was acknowledged; when not, the in-flight record is ended (no Reject signal was written) and, when a call may
+    /// still be running, it keeps the gate (<c>HoldGate</c>) until that call ends and the session is reset.
+    /// </summary>
+    private async Task<(bool Written, bool HoldGate)> WriteBottleNumberAsync(
+        IMxComponentSession current, RejectBottle bottle, Guid sourceEventId, RejectDeadline? deadline, CancellationToken cancellationToken)
+    {
+        if (BottleNumberDevicePattern().IsMatch(bottle.Device) is false)
+        {
+            _interlock.EndWrite(sourceEventId);
+            _logger.LogError("Reject not written: the bottle number register is not a D register. SourceEventId={SourceEventId}", sourceEventId);
+            return (false, false);
+        }
+
+        var ticket = new WriteTicket();
+        bool MayStart() => ticket.TryStart(() =>
+            !_disposed && !_interlock.IsLatched && !(deadline?.IsExpired ?? false) && !cancellationToken.IsCancellationRequested);
+
+        Task<int> write;
+        lock (_lifecycle)
+        {
+            if (_disposed)
+            {
+                _interlock.EndWrite(sourceEventId);
+                _logger.LogWarning("Reject not written: the PLC driver was closed before the bottle number was written. SourceEventId={SourceEventId}",
+                    sourceEventId);
+                return (false, false);
+            }
+
+            write = Bounded(() => current.SetDeviceIfStillAllowed(bottle.Device, bottle.Number, MayStart));
+        }
+
+        if (!await CompletesAsync(write, cancellationToken).ConfigureAwait(false))
+        {
+            // Queued or running: either way no Reject signal follows. The gate is kept until the call has ended.
+            ticket.TryAbandon();
+            _logger.LogWarning("Reject not written: the bottle number {Number} to {Device} did not answer in time. SourceEventId={SourceEventId}",
+                bottle.Shown, bottle.Device, sourceEventId);
+            _ = write.ContinueWith(_ => { _interlock.EndWrite(sourceEventId); ResetSession(current); ReleaseGate(); }, TaskScheduler.Default);
+            return (false, true);
+        }
+
+        if (write.Exception?.InnerException is RejectWriteNotStartedException)
+        {
+            _interlock.EndWrite(sourceEventId);
+            _logger.LogWarning("Reject not written: refused just before the bottle number write (deadline, interlock, closing or"
+                + " cancellation). SourceEventId={SourceEventId}", sourceEventId);
+            return (false, false);
+        }
+
+        if (!write.IsCompletedSuccessfully || write.Result != 0)
+        {
+            var failure = write.IsCompletedSuccessfully
+                ? $"returned error code 0x{write.Result:X8}"
+                : $"raised {write.Exception?.InnerException?.GetType().Name}";
+            _interlock.EndWrite(sourceEventId);
+            _logger.LogWarning("Reject not written: the bottle number {Number} to {Device} {Failure}. SourceEventId={SourceEventId}",
+                bottle.Shown, bottle.Device, failure, sourceEventId);
+            _ = Task.Factory.StartNew(
+                () => { ResetSession(current); ReleaseGate(); },
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            return (false, true);
+        }
+
+        _logger.LogInformation("Bottle number {Number} written to {Device} before the Reject. SourceEventId={SourceEventId}",
+            bottle.Shown, bottle.Device, sourceEventId);
+        return (true, false);
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex("^D(0|[1-9][0-9]{0,4})$", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex BottleNumberDevicePattern();
 
     /// <summary>
     /// The "0" of a "10" signal: waits <paramref name="pulseMilliseconds"/> after an acknowledged 1, then writes 0 once on

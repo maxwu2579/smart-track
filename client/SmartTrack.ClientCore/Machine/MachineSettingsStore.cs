@@ -13,7 +13,8 @@ public sealed class MachineSettingsStore(string directory)
     public const int MaxLogicalStation = 1023;
 
     private sealed record Stored(int Format, string Source, int LogicalStationNumber, bool ControlEnabled = false, string? ProfileId = null,
-        bool RecipeFollowsProduct = false, string? RecipeDetail = null, string? BottleCounter = null, int? CameraAnswerMilliseconds = null);
+        bool RecipeFollowsProduct = false, string? RecipeDetail = null, string? BottleCounter = null, int? CameraAnswerMilliseconds = null,
+        string? BottleNumber = null);
 
     public string FilePath { get; } = Path.Combine(directory, FileName);
 
@@ -35,6 +36,7 @@ public sealed class MachineSettingsStore(string directory)
                     BottleCounter = stored.BottleCounter ?? "",
                     BottleCounterPollMilliseconds = startup.BottleCounterPollMilliseconds,
                     CameraAnswerMilliseconds = stored.CameraAnswerMilliseconds ?? startup.CameraAnswerMilliseconds,
+                    BottleNumber = stored.BottleNumber ?? "",
                 };
             }
         }
@@ -63,13 +65,19 @@ public sealed class MachineSettingsStore(string directory)
             return answer;
         }
 
+        if (Production.BottleTriggerSettings.NumberProblem(options.BottleCounter, options.BottleNumber) is { } number)
+        {
+            return number;
+        }
+
         var temporary = $"{FilePath}.{Guid.NewGuid():N}.tmp";
         try
         {
             Directory.CreateDirectory(directory);
             File.WriteAllText(temporary, JsonSerializer.Serialize(new Stored(1, options.Source, options.LogicalStationNumber, options.ControlEnabled, options.ProfileId,
                 options.RecipeFollowsProduct, options.RecipeDetail,
-                (options.BottleCounter ?? "").Trim().ToUpperInvariant(), options.CameraAnswerMilliseconds),
+                (options.BottleCounter ?? "").Trim().ToUpperInvariant(), options.CameraAnswerMilliseconds,
+                (options.BottleNumber ?? "").Trim().ToUpperInvariant()),
                 new JsonSerializerOptions { WriteIndented = true }));
             File.Move(temporary, FilePath, overwrite: true);
             return null;

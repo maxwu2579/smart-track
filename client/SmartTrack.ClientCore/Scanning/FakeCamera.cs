@@ -43,6 +43,12 @@ public sealed record ScanObservation(
     public long? CapturedTimestamp { get; init; }
 
     /// <summary>
+    /// Trigger mode with a bottle number register: which bottle this is, written to the PLC before its Reject. Timing
+    /// metadata like <see cref="CapturedTimestamp"/>: not sent to the backend, not part of the event's content.
+    /// </summary>
+    public Dispatch.RejectBottle? Bottle { get; init; }
+
+    /// <summary>
     /// The last 7 digits of the 20-digit carton barcode the Batch was selected with (Leschaco), or null. Scan-time
     /// context like the operator: stored with the History row, not part of the event's content.
     /// </summary>

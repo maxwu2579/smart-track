@@ -30,7 +30,8 @@ public sealed class DispatchAttemptGuard
 }
 
 /// <summary>When a scan was captured: the wall-clock time for the record and, when known, the monotonic stamp for timing.</summary>
-public readonly record struct ScanCapture(DateTimeOffset At, long? Timestamp);
+/// <param name="Bottle">Trigger mode: which bottle, written to the PLC before the Reject (null otherwise).</param>
+public readonly record struct ScanCapture(DateTimeOffset At, long? Timestamp, RejectBottle? Bottle = null);
 
 public enum DispatchStatus
 {
@@ -156,7 +157,7 @@ public sealed class RejectDispatcher(
             return new(status, false, false, null, attemptId, start.Message) { Driver = driver.DisplayName };
         }
 
-        return await HandleAuthorisationAsync(sourceEventId, attemptId, start.Value!, cancellationToken, deadline);
+        return await HandleAuthorisationAsync(sourceEventId, attemptId, start.Value!, cancellationToken, deadline, capture?.Bottle);
     }
 
     // The request's deadline on the monotonic clock, or null when the driver has no window or the capture has no
@@ -173,12 +174,12 @@ public sealed class RejectDispatcher(
     /// </summary>
     public async Task<DispatchOutcome> HandleAuthorisationAsync(
         Guid sourceEventId, Guid attemptId, DispatchStartResponse response, CancellationToken cancellationToken,
-        RejectDeadline? deadline = null) =>
-        (await HandleCoreAsync(sourceEventId, attemptId, response, deadline, cancellationToken)) with { Driver = driver.DisplayName };
+        RejectDeadline? deadline = null, RejectBottle? bottle = null) =>
+        (await HandleCoreAsync(sourceEventId, attemptId, response, deadline, bottle, cancellationToken)) with { Driver = driver.DisplayName };
 
     private async Task<DispatchOutcome> HandleCoreAsync(
         Guid sourceEventId, Guid attemptId, DispatchStartResponse response, RejectDeadline? deadline,
-        CancellationToken cancellationToken)
+        RejectBottle? bottle, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(response);
         var request = response.RejectRequest;
@@ -218,7 +219,7 @@ public sealed class RejectDispatcher(
             try
             {
                 // The deadline goes on to the device call itself.
-                result = await driver.SendRejectAsync(sourceEventId, attemptId, deadline, cancellationToken);
+                result = await driver.SendRejectAsync(sourceEventId, attemptId, deadline, bottle, cancellationToken);
             }
             catch (Exception ex)
             {

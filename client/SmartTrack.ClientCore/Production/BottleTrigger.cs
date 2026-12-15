@@ -25,7 +25,8 @@ namespace SmartTrack.ClientCore.Production;
 /// fault naming how many. A counter that goes back or jumps implausibly far was reset: a fault, and counting
 /// starts again from the new value.
 /// </summary>
-public sealed record BottleTriggerSettings(string CounterDevice, TimeSpan Poll, TimeSpan AnswerTimeout)
+/// <param name="NumberDevice">Where each rejected bottle's counter value is written before the Reject, or "" for none.</param>
+public sealed record BottleTriggerSettings(string CounterDevice, TimeSpan Poll, TimeSpan AnswerTimeout, string NumberDevice = "")
 {
     public const int DefaultPollMilliseconds = 10;
     public const int DefaultAnswerMilliseconds = 500;
@@ -61,9 +62,43 @@ public sealed record BottleTriggerSettings(string CounterDevice, TimeSpan Poll, 
             return null;
         }
 
+        if (NumberProblem(options.BottleCounter, options.BottleNumber) is { } number)
+        {
+            problem = number;
+            return null;
+        }
+
         return new(options.BottleCounter.Trim().ToUpperInvariant(),
             TimeSpan.FromMilliseconds(Math.Clamp(options.BottleCounterPollMilliseconds, 1, 1000)),
-            TimeSpan.FromMilliseconds(options.CameraAnswerMilliseconds));
+            TimeSpan.FromMilliseconds(options.CameraAnswerMilliseconds),
+            (options.BottleNumber ?? "").Trim().ToUpperInvariant());
+    }
+
+    /// <summary>
+    /// Null for an empty bottle number register (off) or a D register other than the counter; otherwise why not. It is
+    /// only used with a bottle counter.
+    /// </summary>
+    public static string? NumberProblem(string? counter, string? number)
+    {
+        if (string.IsNullOrWhiteSpace(number))
+        {
+            return null;
+        }
+
+        var device = number.Trim().ToUpperInvariant();
+        if (MachineAddress.Parse(device) is not { Device: "D", Bit: null })
+        {
+            return "The bottle number register must be a D register, for example D201 (or empty to write only the Reject signal).";
+        }
+
+        if (string.IsNullOrWhiteSpace(counter))
+        {
+            return "The bottle number register needs a bottle counter: set the counter too, or clear the number register.";
+        }
+
+        return string.Equals(device, counter.Trim().ToUpperInvariant(), StringComparison.Ordinal)
+            ? "The bottle number register must not be the bottle counter itself: Smart Track would overwrite the PLC's count."
+            : null;
     }
 
     /// <summary>Null for an empty counter (off) or a D register such as D200; otherwise why not.</summary>
@@ -151,7 +186,8 @@ public sealed class BottleCounter
 }
 
 /// <summary>A bottle stopped under the camera (the counter went up by one) and a trigger is about to be sent.</summary>
-public sealed record BottleArrivedEvent(long Seq, DateTimeOffset At, long Timestamp) : CameraAdapterEvent(At);
+/// <param name="Counter">The bottle counter's word when this bottle was counted: its number for the PLC.</param>
+public sealed record BottleArrivedEvent(long Seq, DateTimeOffset At, long Timestamp, short Counter = 0) : CameraAdapterEvent(At);
 
 /// <summary>
 /// The bottle's answer is due: <see cref="Why"/> is <c>NONE</c> (no answer within the answer time) or <c>NOT_SENT</c>
@@ -225,7 +261,7 @@ public sealed class BottleTriggerLoop(
                             + "Check them by hand.", true, Now()));
                     }
 
-                    await TriggerAsync(++seq, stop).ConfigureAwait(false);
+                    await TriggerAsync(++seq, value, stop).ConfigureAwait(false);
                     break;
                 case CounterStepKind.Reset:
                     Post(new BottleCounterEvent(
@@ -238,10 +274,10 @@ public sealed class BottleTriggerLoop(
         }
     }
 
-    private async Task TriggerAsync(long seq, CancellationToken stop)
+    private async Task TriggerAsync(long seq, short counter, CancellationToken stop)
     {
         // Announced before it is sent, so the answer can never arrive before the bottle is known.
-        Post(new BottleArrivedEvent(seq, Now(), time.GetTimestamp()));
+        Post(new BottleArrivedEvent(seq, Now(), time.GetTimestamp(), counter));
         bool sent;
         try
         {

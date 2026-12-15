@@ -240,6 +240,60 @@ public class PlcRejectDriverTests
     }
 
     [Fact]
+    public async Task A_bottle_number_is_written_just_before_the_reject_and_without_a_bottle_only_the_reject_is()
+    {
+        var factory = new RecordingMxFactory();
+        using var driver = Driver(factory, Real("M420"));
+
+        Assert.Equal(DriverResult.Acknowledged,
+            await driver.SendRejectAsync(Guid.NewGuid(), Guid.NewGuid(), null, new RejectBottle("D201", 1001), None));
+        // The counter word goes back unchanged, also above 32767 (written as the same 16 bits).
+        Assert.Equal(DriverResult.Acknowledged,
+            await driver.SendRejectAsync(Guid.NewGuid(), Guid.NewGuid(), null, new RejectBottle("D201", unchecked((short)40000)), None));
+        Assert.Equal(DriverResult.Acknowledged, await driver.SendRejectAsync(Guid.NewGuid(), Guid.NewGuid(), null, null, None));
+
+        Assert.Equal(
+            ["Open", "SetDevice D201=1001", "SetDevice M420=1", "SetDevice D201=-25536", "SetDevice M420=1", "SetDevice M420=1"],
+            Assert.Single(factory.Sessions).Calls);
+        Assert.Equal("40000", new RejectBottle("D201", unchecked((short)40000)).Shown);
+    }
+
+    [Fact]
+    public async Task A_bottle_number_that_cannot_be_written_means_no_reject_and_no_latch()
+    {
+        var calls = 0;
+        var factory = new RecordingMxFactory(() => new RecordingMxSession
+        {
+            SetResult = (device, _) => device == "D201" && ++calls switch { 1 => true, 2 => throw new COMException("synthetic"), _ => false }
+                ? 0x01800001
+                : 0,
+        });
+        using var driver = Driver(factory, Real("M420"));
+        var bottle = new RejectBottle("D201", 7);
+
+        // An error code, then an exception: the Reject signal is not written either time (the PLC could not tell which bottle).
+        Assert.Equal(DriverResult.Failed, await driver.SendRejectAsync(Guid.NewGuid(), Guid.NewGuid(), null, bottle, None));
+        Assert.Equal(DriverResult.Failed, await driver.SendRejectAsync(Guid.NewGuid(), Guid.NewGuid(), null, bottle, None));
+        Assert.DoesNotContain(factory.AllCalls, call => call.StartsWith("SetDevice M420", StringComparison.Ordinal));
+        // Nothing uncertain was written to the Reject signal: no interlock; the next bottle is written normally.
+        Assert.Equal(DriverResult.Acknowledged, await driver.SendRejectAsync(Guid.NewGuid(), Guid.NewGuid(), null, bottle, None));
+        Assert.Equal(["SetDevice D201=7", "SetDevice M420=1"], factory.AllCalls.Where(c => c.StartsWith("SetDevice", StringComparison.Ordinal)).TakeLast(2));
+        // A failed number write closes the station; the next request opens it again.
+        Assert.Equal(3, factory.Sessions.Count);
+    }
+
+    [Fact]
+    public async Task A_bottle_number_register_that_is_not_a_d_register_is_never_written()
+    {
+        var factory = new RecordingMxFactory();
+        using var driver = Driver(factory, Real("M420"));
+
+        Assert.Equal(DriverResult.Failed,
+            await driver.SendRejectAsync(Guid.NewGuid(), Guid.NewGuid(), null, new RejectBottle("M420", 1), None));
+        Assert.Equal(0, factory.Writes);
+    }
+
+    [Fact]
     public async Task A_station_that_cannot_be_opened_is_a_known_failure_with_no_write()
     {
         var factory = new RecordingMxFactory(() => new RecordingMxSession { OpenResult = () => 0x01808001 });

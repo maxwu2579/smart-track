@@ -130,7 +130,7 @@ public sealed class ScanProcessor(
             else
             {
                 dispatch = await dispatcher.DispatchAsync(
-                    observation.SourceEventId, new ScanCapture(observation.CapturedAt, observation.CapturedTimestamp), cancellationToken);
+                    observation.SourceEventId, new ScanCapture(observation.CapturedAt, observation.CapturedTimestamp, observation.Bottle), cancellationToken);
             }
         }
 

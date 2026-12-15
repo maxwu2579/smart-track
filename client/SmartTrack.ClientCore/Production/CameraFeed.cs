@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SmartTrack.ClientCore.Api;
 using SmartTrack.ClientCore.Configuration;
+using SmartTrack.ClientCore.Dispatch;
 using SmartTrack.ClientCore.Machine;
 using SmartTrack.ClientCore.Scanning;
 
@@ -89,6 +90,9 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
     private CancellationTokenSource? _triggerStop;
     private IMachineWordReader? _counter;
     private string _triggerNote = "";
+
+    // Trigger mode: where each rejected bottle's number goes before its Reject ("" = none). Set before the pump starts.
+    private string _bottleNumberDevice = "";
     private CameraFeedStatus _status;
     private bool _disposed;
 
@@ -382,13 +386,16 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
             if (trigger is null)
             {
                 _triggerNote = "";
+                _bottleNumberDevice = "";
                 adapter.Start();
                 _pump = Task.Run(() => PumpAsync(adapter.Events, null, _exit.Token));
                 return;
             }
 
             // Trigger mode: the Camera's events and the bottle counter's, in one ordered stream.
-            _triggerNote = $" · one picture per bottle (counter {trigger.CounterDevice})";
+            _triggerNote = $" · one picture per bottle (counter {trigger.CounterDevice}"
+                           + (trigger.NumberDevice.Length == 0 ? ")" : $", bottle number to {trigger.NumberDevice})");
+            _bottleNumberDevice = trigger.NumberDevice;
             var merged = Channel.CreateUnbounded<CameraAdapterEvent>(new UnboundedChannelOptions { SingleReader = true });
             var counter = _counters!.Open(machine!);
             _counter = counter;
@@ -512,7 +519,7 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
                         if (book.Answer(frame.Result.Frame!) is { } answered)
                         {
                             // The bottle's moment, not the answer's: the Reject time window runs from the bottle.
-                            await OnFrameAsync(frame with { Timestamp = answered.Timestamp }, exit).ConfigureAwait(false);
+                            await OnFrameAsync(frame with { Timestamp = answered.Timestamp, Bottle = Mark(answered) }, exit).ConfigureAwait(false);
                         }
                         else
                         {
@@ -530,7 +537,10 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
                         {
                             _logger.LogWarning("Bottle {Seq}: no Camera answer ({Why}); recorded as NO_READ.", due.Seq, due.Why);
                             await OnFrameAsync(
-                                new CameraFrameEvent(unanswered.NoRead, due.At) { Timestamp = unanswered.Bottle.Timestamp }, exit).ConfigureAwait(false);
+                                new CameraFrameEvent(unanswered.NoRead, due.At)
+                                {
+                                    Timestamp = unanswered.Bottle.Timestamp, Bottle = Mark(unanswered.Bottle),
+                                }, exit).ConfigureAwait(false);
                         }
 
                         break;
@@ -594,9 +604,13 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
         FaultReceived?.Invoke(this, new InputFault(InputFaultKind.BottleTrigger, CameraEmissions.Microseconds(at), message));
     }
 
+    // The bottle's number for the PLC, when a number register is set.
+    private RejectBottle? Mark(BottleArrivedEvent bottle) =>
+        _bottleNumberDevice.Length == 0 ? null : new RejectBottle(_bottleNumberDevice, bottle.Counter);
+
     private async Task OnFrameAsync(CameraFrameEvent frame, CancellationToken exit)
     {
-        var emission = _console.EmitCameraResult(frame.Result, frame.At, frame.Timestamp);
+        var emission = _console.EmitCameraResult(frame.Result, frame.At, frame.Timestamp, frame.Bottle);
         if (emission is null)
         {
             FramesNotSubmitted++;

@@ -49,6 +49,9 @@ public sealed record CameraFrameEvent(CameraLineResult Result, DateTimeOffset At
     /// and the connection are unchanged.
     /// </summary>
     public long? Timestamp { get; init; }
+
+    /// <summary>Trigger mode: the bottle this answer belongs to, for the PLC (set by the Camera feed, never by the adapter).</summary>
+    public Dispatch.RejectBottle? Bottle { get; init; }
 }
 
 /// <summary>Where and how to connect. Built from validated <see cref="CameraOptions"/>.</summary>

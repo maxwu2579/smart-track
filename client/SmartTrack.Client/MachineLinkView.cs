@@ -48,6 +48,7 @@ public sealed class MachineLinkView : OperatorView
     private readonly TextBox _recipeDetail = NewBox();
     private readonly TextBox _bottleCounter = NewBox();
     private readonly TextBox _cameraAnswer = NewBox();
+    private readonly TextBox _bottleNumber = NewBox();
     private readonly TextBox _address = NewBox();
     private readonly TextBox _value = NewBox();
     private readonly Button _read = NewButton("Read");
@@ -103,8 +104,10 @@ public sealed class MachineLinkView : OperatorView
         link.Add(PageKit.Field("Recipe number detail", _recipeDetail));
         link.Add(PageKit.Field("Bottle counter for the camera (D register, empty = off)", _bottleCounter));
         link.Add(PageKit.Field("Camera answer time (ms)", _cameraAnswer));
+        link.Add(PageKit.Field("Bottle number for the Reject (D register, empty = off)", _bottleNumber));
         link.Add(PageKit.Note("With a bottle counter, the camera takes one picture for each bottle the PLC counts. "
-                              + "A bottle without an answer in time is a NO_READ and is rejected."));
+                              + "A bottle without an answer in time is a NO_READ and is rejected. With a bottle number "
+                              + "register, each Reject first writes the bottle's counter value there, so the PLC knows which bottle to reject."));
         link.Add(PageKit.Buttons(_test, _save)).WrapContents = false;
         link.Add(_result);
 
@@ -172,6 +175,7 @@ public sealed class MachineLinkView : OperatorView
         _station.TextChanged += (_, _) => UpdateActions();
         _bottleCounter.TextChanged += (_, _) => UpdateActions();
         _cameraAnswer.TextChanged += (_, _) => UpdateActions();
+        _bottleNumber.TextChanged += (_, _) => UpdateActions();
         _profile.SelectedIndexChanged += (_, _) => UpdateActions();
         _address.TextChanged += (_, _) => UpdateActions();
         _test.Click += async (_, _) => await TestAsync();
@@ -311,6 +315,7 @@ public sealed class MachineLinkView : OperatorView
         _recipeDetail.Text = options.RecipeDetail;
         _bottleCounter.Text = options.BottleCounter;
         _cameraAnswer.Text = options.CameraAnswerMilliseconds.ToString(CultureInfo.InvariantCulture);
+        _bottleNumber.Text = options.BottleNumber;
         FillProfiles(_monitor.Profile.Id);
         RenderNow();
     }
@@ -374,6 +379,16 @@ public sealed class MachineLinkView : OperatorView
             return null;
         }
 
+        var number = _bottleNumber.Text.Trim().ToUpperInvariant();
+        if (BottleTriggerSettings.NumberProblem(counter, number) is { } numberProblem)
+        {
+            if (show)
+            {
+                Say(false, numberProblem);
+            }
+            return null;
+        }
+
         if (counter.Length > 0 && !mx)
         {
             if (show)
@@ -388,14 +403,14 @@ public sealed class MachineLinkView : OperatorView
             Source = source, LogicalStationNumber = station, RefreshMilliseconds = _monitor.Options.RefreshMilliseconds,
             ControlEnabled = _control.Checked, ProfileId = profile.Id, RecipeFollowsProduct = _recipeFollows.Checked, RecipeDetail = detail,
             BottleCounter = counter, BottleCounterPollMilliseconds = _monitor.Options.BottleCounterPollMilliseconds,
-            CameraAnswerMilliseconds = answer,
+            CameraAnswerMilliseconds = answer, BottleNumber = number,
         }, profile);
     }
 
     private void UpdateActions()
     {
         _station.Enabled = !_busy && _source.SelectedIndex == 1;
-        _source.Enabled = _profile.Enabled = _control.Enabled = _recipeFollows.Enabled = _bottleCounter.Enabled = _cameraAnswer.Enabled = !_busy;
+        _source.Enabled = _profile.Enabled = _control.Enabled = _recipeFollows.Enabled = _bottleCounter.Enabled = _cameraAnswer.Enabled = _bottleNumber.Enabled = !_busy;
         _recipeDetail.Enabled = !_busy && _recipeFollows.Checked;
         _test.Enabled = _save.Enabled = !_busy && Typed(show: false) is not null;
         var address = MachineAddress.Parse(_address.Text);
@@ -461,6 +476,7 @@ public sealed class MachineLinkView : OperatorView
         if (previous.RecipeDetail != options.RecipeDetail) fields.Add("RecipeDetail");
         if (previous.BottleCounter != options.BottleCounter) fields.Add("BottleCounter");
         if (previous.CameraAnswerMilliseconds != options.CameraAnswerMilliseconds) fields.Add("CameraAnswerMilliseconds");
+        if (previous.BottleNumber != options.BottleNumber) fields.Add("BottleNumber");
         if (fields.Count > 0 && _console?.Factory is { } factory)
         {
             _audit?.ReportSettingsChanged(factory.Id, "machine", fields);
@@ -474,7 +490,8 @@ public sealed class MachineLinkView : OperatorView
             : !options.ControlEnabled ? " Product changes load no recipe while operating is off."
             : $" Product changes offer the recipe in the product detail {options.RecipeDetail}.";
         var trigger = options.BottleCounter.Length == 0 ? ""
-            : $" The camera takes one picture per bottle of counter {options.BottleCounter} from the next production start.";
+            : $" The camera takes one picture per bottle of counter {options.BottleCounter} from the next production start"
+              + (options.BottleNumber.Length == 0 ? "." : $"; each Reject first writes the bottle's number to {options.BottleNumber}.");
         Say(true, $"Saved. {where} with \"{profile.Name}\"; {(options.ControlEnabled ? "its buttons can operate the machine." : "it only shows the machine.")}{recipe}{trigger}");
     }
 

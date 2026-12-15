@@ -35,6 +35,14 @@ public interface IRejectDriver
     Task<DriverResult> SendRejectAsync(Guid sourceEventId, Guid attemptId, RejectDeadline? deadline, CancellationToken cancellationToken) =>
         SendRejectAsync(sourceEventId, attemptId, cancellationToken);
 
+    /// <summary>
+    /// As above, for one bottle (trigger mode): a driver that can, writes the bottle's number first, and writes no
+    /// Reject when that number could not be written. A driver without a PLC ignores <paramref name="bottle"/>.
+    /// </summary>
+    Task<DriverResult> SendRejectAsync(
+        Guid sourceEventId, Guid attemptId, RejectDeadline? deadline, RejectBottle? bottle, CancellationToken cancellationToken) =>
+        SendRejectAsync(sourceEventId, attemptId, deadline, cancellationToken);
+
     /// <summary>How results of this driver are labelled for the operator (for example "FakePLC").</summary>
     string DisplayName => "Reject driver";
 
@@ -63,7 +71,7 @@ public enum FakePlcBehaviour
     Timeout,
 }
 
-public sealed record FakePlcCall(Guid SourceEventId, Guid AttemptId, FakePlcBehaviour Behaviour);
+public sealed record FakePlcCall(Guid SourceEventId, Guid AttemptId, FakePlcBehaviour Behaviour, RejectBottle? Bottle = null);
 
 /// <summary>
 /// A synthetic reject device, held in memory. It opens no connection, loads no
@@ -107,8 +115,13 @@ public sealed class FakePlc : IRejectDriver
         get { lock (_gate) { return _calls.ToArray(); } }
     }
 
+    public Task<DriverResult> SendRejectAsync(
+        Guid sourceEventId, Guid attemptId, CancellationToken cancellationToken) =>
+        SendRejectAsync(sourceEventId, attemptId, null, null, cancellationToken);
+
+    /// <summary>Records the bottle with the call; writes nothing anywhere.</summary>
     public async Task<DriverResult> SendRejectAsync(
-        Guid sourceEventId, Guid attemptId, CancellationToken cancellationToken)
+        Guid sourceEventId, Guid attemptId, RejectDeadline? deadline, RejectBottle? bottle, CancellationToken cancellationToken)
     {
         FakePlcBehaviour behaviour;
         TimeSpan delay;
@@ -117,7 +130,7 @@ public sealed class FakePlc : IRejectDriver
             behaviour = _behaviour;
             delay = _delay;
             // Counted on entry: a call that later times out or is cancelled was still made.
-            _calls.Add(new(sourceEventId, attemptId, behaviour));
+            _calls.Add(new(sourceEventId, attemptId, behaviour, bottle));
         }
 
         if (delay > TimeSpan.Zero)

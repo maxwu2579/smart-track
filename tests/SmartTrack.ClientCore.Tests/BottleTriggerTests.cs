@@ -78,6 +78,27 @@ public class BottleTriggerTests
         }
     }
 
+    [Theory]
+    [InlineData("D200", "", null)]
+    [InlineData("D200", "d201", null)]
+    [InlineData("D200", "M5", "D register")]
+    [InlineData("D200", "D201.1", "D register")]
+    [InlineData("", "D201", "needs a bottle counter")]
+    [InlineData("D200", "d200", "not be the bottle counter")]
+    public void The_bottle_number_register_is_a_d_register_other_than_the_counter_and_needs_one(string counter, string number, string? problem)
+    {
+        var found = BottleTriggerSettings.NumberProblem(counter, number);
+
+        if (problem is null)
+        {
+            Assert.Null(found);
+        }
+        else
+        {
+            Assert.Contains(problem, found);
+        }
+    }
+
     [Fact]
     public void No_counter_is_no_trigger_mode_and_a_counter_needs_mx_component()
     {
@@ -91,6 +112,13 @@ public class BottleTriggerTests
             new MachineOptions { Source = MachineOptions.MxComponent, BottleCounter = "d200", CameraAnswerMilliseconds = 400 }, out var none);
         Assert.Null(none);
         Assert.Equal(new BottleTriggerSettings("D200", TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(400)), settings);
+
+        var numbered = BottleTriggerSettings.From(
+            new MachineOptions { Source = MachineOptions.MxComponent, BottleCounter = "D200", BottleNumber = " d201 " }, out _);
+        Assert.Equal("D201", numbered!.NumberDevice);
+        Assert.Null(BottleTriggerSettings.From(
+            new MachineOptions { Source = MachineOptions.MxComponent, BottleCounter = "D200", BottleNumber = "D200" }, out var same));
+        Assert.Contains("not be the bottle counter", same);
     }
 
     [Fact]
@@ -103,15 +131,18 @@ public class BottleTriggerTests
             Assert.Null(store.Save(new MachineOptions
             {
                 Source = MachineOptions.MxComponent, LogicalStationNumber = 1, BottleCounter = "d200", CameraAnswerMilliseconds = 300,
+                BottleNumber = "d201",
             }));
             var loaded = store.Load(new MachineOptions());
-            Assert.Equal(("D200", 300), (loaded.BottleCounter, loaded.CameraAnswerMilliseconds));
+            Assert.Equal(("D200", 300, "D201"), (loaded.BottleCounter, loaded.CameraAnswerMilliseconds, loaded.BottleNumber));
+            Assert.NotNull(store.Save(new MachineOptions { Source = MachineOptions.MxComponent, BottleCounter = "D200", BottleNumber = "D200" }));
 
             Assert.NotNull(store.Save(new MachineOptions { Source = MachineOptions.MxComponent, BottleCounter = "M100" }));
             Assert.NotNull(store.Save(new MachineOptions { Source = MachineOptions.MxComponent, CameraAnswerMilliseconds = 5 }));
 
             File.WriteAllText(store.FilePath, """{"Format":1,"Source":"MxComponent","LogicalStationNumber":1}""");
-            Assert.Equal(("", 500), (store.Load(new MachineOptions()).BottleCounter, store.Load(new MachineOptions()).CameraAnswerMilliseconds));
+            Assert.Equal(("", 500, ""), (store.Load(new MachineOptions()).BottleCounter, store.Load(new MachineOptions()).CameraAnswerMilliseconds,
+                store.Load(new MachineOptions()).BottleNumber));
         }
         finally
         {
@@ -260,9 +291,10 @@ public class BottleTriggerTests
         }
     }
 
-    private static MachineOptions Machine(string counter = "D200", int answer = 400) => new()
+    private static MachineOptions Machine(string counter = "D200", int answer = 400, string number = "") => new()
     {
         Source = MachineOptions.MxComponent, LogicalStationNumber = 1, BottleCounter = counter, CameraAnswerMilliseconds = answer,
+        BottleNumber = number,
     };
 
     private static async Task WaitUntilAsync(Func<bool> condition, string what)
@@ -298,10 +330,10 @@ public class BottleTriggerTests
         }
     }
 
-    private static async Task<(Rig Rig, ScriptedCounter Counter, Socket Camera)> RunningAsync(int answer = 400)
+    private static async Task<(Rig Rig, ScriptedCounter Counter, Socket Camera)> RunningAsync(int answer = 400, string number = "")
     {
         var counter = new ScriptedCounter();
-        var rig = new Rig(Machine(answer: answer), counter);
+        var rig = new Rig(Machine(answer: answer, number: number), counter);
         Assert.True(await rig.StartProductionAsync());
         var camera = await rig.Server.AcceptAsync();
         await WaitUntilAsync(() => rig.Feed.Status.State == CameraFeedState.Connected, "connected");
@@ -334,6 +366,38 @@ public class BottleTriggerTests
         Assert.Empty(rig.Read(r => r.Faults.ToList()));
         // The bottle's moment is the scan's monotonic time (the Reject time window runs from it).
         Assert.All(processed, p => Assert.NotNull(p.Scan.Observation.CapturedTimestamp));
+        // Without a number register the Reject carries no bottle number.
+        Assert.Null(Assert.Single(rig.Station.Plc.Calls).Bottle);
+    }
+
+    [Fact]
+    public async Task With_a_number_register_each_reject_carries_its_bottles_counter_value()
+    {
+        var (rig, counter, camera) = await RunningAsync(answer: 300, number: "D201");
+        await using var _ = rig;
+        using var __ = camera;
+        Assert.Contains("bottle number to D201", rig.Feed.Status.Text);
+
+        // The counter starts at 1000: these bottles are 1001 (PASS), 1002 (RED) and 1003 (no answer: NO_READ).
+        counter.Add(1);
+        Assert.Equal("TRIGGER;Seq=1", await ReceiveLineAsync(camera));
+        await FakeSickCameraServer.SendAsync(camera, "OCR=PASS-417017;Score=99.7;Count=12;Seq=1\n");
+        counter.Add(1);
+        Assert.Equal("TRIGGER;Seq=2", await ReceiveLineAsync(camera));
+        counter.Add(1);
+        Assert.Equal("TRIGGER;Seq=3", await ReceiveLineAsync(camera));
+        // The RED answer comes after the next bottle was counted: it is still bottle 1002's.
+        await FakeSickCameraServer.SendAsync(camera, "OCR=SYN-RED;Score=10;Count=12;Seq=2\n");
+        await WaitUntilAsync(() => rig.Read(r => r.Processed.Count) == 3, "3 scans");
+
+        Assert.Equal(
+            [new RejectBottle("D201", 1002), new RejectBottle("D201", 1003)],
+            rig.Station.Plc.Calls.Select(call => call.Bottle));
+        var processed = rig.Read(r => r.Processed.ToList());
+        Assert.Equal([ScanStatus.Pass, ScanStatus.Red, ScanStatus.NoRead], processed.Select(p => p.Outcome.Status));
+        Assert.Equal(new RejectBottle("D201", 1001), processed[0].Scan.Observation.Bottle);
+        // Timing metadata: never sent to the backend.
+        Assert.All(rig.Backend.To(HttpMethod.Post, "/scan-events"), request => Assert.DoesNotContain("D201", request.Json.GetRawText()));
     }
 
     [Fact]

@@ -52,6 +52,12 @@ public sealed class MachineOptions
     /// <summary>How long a bottle waits for the Camera's answer before it is a NO_READ (and rejected).</summary>
     public int CameraAnswerMilliseconds { get; set; } = 500;
 
+    /// <summary>
+    /// Trigger mode: the D register (for example D201) that receives the bottle's counter value just before its Reject,
+    /// so the PLC knows which bottle to reject. Empty (default): only the Reject signal is written.
+    /// </summary>
+    public string BottleNumber { get; set; } = "";
+
     public bool UsesMxComponent => string.Equals(Source, MxComponent, StringComparison.OrdinalIgnoreCase);
 }
 

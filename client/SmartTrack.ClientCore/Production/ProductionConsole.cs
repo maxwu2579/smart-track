@@ -919,7 +919,8 @@ public sealed class ProductionConsole
     /// The frame's receipt on the monotonic clock, as stamped by the adapter; null when unknown (then the scan has
     /// no monotonic capture stamp, and a Reject driver with a time window is never called for it).
     /// </param>
-    public ConsoleEmission? EmitCameraResult(CameraLineResult result, DateTimeOffset receivedAt, long? receivedTimestamp = null)
+    public ConsoleEmission? EmitCameraResult(
+        CameraLineResult result, DateTimeOffset receivedAt, long? receivedTimestamp = null, Dispatch.RejectBottle? bottle = null)
     {
         ArgumentNullException.ThrowIfNull(result);
         ConsoleEmission emission;
@@ -940,7 +941,7 @@ public sealed class ProductionConsole
             }
             else
             {
-                emission = new(new(emitted.Observation! with { CartonExtra = CartonExtraLocked() }, _session, _product, _batch, _profile), null);
+                emission = new(new(emitted.Observation! with { CartonExtra = CartonExtraLocked(), Bottle = bottle }, _session, _product, _batch, _profile), null);
             }
         }
 
