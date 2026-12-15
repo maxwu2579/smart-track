@@ -78,8 +78,26 @@ OCR=;Score=0;Count=0;Img=13;Seq=58        ← 没拍到、没有标签或读不�
 
 `--latency-ms` 是摄像头从拍下到图片到达电脑的延迟，每个型号不同，要在贴标机上实测后设定。
 
+## 装在 Smart Track 里（自动启动）
+
+安装包里带着打包好的本程序（`vision\SmartTrack.Vision\SmartTrack.Vision.exe`，自带运行环境，不用另装 Python）。在 Smart Track 的 **Settings › Camera › USB camera reader (this PC)**：
+
+1. 勾选 "Start the USB camera reader with Smart Track"。
+2. 填摄像头编号（0 是 Windows 找到的第一个）、摄像头延迟（毫秒，等于 `--latency-ms`）。
+3. 选标签位置文件（用 `teach` 做的 layout.json）。
+4. 按 "Save and restart reader"。
+
+条件：上面 Camera result link 的 IP 要填 127.0.0.1（端口随意，例如 2111），Settings › Machine link 要填瓶子计数 D 点。条件不够时状态行会说明原因，程序不会启动。
+
+Smart Track 打开时就把本程序带起来；程序自己停了，Smart Track 会隔 1 秒到 30 秒重新启动它；Smart Track 关掉（包括异常退出）时它也一起结束。程序的输出在状态文件夹的 `logs\vision-reader.log`。设定了 Camera 的图片预览文件夹（按 Img 编号配对）时，照片也自动存进去。
+
+`SmartTrack.Vision.exe selfcheck` 只载入识别模型一次，用来检查安装是否完整。
+
+## 计时记录
+
+触发模式下，每个瓶子在状态文件夹的 `timing\bottle-timing-年月日.csv` 记一行（Excel 可开）：编号、计数值、结果、相机有没有回答、读计数用时、相机回答用时、从结果到写完剔除用时、从计数到写完剔除的总时间。只有数字，没有条码。Camera 状态行也会显示最近 100 个瓶子的总时间中位数和最慢值。
+
 ## 还没做
 
 - 工业相机取图（硬件触发、短曝光）——选好相机后加一个取图来源，其他部分不变。
-- Smart Track 启动时自动带起本程序、打包。
-- 在贴标机上实测：读一次计数要几毫秒、摄像头延迟（`--latency-ms`）、从计数到剔除的总时间。
+- 在贴标机上实测：读一次计数要几毫秒、摄像头延迟（`--latency-ms`）、从计数到剔除的总时间（看计时记录）。

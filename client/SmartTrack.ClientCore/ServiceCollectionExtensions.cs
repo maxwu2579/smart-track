@@ -204,6 +204,20 @@ public static class ServiceCollectionExtensions
             new BottleTimingLog(
                 Path.Combine(provider.GetRequiredService<StateDirectoryLock>().Directory, "timing"),
                 provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<BottleTimingLog>>())));
+        // The USB camera reader (vision) on this PC: started with Smart Track when switched on in Settings › Camera.
+        services.AddSingleton(provider => new VisionReaderStore(provider.GetRequiredService<StateDirectoryLock>().Directory));
+        services.AddSingleton(provider => new VisionReaderHost(
+            VisionReaderHost.InstalledProgram,
+            provider.GetRequiredService<VisionReaderStore>(),
+            () =>
+            {
+                var camera = provider.GetRequiredService<CameraSourceConfiguration>().Resolve();
+                camera.ImagePreview = provider.GetRequiredService<IOptions<CameraOptions>>().Value.ImagePreview;
+                return camera;
+            },
+            () => provider.GetRequiredService<MachineMonitor>().Options,
+            Path.Combine(provider.GetRequiredService<StateDirectoryLock>().Directory, "logs"),
+            provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<VisionReaderHost>>()));
         services.AddSingleton<ConfigurationEditor>();
         // Phase 1.1G-M2 operator fixed fields of the selected Factory.
         services.AddSingleton<FixedFieldEditor>();

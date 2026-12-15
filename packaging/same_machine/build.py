@@ -5,6 +5,9 @@
 The build Python must have backend/requirements.txt and PyInstaller installed, and the
 same minor version as the frozen backend (the migrations are shipped as .pyc only).
 
+The USB camera reader (vision) is frozen with the Python named by SMARTTRACK_VISION_PYTHON (default: the
+build Python), which must have vision/requirements.txt and PyInstaller installed.
+
 The package holds no source, symbols, developer settings, instance file, DPAPI file,
 password, station credential or data: every installation is set up on the customer's
 computer with Setup-SmartTrack.ps1.
@@ -62,6 +65,8 @@ def compile_migrations(target: Path) -> None:
 def scan(out: Path) -> None:
     """Refuses (never strips) anything that must not be delivered."""
     internal = out / "backend" / "SmartTrack.Backend" / "_internal"
+    # OpenCV's own loader reads these at start (third-party files from opencv-python, not Smart Track source).
+    opencv_loader = out / "vision" / "SmartTrack.Vision" / "_internal" / "cv2"
     forbidden_suffix = {".py", ".pyo", ".cs", ".csproj", ".sln", ".pdb", ".spec", ".env", ".dpapi", ".credential", ".mako"}
     forbidden_name = {".env", "instance.json", "appsettings.Development.json", "pgpass.conf", "alembic_version"}
     bad = []
@@ -69,6 +74,8 @@ def scan(out: Path) -> None:
         if not path.is_file():
             continue
         rel = path.relative_to(out)
+        if path.suffix.lower() == ".py" and opencv_loader in path.parents:
+            continue
         if path.suffix.lower() in forbidden_suffix or path.name in forbidden_name or ".git" in path.parts:
             bad.append(str(rel))
         elif path.suffix.lower() == ".pyc" and internal / "migrations" not in path.parents:
@@ -109,9 +116,26 @@ def main() -> None:
     if result.returncode:
         raise SystemExit("Frozen backend self-check failed: " + result.stderr[-2000:])
     check = json.loads(result.stdout)
-    if not check["frozen"] or check["migration_heads"] != ["0020"] or check["internal_fake_routes"] or check["database_configured"] \
+    if not check["frozen"] or check["migration_heads"] != ["0021"] or check["internal_fake_routes"] or check["database_configured"] \
             or len(check["station_routes"]) != 2:
         raise SystemExit(f"Frozen backend self-check failed: {check}")
+
+    # --- USB camera reader (vision, x64): started by the client when switched on in Settings > Camera ----------
+    vision_python = os.environ.get("SMARTTRACK_VISION_PYTHON") or sys.executable
+    run(vision_python, "-c", "import cv2, numpy, onnxruntime, rapidocr_onnxruntime, PyInstaller")
+    run(vision_python, "-m", "PyInstaller", "--noconfirm", "--onedir", "--console",
+        "--name", "SmartTrack.Vision", "--distpath", out / "vision",
+        "--workpath", work / "pyinstaller-vision", "--specpath", work,
+        "--paths", REPO / "vision",
+        # The OCR models and settings as data, its code compiled into the archive (no .py files shipped).
+        "--collect-data", "rapidocr_onnxruntime", "--collect-submodules", "rapidocr_onnxruntime",
+        "--collect-binaries", "onnxruntime",
+        "--exclude-module", "pytest", "--exclude-module", "tkinter",
+        HERE / "vision_entry.py")
+    result = subprocess.run([str(out / "vision/SmartTrack.Vision/SmartTrack.Vision.exe"), "selfcheck"],
+                            capture_output=True, text=True, timeout=120)
+    if result.returncode or "selfcheck ok" not in result.stdout:
+        raise SystemExit("Frozen USB camera reader self-check failed: " + (result.stderr or result.stdout)[-2000:])
 
     # --- client (x86, self-contained, Release) ------------------------------------------
     env = dict(os.environ, DOTNET_ROOT=str(REPO / ".dotnet"))
@@ -158,7 +182,7 @@ def main() -> None:
             "real_devices": "NOT ACCEPTED - SICK camera, Mitsubishi PLC / MX Component pending site acceptance",
             "release": "NOT A GO-LIVE RELEASE",
         },
-        "client_rid": "win-x86", "backend_arch": "win-x64",
+        "client_rid": "win-x86", "backend_arch": "win-x64", "vision_arch": "win-x64",
         "defaults": {
             "camera": "Fake", "plc": "Fake",
             "real_device_writes": "production startup supplies approval; saved mode and every other write gate still control device use",

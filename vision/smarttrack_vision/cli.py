@@ -200,6 +200,18 @@ def _check(args: argparse.Namespace) -> int:
     return 0
 
 
+def _selfcheck(args: argparse.Namespace) -> int:
+    """Loads the OCR engine and reads one blank image: proves a packaged reader has its models and libraries."""
+    import numpy as np
+    from rapidocr_onnxruntime import RapidOCR
+
+    import cv2
+
+    RapidOCR()(np.full((48, 160, 3), 255, dtype=np.uint8))
+    print(f"selfcheck ok (opencv {cv2.__version__})")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     parser = argparse.ArgumentParser(prog="smarttrack_vision", description="USB camera reader for Smart Track")
@@ -249,6 +261,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--layout", help="with a taught layout: also read labels held in front of the camera")
     p.add_argument("--seconds", type=float, default=10.0)
     p.set_defaults(run=_check)
+
+    p = sub.add_parser("selfcheck", help="load the OCR engine once (checks a packaged reader)")
+    p.set_defaults(run=_selfcheck)
 
     args = parser.parse_args(argv)
     return args.run(args)

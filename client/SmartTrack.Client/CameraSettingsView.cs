@@ -44,6 +44,21 @@ public sealed class CameraSettingsView : OperatorView
     private readonly Button _test = Command("Test connection", 200);
     private readonly Label _lock = Line("", bold: true);
     private readonly Label _result = Line("", bold: true);
+
+    // The USB camera reader on this PC (vision): started with Smart Track when switched on.
+    private readonly VisionReaderHost? _reader;
+    private readonly CheckBox _readerOn = new()
+    {
+        AutoSize = true, ForeColor = Theme.Ink, Font = Theme.Body(10.5f, FontStyle.Bold), Margin = new Padding(0, 6, 0, 2),
+        Text = "Start the USB camera reader with Smart Track", UseMnemonic = false,
+    };
+    private readonly TextBox _readerCamera = Box();
+    private readonly TextBox _readerLayout = Box();
+    private readonly TextBox _readerLatency = Box();
+    private readonly Button _readerBrowse = Command("Choose layout file", 200);
+    private readonly Button _readerSave = Command("Save and restart reader", 200);
+    private readonly Label _readerStatus = Line("", bold: true);
+    private readonly Label _readerResult = Line("");
     private bool _rendering;
     private bool _edited;
     private bool _testing;
@@ -51,9 +66,10 @@ public sealed class CameraSettingsView : OperatorView
 
     public CameraSettingsView(CameraFeed feed, ProductionConsole console, IOptions<CameraOptions>? cameraOptions = null,
         IOptions<ClientOptions>? clientOptions = null, Microsoft.Extensions.Logging.ILogger<CameraSettingsView>? logger = null,
-        CameraConnectionTester? connectionTester = null)
+        CameraConnectionTester? connectionTester = null, VisionReaderHost? reader = null)
     {
         _feed = feed;
+        _reader = reader;
         _connectionTester = connectionTester;
         _console = console;
         var liveState = clientOptions?.Value.StateDirectory;
@@ -89,6 +105,19 @@ public sealed class CameraSettingsView : OperatorView
             RenderNow();
         };
         _test.Click += async (_, _) => await TestConnectionAsync();
+        if (_reader is not null)
+        {
+            var saved = _reader.Store.Load();
+            _readerOn.Checked = saved.Enabled;
+            _readerCamera.Text = saved.Camera.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            _readerLayout.Text = saved.LayoutFile;
+            _readerLatency.Text = saved.LatencyMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            _readerStatus.Text = _reader.Status.Text;
+            _reader.StatusChanged += Reader_StatusChanged;
+            _readerBrowse.Click += (_, _) => ChooseLayout();
+            _readerSave.Click += async (_, _) => await SaveReaderAsync();
+        }
+
         _feed.StatusChanged += Feed_StatusChanged;
         _console.Changed += Console_Changed;
         RenderNow();
@@ -100,6 +129,66 @@ public sealed class CameraSettingsView : OperatorView
         _liveView.Dispose();
         _feed.StatusChanged -= Feed_StatusChanged;
         _console.Changed -= Console_Changed;
+        if (_reader is not null)
+        {
+            _reader.StatusChanged -= Reader_StatusChanged;
+        }
+    }
+
+    private void Reader_StatusChanged(object? sender, VisionReaderStatus status) => OnUi(() => _readerStatus.Text = status.Text);
+
+    private void ChooseLayout()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Label layout file (made with the reader's teach command)",
+            Filter = "Label layout (*.json)|*.json", CheckFileExists = true,
+        };
+        if (_readerLayout.Text.Trim() is { Length: > 0 } current && Path.GetDirectoryName(current) is { Length: > 0 } folder && Directory.Exists(folder))
+        {
+            dialog.InitialDirectory = folder;
+        }
+
+        if (dialog.ShowDialog(this) == DialogResult.OK)
+        {
+            _readerLayout.Text = dialog.FileName;
+        }
+    }
+
+    private async Task SaveReaderAsync()
+    {
+        if (_reader is null)
+        {
+            return;
+        }
+
+        var style = System.Globalization.NumberStyles.None;
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        if (!int.TryParse(_readerCamera.Text.Trim(), style, culture, out var camera)
+            || !int.TryParse(_readerLatency.Text.Trim(), style, culture, out var latency))
+        {
+            _readerResult.Text = "Camera number and camera delay are whole numbers.";
+            return;
+        }
+
+        var settings = new VisionReaderSettings(_readerOn.Checked, camera, _readerLayout.Text.Trim(), latency);
+        if (_reader.Store.Save(settings) is { } problem)
+        {
+            _readerResult.Text = "Not saved: " + problem;
+            return;
+        }
+
+        _readerSave.Enabled = false;
+        try
+        {
+            _readerResult.Text = settings.Enabled ? "Saved. Starting the reader..." : "Saved. The reader is stopped.";
+            await _reader.ApplyAsync();
+            _readerResult.Text = settings.Enabled ? "Saved." : "Saved. The reader is stopped.";
+        }
+        finally
+        {
+            _readerSave.Enabled = true;
+        }
     }
 
     private void Feed_StatusChanged(object? sender, CameraFeedStatus status) => OnUi(RenderNow);
@@ -319,6 +408,19 @@ public sealed class CameraSettingsView : OperatorView
         camera.Add(PageKit.Buttons(_save, _discard));
         camera.Add(PageKit.HideWhenEmpty(_result));
         camera.Add(_lock);
+        if (_reader is not null)
+        {
+            var reader = left.Add(new Section("USB camera reader (this PC)"));
+            reader.Add(PageKit.Note("For a USB camera instead of the SICK camera. Set the Camera IP address above to 127.0.0.1, "
+                                    + "and the bottle counter in Settings › Machine link: the reader takes one picture per bottle."));
+            reader.Add(_readerOn);
+            reader.Add(PageKit.Pair(PageKit.Field("Camera number (0 = first)", _readerCamera), PageKit.Field("Camera delay (ms)", _readerLatency)));
+            reader.Add(PageKit.Field("Label layout file", _readerLayout));
+            reader.Add(PageKit.Buttons(_readerBrowse, _readerSave));
+            reader.Add(_readerStatus);
+            reader.Add(PageKit.HideWhenEmpty(_readerResult));
+        }
+
         left.Finish();
 
         var right = new PageColumn();

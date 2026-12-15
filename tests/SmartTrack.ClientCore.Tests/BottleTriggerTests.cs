@@ -195,6 +195,15 @@ public class BottleTriggerTests
 
         public List<string> Devices { get; } = [];
 
+        // The loop keeps reading while a test looks: copy under the same lock.
+        public string[] DevicesRead()
+        {
+            lock (Devices)
+            {
+                return [.. Devices];
+            }
+        }
+
         public void Add(int bottles) => Interlocked.Add(ref _value, bottles);
 
         public string Source => "scripted";
@@ -343,7 +352,7 @@ public class BottleTriggerTests
         Assert.True(await rig.StartProductionAsync());
         var camera = await rig.Server.AcceptAsync();
         await WaitUntilAsync(() => rig.Feed.Status.State == CameraFeedState.Connected, "connected");
-        await WaitUntilAsync(() => counter.Devices.Count > 2, "the counter is being read");
+        await WaitUntilAsync(() => counter.DevicesRead().Length > 2, "the counter is being read");
         return (rig, counter, camera);
     }
 
@@ -354,7 +363,7 @@ public class BottleTriggerTests
         await using var _ = rig;
         using var __ = camera;
         Assert.Contains("one picture per bottle (counter D200)", rig.Feed.Status.Text);
-        Assert.All(counter.Devices, device => Assert.Equal("D200", device));
+        Assert.All(counter.DevicesRead(), device => Assert.Equal("D200", device));
 
         counter.Add(1);
         Assert.Equal("TRIGGER;Seq=1", await ReceiveLineAsync(camera));
@@ -509,7 +518,7 @@ public class BottleTriggerTests
         await using var rig = new Rig(Machine(answer: 5000), counter);
         rig.Server.Dispose(); // nothing listens: the trigger cannot be sent
         Assert.True(await rig.StartProductionAsync());
-        await WaitUntilAsync(() => counter.Devices.Count > 2, "the counter is being read");
+        await WaitUntilAsync(() => counter.DevicesRead().Length > 2, "the counter is being read");
 
         counter.Add(1);
         await WaitUntilAsync(() => rig.Read(r => r.Processed.Count) == 1, "the NO_READ");
@@ -540,7 +549,7 @@ public class BottleTriggerTests
         using var camera = await plain.Server.AcceptAsync();
         await FakeSickCameraServer.SendAsync(camera, "OCR=PASS-PLAIN;Score=90;Count=12\n");
         await WaitUntilAsync(() => plain.Read(r => r.Processed.Count) == 1, "a scan without trigger mode");
-        Assert.Empty(counter.Devices);
+        Assert.Empty(counter.DevicesRead());
         Assert.DoesNotContain("per bottle", plain.Feed.Status.Text);
     }
 }

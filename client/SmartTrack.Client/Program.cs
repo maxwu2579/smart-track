@@ -180,6 +180,8 @@ internal static class Program
                         }
                     };
                     machineLock.Start();
+                    // The USB camera reader, when switched on (Settings › Camera): ready before production starts.
+                    _ = host.Services.GetRequiredService<SmartTrack.ClientCore.Production.VisionReaderHost>().ApplyAsync();
                 };
                 Application.Run(mainForm);
             }
