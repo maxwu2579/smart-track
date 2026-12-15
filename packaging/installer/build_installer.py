@@ -49,10 +49,12 @@ def scan(app: Path) -> None:
             continue
         rel = path.relative_to(app)
         in_pg = rel.parts[0] == "pgsql"
+        # OpenCV's own loader files in the USB camera reader (third-party, read by cv2 at start; not Smart Track source).
+        opencv_loader = rel.parts[:4] == ("vision", "SmartTrack.Vision", "_internal", "cv2")
         if path.name in {"instance.json", "machine.json", "plc-settings.json", "plc-engineering.json", "station.credential",
                          ".env", "pgpass.conf", "appsettings.Development.json"} or path.suffix.lower() in {".dpapi", ".pdb", ".cs", ".csproj"}:
             bad.append(str(rel))
-        elif not in_pg and path.suffix.lower() == ".py":
+        elif not in_pg and not opencv_loader and path.suffix.lower() == ".py":
             bad.append(str(rel))
         elif not in_pg and path.suffix.lower() in {".json", ".txt", ".md", ".ps1", ".cmd", ".ini"}:
             text = path.read_text(encoding="utf-8", errors="replace")
