@@ -171,10 +171,10 @@ public class ConsoleFinalAcceptanceTests(BackendProcess backend, ITestOutputHelp
         // The earlier event keeps its decision and its profile version.
         Assert.Equal((ScanStatus.Pass, true), (replay.Status, replay.Response!.Replayed));
         Assert.Equal(pass.Outcome.Response!.ProfileVersionId, replay.Response.ProfileVersionId);
-        // Five RED events: five Reject Requests, five FakePLC calls, one each.
-        Assert.Equal(5, plcCalls);
-        Assert.Equal(5, station.Plc.Calls.Select(call => call.SourceEventId).Distinct().Count());
-        Assert.Equal((9, 9, 8, 5, 5), (counts["event_receipts"], counts["scan_decisions"], counts["scan_history"], counts["reject_requests"], counts["global_barcodes"]));
+        // Five RED events and a NO_READ: six Reject Requests, six FakePLC calls, one each.
+        Assert.Equal(6, plcCalls);
+        Assert.Equal(6, station.Plc.Calls.Select(call => call.SourceEventId).Distinct().Count());
+        Assert.Equal((9, 9, 8, 6, 5), (counts["event_receipts"], counts["scan_decisions"], counts["scan_history"], counts["reject_requests"], counts["global_barcodes"]));
         Assert.Equal(3, counts["batch_products"]);
         // The restarted client has no context, no lock, no session and made no call.
         Assert.False(restarted.Console.IsRunning || restarted.Console.IsBatchLocked);

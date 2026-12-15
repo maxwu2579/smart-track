@@ -143,10 +143,10 @@ def test_every_applicable_reason_is_kept_for_one_red_decision(
 def test_empty_read_is_no_read_and_exclusive(score: str, count: int) -> None:
     decision = decide(claim=EMPTY, score=score, count=count)
 
-    # Its Score and Count are not judged: no reason, so no Reject Request.
+    # Its Score and Count are not judged: no reason, but rejected all the same.
     assert decision.result is ScanResult.NO_READ
     assert decision.reasons == ()
-    assert not decision.needs_reject_request
+    assert decision.needs_reject_request
 
 
 def test_limits_are_the_ones_supplied_and_30_means_nothing() -> None:

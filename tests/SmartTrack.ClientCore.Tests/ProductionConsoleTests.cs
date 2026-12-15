@@ -314,7 +314,8 @@ public class ProductionConsoleTests
             (world.Wide, world.Batch1),
             (request.Json.GetProperty("product_id").GetGuid(), request.Json.GetProperty("batch_id").GetGuid())));
         Assert.Equal(DispatchStatus.Dispatched, red.Outcome.Dispatch.Status);
-        Assert.Equal(1, station.Plc.InvocationCount);
+        Assert.Equal(DispatchStatus.Dispatched, noRead.Outcome.Dispatch.Status); // a NO_READ is rejected too
+        Assert.Equal(2, station.Plc.InvocationCount);
         Assert.Equal(new ConsoleCounters(1, 1, 1, 0, 0), station.Console.Counters);
         Assert.All(new[] { pass, red, noRead }, result => Assert.False(result.FromEarlierSession));
     }

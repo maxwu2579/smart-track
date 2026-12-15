@@ -56,6 +56,9 @@ public enum InputFaultKind
 {
     Disconnected,
     MalformedMessage,
+
+    /// <summary>Trigger mode: bottles without a picture, a bottle counter problem, or an answer no bottle waits for.</summary>
+    BottleTrigger,
 }
 
 /// <summary>

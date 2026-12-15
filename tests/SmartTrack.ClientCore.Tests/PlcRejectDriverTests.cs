@@ -342,7 +342,7 @@ public class PlcRejectDriverTests
             })!;
 
     [Fact]
-    public async Task Pass_and_no_read_write_nothing_and_each_red_writes_the_signal_once()
+    public async Task Pass_writes_nothing_and_each_red_and_no_read_writes_the_signal_once()
     {
         var factory = new RecordingMxFactory();
         using var driver = Driver(factory, Real("M420"));
@@ -367,9 +367,9 @@ public class PlcRejectDriverTests
 
         Assert.Equal([ScanStatus.Pass, ScanStatus.NoRead, ScanStatus.Red, ScanStatus.Red], results.Select(r => r.Outcome.Status));
         Assert.Equal(
-            [DispatchStatus.NotRequired, DispatchStatus.NotRequired, DispatchStatus.Dispatched, DispatchStatus.Dispatched],
+            [DispatchStatus.NotRequired, DispatchStatus.Dispatched, DispatchStatus.Dispatched, DispatchStatus.Dispatched],
             results.Select(r => r.Outcome.Dispatch.Status));
-        Assert.Equal(2, factory.Writes);
+        Assert.Equal(3, factory.Writes);
         Assert.All(factory.AllCalls.Where(c => c.StartsWith("SetDevice", StringComparison.Ordinal)), c => Assert.Equal("SetDevice M420=1", c));
         Assert.Equal(0, station.Plc.InvocationCount); // the FakePLC was not used
     }

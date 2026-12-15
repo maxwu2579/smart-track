@@ -92,8 +92,8 @@ public class HistoryIntegrationTests(BackendProcess backend) : IAsyncLifetime
         Assert.Equal(RejectState.Dispatched, rows[1].RejectRequestState);
         Assert.Contains("not a confirmed physical rejection", HistoryPresentation.Cells(rows[1])[12]);
         Assert.Equal([HistoryPresentation.Missing, HistoryPresentation.Missing, "A"], rows[1].ColumnValues.Select(HistoryPresentation.Cell));
-        Assert.Equal((ScanResult.NoRead, "", (RejectState?)null), (rows[0].Result, rows[0].Barcode, rows[0].RejectRequestState));
-        Assert.Equal(1, station.Plc.InvocationCount);
+        Assert.Equal((ScanResult.NoRead, "", (RejectState?)RejectState.Dispatched), (rows[0].Result, rows[0].Barcode, rows[0].RejectRequestState));
+        Assert.Equal(2, station.Plc.InvocationCount); // the RED and the NO_READ
     }
 
     [PostgresFact]
@@ -391,8 +391,8 @@ public class HistoryIntegrationTests(BackendProcess backend) : IAsyncLifetime
             [RedReason.Duplicate, RedReason.LowScore, RedReason.CountTooShort],
             multipleRed.Outcome.Response!.Reasons);
         Assert.Equal(ScanStatus.NoRead, noRead.Outcome.Status);
-        Assert.Equal(DispatchStatus.NotRequired, noRead.Outcome.Dispatch.Status);
-        Assert.Equal(3, station.Plc.InvocationCount);
+        Assert.Equal(DispatchStatus.Dispatched, noRead.Outcome.Dispatch.Status); // a NO_READ is rejected
+        Assert.Equal(4, station.Plc.InvocationCount);
 
         // History OFF keeps the required decision/Reject/Barcode state, but no optional row.
         await backend.PutAsync($"{Fake}/history-setting", new { enabled = false });
@@ -404,24 +404,24 @@ public class HistoryIntegrationTests(BackendProcess backend) : IAsyncLifetime
         Assert.Equal("DISPATCHED", offReceipt.GetProperty("reject_request").GetProperty("state").GetString());
         Assert.Equal((5, 6, 6), (whileOff["scan_history"], whileOff["event_receipts"], whileOff["scan_decisions"]));
         Assert.Equal(4, whileOff["global_barcodes"]);
-        Assert.Equal(4, whileOff["reject_requests"]);
-        Assert.Equal(4, station.Plc.InvocationCount);
+        Assert.Equal(5, whileOff["reject_requests"]); // with the NO_READ's
+        Assert.Equal(5, station.Plc.InvocationCount);
 
         await backend.PutAsync($"{Fake}/history-setting", new { enabled = true });
         // History OFF did not release its global key; a new event is a separate DUPLICATE Reject.
         var duplicateAfterOff = await LineAsync(station, "OCR=SYN-M34-OFF;Score=90;Count=12");
         Assert.Equal([RedReason.Duplicate], duplicateAfterOff.Outcome.Response!.Reasons);
         Assert.Equal(DispatchStatus.Dispatched, duplicateAfterOff.Outcome.Dispatch.Status);
-        Assert.Equal(5, station.Plc.InvocationCount);
+        Assert.Equal(6, station.Plc.InvocationCount);
 
         // Replaying a completed RED is read-only and cannot call FakePLC or insert history again.
         var replay = await station.Processor.ProcessAsync(historyOffRed.Scan.Observation, None);
         Assert.True(replay.Response!.Replayed);
         Assert.Equal(DispatchStatus.NotDispatchedReplay, replay.Dispatch.Status);
-        Assert.Equal(5, station.Plc.InvocationCount);
+        Assert.Equal(6, station.Plc.InvocationCount);
 
         var counts = await backend.CountsAsync();
-        Assert.Equal((7, 7, 6, 5, 4), (
+        Assert.Equal((7, 7, 6, 6, 4), (
             counts["event_receipts"], counts["scan_decisions"], counts["scan_history"],
             counts["reject_requests"], counts["global_barcodes"]));
 

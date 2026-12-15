@@ -22,21 +22,32 @@ public class ScanProcessorTests
         return (outcome, ScanRow.From(outcome), station, handler);
     }
 
-    [Theory]
-    [InlineData("PASS", ScanStatus.Pass, ScanRowStatus.Pass)]
-    [InlineData("NO_READ", ScanStatus.NoRead, ScanRowStatus.NoRead)]
-    public async Task Pass_and_no_read_are_shown_as_the_backend_decided_and_dispatch_nothing(
-        string result, ScanStatus status, ScanRowStatus rowStatus)
+    [Fact]
+    public async Task Pass_is_shown_as_the_backend_decided_and_dispatches_nothing()
     {
-        var claim = result == "NO_READ" ? "NOT_APPLICABLE" : "FIRST_OCCURRENCE";
         var (outcome, row, station, handler) = await Run(
-            (request, _) => Response(HttpStatusCode.Created, Scan(request, result, claim: claim)));
+            (request, _) => Response(HttpStatusCode.Created, Scan(request, "PASS", claim: "FIRST_OCCURRENCE")));
 
-        Assert.Equal(status, outcome.Status);
-        Assert.Equal((rowStatus, result, "", ""), (row.Status, row.StatusText, row.Reasons, row.Dispatch));
+        Assert.Equal(ScanStatus.Pass, outcome.Status);
+        Assert.Equal((ScanRowStatus.Pass, "PASS", "", ""), (row.Status, row.StatusText, row.Reasons, row.Dispatch));
         Assert.Equal(DispatchStatus.NotRequired, outcome.Dispatch.Status);
         Assert.Equal(0, station.Plc.InvocationCount);
         Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task No_read_is_shown_as_the_backend_decided_and_its_reject_is_dispatched_once()
+    {
+        var backend = RedBackend();
+        var (outcome, row, station, _) = await Run((request, number) =>
+            request.Is(HttpMethod.Post, "/scan-events")
+                ? Response(HttpStatusCode.Created, Scan(request, "NO_READ", claim: "NOT_APPLICABLE", rejectState: "PENDING"))
+                : backend(request, number));
+
+        Assert.Equal(ScanStatus.NoRead, outcome.Status);
+        Assert.Equal((ScanRowStatus.NoRead, "NO_READ", ""), (row.Status, row.StatusText, row.Reasons));
+        Assert.Equal(DispatchStatus.Dispatched, outcome.Dispatch.Status);
+        Assert.Equal(1, station.Plc.InvocationCount);
     }
 
     [Theory]

@@ -1385,8 +1385,8 @@ public sealed class ProductionConsoleView : OperatorView
             ? row
             : AddResult(ScanRow.Submitting(result.Scan.Observation), "", Pending(result.Scan));
         ShowProcessed(item, result);
-        // The warnings change only with a RED or an unclear result; not re-read after every scan.
-        if (result.Outcome.Status is ScanStatus.Red or ScanStatus.Unconfirmed)
+        // The warnings change only with a Reject (RED, NO_READ) or an unclear result; not re-read after every scan.
+        if (result.Outcome.Status is ScanStatus.Red or ScanStatus.NoRead or ScanStatus.Unconfirmed)
         {
             _ = RefreshStatusAsync();
         }

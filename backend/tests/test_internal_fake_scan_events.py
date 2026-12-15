@@ -543,8 +543,8 @@ def test_new_event_is_201_and_a_replay_is_200(
     assert seen[0].captured_at == datetime(2026, 1, 2, 3, 4, 5, 123456, tzinfo=UTC)
 
 
-@pytest.mark.parametrize("result", [ScanResult.PASS, ScanResult.NO_READ])
-def test_pass_and_no_read_carry_no_reject_request(
+@pytest.mark.parametrize("result", [ScanResult.PASS])
+def test_pass_carries_no_reject_request(
     api: TestClient, monkeypatch: pytest.MonkeyPatch, result: ScanResult
 ) -> None:
     monkeypatch.setattr(

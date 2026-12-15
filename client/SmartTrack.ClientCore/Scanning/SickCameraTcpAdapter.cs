@@ -61,8 +61,10 @@ public sealed record SickCameraEndpoint(
 
 /// <summary>
 /// The real SICK InspectorP611 result stream (Phase 2, development). The Camera is
-/// the TCP server; this adapter is the TCP client. It only reads: it never sends
-/// a byte to the Camera (whether the Camera expects any reply is open, P-05).
+/// the TCP server; this adapter is the TCP client. It reads; the only bytes it
+/// ever sends are trigger lines (<see cref="SendLineAsync"/>), and only in trigger
+/// mode (a bottle counter is set, see BottleTriggerLoop): a SICK camera without it
+/// is never written to (whether the SICK Camera expects any reply is open, P-05).
 ///
 /// Bytes are split into frames and parsed by the same strict rules as the Fake
 /// Camera line (<see cref="CameraLineReader"/>, <see cref="CameraLineParser"/>):
@@ -91,7 +93,9 @@ public sealed class SickCameraTcpAdapter : IAsyncDisposable
         new BoundedChannelOptions(EventCapacity) { SingleWriter = true, FullMode = BoundedChannelFullMode.Wait });
     private readonly CancellationTokenSource _stop = new();
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _sendGate = new(1, 1);
     private Task? _loop;
+    private Socket? _connected;
     private volatile CameraConnectionState _state = CameraConnectionState.Stopped;
 
     internal SickCameraTcpAdapter(SickCameraEndpoint endpoint, TimeProvider time, ILogger logger, CameraLineLog? lineLog = null)
@@ -228,6 +232,7 @@ public sealed class SickCameraTcpAdapter : IAsyncDisposable
             return false;
         }
 
+        Volatile.Write(ref _connected, socket);
         await PublishStateAsync(CameraConnectionState.Connected, CameraConnectionReasons.Connected).ConfigureAwait(false);
         var reader = new CameraLineReader(_lineLog);
         var reason = CameraConnectionReasons.ConnectionLost;
@@ -260,6 +265,8 @@ public sealed class SickCameraTcpAdapter : IAsyncDisposable
             reason = stop.IsCancellationRequested ? CameraConnectionReasons.Stopped : CameraConnectionReasons.ConnectionLost;
         }
 
+        Volatile.Write(ref _connected, null);
+
         // A frame cut off by the end of the connection is a fault, never a scan.
         var closedAt = _time.GetUtcNow();
         if (reader.Close(closedAt) is { } unfinished)
@@ -273,6 +280,65 @@ public sealed class SickCameraTcpAdapter : IAsyncDisposable
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Sends one line (a trigger) to the Camera, LF-terminated. False when not connected or the send failed or took
+    /// longer than <paramref name="timeout"/>; the connection itself is left to the reading loop. Printable ASCII only.
+    /// </summary>
+    public async ValueTask<bool> SendLineAsync(string line, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        if (line.Length is 0 or > 256 || line.Any(c => c is < ' ' or > '~'))
+        {
+            throw new ArgumentException("A line to the Camera is 1 to 256 printable ASCII characters.", nameof(line));
+        }
+
+        var bytes = System.Text.Encoding.ASCII.GetBytes(line + "\n");
+        if (Volatile.Read(ref _connected) is null)
+        {
+            return false;
+        }
+
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(timeout);
+        try
+        {
+            await _sendGate.WaitAsync(limit.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        try
+        {
+            // Read again under the gate: the connection may have ended meanwhile.
+            if (Volatile.Read(ref _connected) is not { } socket)
+            {
+                return false;
+            }
+
+            var sent = 0;
+            while (sent < bytes.Length)
+            {
+                sent += await socket.SendAsync(bytes.AsMemory(sent), SocketFlags.None, limit.Token).ConfigureAwait(false);
+            }
+
+            return true;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is SocketException or IOException or ObjectDisposedException)
+        {
+            return false;
+        }
+        finally
+        {
+            _sendGate.Release();
+        }
     }
 
     private async ValueTask PublishFrameAsync(CameraLineResult result, DateTimeOffset at, long stamp)

@@ -316,7 +316,8 @@ def test_database_refuses_an_inconsistent_decision(
         "dispatch_result_at = now()",
         "state = 'DISPATCHING', dispatch_attempt_id = gen_random_uuid()",
         "state = 'DISPATCHED', dispatch_attempt_id = gen_random_uuid(), dispatch_started_at = now()",
-        "barcode = ''",
+        # An empty Barcode is allowed since 0021 (the Reject Request of a NO_READ); a too long one is not.
+        "barcode = repeat('x', 257)",
     ],
 )
 def test_database_refuses_an_inconsistent_reject_request(
@@ -461,21 +462,24 @@ def test_first_occurrence_occupies_the_key_even_when_it_is_red(database: Databas
     assert _count(database, "reject_requests") == 2
 
 
-def test_empty_read_is_no_read_with_no_key_and_no_reject_request(database: Database) -> None:
-    # NOREAD-NOREJECT, DUP-NOREAD. Its Score and Count would be RED for a Barcode.
+def test_empty_read_is_no_read_with_no_key_and_one_reject_request_each(database: Database) -> None:
+    # DUP-NOREAD; NOREAD-REJECT (owner decision 2026-12-15). Its Score and Count would be RED for a Barcode.
     context = Context(database)
 
     empty = [_scan(context, "", score="0", count=0) for _ in range(3)]
 
     assert [processed.result for processed in empty] == [NO_READ] * 3
     assert all(processed.reasons == () for processed in empty)
-    assert all(processed.reject_request is None for processed in empty)
+    assert all(processed.reject_request is not None for processed in empty)
+    assert all(processed.reject_request.barcode == "" for processed in empty)  # type: ignore[union-attr]
+    assert all(processed.reject_request.reasons == () for processed in empty)  # type: ignore[union-attr]
+    assert all(processed.reject_request.state is RejectState.PENDING for processed in empty)  # type: ignore[union-attr]
     assert all(processed.barcode_claim is BarcodeClaim.NOT_APPLICABLE for processed in empty)
     assert _counts(database) == {
         "global_barcodes": 0,
         "event_receipts": 3,
         "scan_decisions": 3,
-        "reject_requests": 0,
+        "reject_requests": 3,
         "scan_history": 3,
     }
     assert [row["barcode"] for row in _history(database)] == ["", "", ""]
@@ -708,7 +712,7 @@ def test_replay_returns_the_original_outcome_and_writes_nothing(database: Databa
 
     # No new History row, no second Reject Request, no change at all.
     assert _snapshot(database) == before
-    assert _count(database, "reject_requests") == 1
+    assert _count(database, "reject_requests") == 2  # the RED's and the NO_READ's
 
 
 def test_replay_after_a_restart(database: Database) -> None:
@@ -870,7 +874,7 @@ def test_history_on_off_on(database: Database) -> None:
         "global_barcodes": 2,
         "event_receipts": 4,
         "scan_decisions": 4,
-        "reject_requests": 1,
+        "reject_requests": 2,  # the DUPLICATE and the NO_READ
         "scan_history": 1,
     }
 
@@ -1426,12 +1430,14 @@ def test_concurrent_conflicting_results_record_exactly_one(database: Database) -
     assert sorted(answers) == sorted([stored] * 2 + ["conflict"] * 4)
 
 
-def test_unknown_requests_and_non_red_events_have_no_reject_request(database: Database) -> None:
+def test_unknown_requests_and_pass_events_have_no_reject_request(database: Database) -> None:
     context = Context(database)
     passing = _scan(context, "SYN-PASS")
     empty = _scan(context, "")
 
-    for event_id in (passing.source_event_id, empty.source_event_id, uuid.uuid4()):
+    # A NO_READ has one (owner decision 2026-12-15).
+    assert reject_dispatch.get_reject_request(database, empty.source_event_id).state is RejectState.PENDING
+    for event_id in (passing.source_event_id, uuid.uuid4()):
         with pytest.raises(reject_dispatch.RejectRequestNotFoundError):
             reject_dispatch.get_reject_request(database, event_id)
         with pytest.raises(reject_dispatch.RejectRequestNotFoundError):
@@ -2203,7 +2209,9 @@ def test_http_full_backend_flow(api: TestClient, database: Database) -> None:
     assert replay.json() == fetched.json() == {**red.json(), "replayed": True}
     assert conflict.status_code == 409
     assert conflict.json()["error_code"] == "idempotency_conflict"
-    assert (empty.json()["result"], empty.json()["reject_request"]) == ("NO_READ", None)
+    assert empty.json()["result"] == "NO_READ"
+    assert (empty.json()["reject_request"]["barcode"], empty.json()["reject_request"]["reasons"]) == ("", [])
+    assert empty.json()["reject_request"]["state"] == "PENDING"
 
     reject = f"{FAKE}/reject-requests/{red_body['source_event_id']}"
     attempt = str(uuid.uuid4())
@@ -2222,8 +2230,9 @@ def test_http_full_backend_flow(api: TestClient, database: Database) -> None:
     )
     after_finish = api.post(f"{reject}/dispatch-start", json={"attempt_id": attempt})
 
-    assert [w["warning"] for w in warnings_before["items"]] == ["NOT_DISPATCHED"]
-    assert (warnings_before["total_count"], warnings_before["has_more"]) == (1, False)
+    # The RED's and the NO_READ's Reject Requests.
+    assert [w["warning"] for w in warnings_before["items"]] == ["NOT_DISPATCHED", "NOT_DISPATCHED"]
+    assert (warnings_before["total_count"], warnings_before["has_more"]) == (2, False)
     assert (started.json()["authorised"], started_again.json()["authorised"]) == (True, True)
     assert other_attempt.json()["authorised"] is False
     assert wrong_attempt.json()["error_code"] == "dispatch_attempt_mismatch"
@@ -2231,12 +2240,10 @@ def test_http_full_backend_flow(api: TestClient, database: Database) -> None:
     assert changed.json()["error_code"] == "dispatch_result_conflict"
     assert after_finish.json()["authorised"] is False
     assert api.get(reject).json() == finished.json()
-    assert api.get(f"{FAKE}/reject-requests/warnings").json() == {
-        "items": [],
-        "total_count": 0,
-        "has_more": False,
-        "next_cursor": None,
-    }
+    warnings_after = api.get(f"{FAKE}/reject-requests/warnings").json()
+    # Only the NO_READ's request is left: nobody dispatched it in this test.
+    assert [w["source_event_id"] for w in warnings_after["items"]] == [empty.json()["source_event_id"]]
+    assert (warnings_after["total_count"], warnings_after["has_more"]) == (1, False)
     assert api.get(f"{FAKE}/reject-requests/{first_body['source_event_id']}").status_code == 404
     not_started = api.post(
         f"{FAKE}/reject-requests/{uuid.uuid4()}/dispatch-result",

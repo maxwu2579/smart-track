@@ -287,7 +287,7 @@ public class FixedFieldsIntegrationTests(BackendProcess backend) : IAsyncLifetim
         var counts = await backend.CountsAsync();
         Assert.Equal(1, counts["scan_history"]);
         Assert.Equal(1, counts["custom_fields"]);
-        Assert.Equal(1, counts["reject_requests"]);
+        Assert.Equal(2, counts["reject_requests"]); // the RED and the NO_READ
     }
 
     [PostgresFact]

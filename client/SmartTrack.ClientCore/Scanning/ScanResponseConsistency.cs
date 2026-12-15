@@ -16,7 +16,9 @@ namespace SmartTrack.ClientCore.Scanning;
 /// - the answer names the event, Product and Batch that were sent;
 /// - 201 means newly recorded (<c>replayed</c> false), 200 means a replay;
 /// - PASS: no reasons, no Reject Request, the Barcode was a first occurrence;
-/// - NO_READ: no reasons, no Reject Request, no Barcode claim;
+/// - NO_READ: no reasons, no Barcode claim, and exactly one Reject Request, for
+///   this event, with no reasons and the empty Barcode that was sent (a bottle
+///   without a readable code is rejected);
 /// - RED: at least one reason, each once and in the backend's order, and exactly
 ///   one Reject Request, for this event, with the same reasons and the Barcode
 ///   that was sent;
@@ -102,24 +104,24 @@ public static class ScanResponseConsistency
         }
 
         var request = response.RejectRequest;
-        if (response.Result != ScanResult.Red)
+        if (response.Result != ScanResult.Red && reasons.Count > 0)
         {
-            if (reasons.Count > 0)
-            {
-                return "a result that is not RED carries RED reasons";
-            }
-
-            return request is null ? null : "a result that is not RED carries a Reject Request";
+            return "a result that is not RED carries RED reasons";
         }
 
-        if (reasons.Count == 0)
+        if (response.Result == ScanResult.Pass)
+        {
+            return request is null ? null : "PASS carries a Reject Request";
+        }
+
+        if (response.Result == ScanResult.Red && reasons.Count == 0)
         {
             return "RED carries no reason";
         }
 
         if (request is null)
         {
-            return "RED carries no Reject Request";
+            return response.Result == ScanResult.Red ? "RED carries no Reject Request" : "NO_READ carries no Reject Request";
         }
 
         if (request.SourceEventId != observation.SourceEventId)

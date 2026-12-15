@@ -348,7 +348,7 @@ public class MxComponentRealBindingTests
     // --- through the dispatcher and the scan flow ---------------------------------------------------
 
     [Fact]
-    public async Task Pass_and_no_read_never_reach_the_device_and_each_red_event_is_written_once()
+    public async Task Pass_never_reaches_the_device_and_each_red_and_no_read_event_is_written_once()
     {
         var factory = new SimulatedMxComponentFactory(Relay());
         using var driver = Driver(factory);
@@ -363,10 +363,10 @@ public class MxComponentRealBindingTests
         }
 
         Assert.Equal(
-            [(ScanStatus.Pass, DispatchStatus.NotRequired), (ScanStatus.NoRead, DispatchStatus.NotRequired),
+            [(ScanStatus.Pass, DispatchStatus.NotRequired), (ScanStatus.NoRead, DispatchStatus.Dispatched),
              (ScanStatus.Red, DispatchStatus.Dispatched), (ScanStatus.Red, DispatchStatus.Dispatched)],
             statuses);
-        Assert.Equal(2, factory.Relay.Writes.Count);
+        Assert.Equal(3, factory.Relay.Writes.Count);
         Assert.Single(factory.Sessions);   // the station stays open between Rejects
     }
 

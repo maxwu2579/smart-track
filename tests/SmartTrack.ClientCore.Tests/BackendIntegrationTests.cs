@@ -94,7 +94,8 @@ public class BackendIntegrationTests(BackendProcess backend, ITestOutputHelper o
         Assert.Equal((ScanRowStatus.Pass, ""), (pass.Row.Status, pass.Row.Reasons));
         Assert.Equal(ScanRowStatus.Pass, atLimits.Row.Status);
         Assert.Equal((ScanRowStatus.Red, "DUPLICATE"), (duplicate.Row.Status, duplicate.Row.Reasons));
-        Assert.Equal((ScanRowStatus.NoRead, "NO_READ", ""), (noRead.Row.Status, noRead.Row.StatusText, noRead.Row.Dispatch));
+        Assert.Equal((ScanRowStatus.NoRead, "NO_READ"), (noRead.Row.Status, noRead.Row.StatusText));
+        Assert.Equal(DispatchStatus.Dispatched, noRead.Outcome.Dispatch.Status); // a NO_READ is rejected
         Assert.Equal((ScanRowStatus.Red, "LOW_SCORE"), (lowScore.Row.Status, lowScore.Row.Reasons));
         Assert.Equal((ScanRowStatus.Red, "COUNT_TOO_SHORT"), (shortCount.Row.Status, shortCount.Row.Reasons));
         Assert.Equal("DUPLICATE, LOW_SCORE, COUNT_TOO_SHORT", everything.Row.Reasons);
@@ -103,9 +104,9 @@ public class BackendIntegrationTests(BackendProcess backend, ITestOutputHelper o
         Assert.Equal(context.BatchId, pass.Outcome.Response.BatchId);
         Assert.True(pass.Outcome.Response.HistoryRecorded);
 
-        // Four RED results: four Reject Requests, four FakePLC calls, each recorded as DISPATCHED.
-        var red = new[] { duplicate, lowScore, shortCount, everything };
-        Assert.Equal(4, station.Plc.InvocationCount);
+        // Four RED results and the NO_READ: five Reject Requests, five FakePLC calls, each recorded as DISPATCHED.
+        var red = new[] { duplicate, noRead, lowScore, shortCount, everything };
+        Assert.Equal(5, station.Plc.InvocationCount);
         Assert.Equal(red.Select(r => r.Outcome.Observation.SourceEventId), station.Plc.Calls.Select(call => call.SourceEventId));
         foreach (var scan in red)
         {
@@ -118,7 +119,7 @@ public class BackendIntegrationTests(BackendProcess backend, ITestOutputHelper o
         Assert.Equal(7, counts["event_receipts"]);
         Assert.Equal(7, counts["scan_decisions"]);
         Assert.Equal(7, counts["scan_history"]);
-        Assert.Equal(4, counts["reject_requests"]);
+        Assert.Equal(5, counts["reject_requests"]); // with the NO_READ's
         Assert.Equal(4, counts["global_barcodes"]);
         await station.Warnings.RefreshAsync(CancellationToken.None);
         Assert.Equal("Reject warnings: 0 total, 0 loaded. All loaded.", station.Warnings.Summary);
@@ -235,11 +236,12 @@ public class BackendIntegrationTests(BackendProcess backend, ITestOutputHelper o
         // Replays of the dispatched event: nothing more.
         Assert.Equal(DispatchStatus.NotDispatchedReplay, again.Dispatch.Status);
         Assert.Equal((DispatchStatus.NotDispatchedNotPending, 2), (lostAgain.Dispatch.Status, lostAgain.Attempts));
-        // PASS and NO_READ are confirmed by their replays and dispatch nothing.
+        // PASS is confirmed by its replay and dispatches nothing; NO_READ is confirmed by its replay and
+        // rejected once (its own lost answer, like the RED above).
         Assert.Equal((ScanStatus.Pass, 2), (pass.Outcome.Status, pass.Outcome.Attempts));
         Assert.Contains("Replay", pass.Row.Detail);
         Assert.Equal((ScanStatus.NoRead, 2), (noRead.Outcome.Status, noRead.Outcome.Attempts));
-        Assert.Equal((0, 0), (passStation.Plc.InvocationCount, noReadStation.Plc.InvocationCount));
+        Assert.Equal((0, 1), (passStation.Plc.InvocationCount, noReadStation.Plc.InvocationCount));
         // The same Barcode again is another event: DUPLICATE, and its own one call.
         Assert.NotEqual(eventId, sameBarcode.Outcome.Observation.SourceEventId);
         Assert.Equal((ScanRowStatus.Red, "DUPLICATE"), (sameBarcode.Row.Status, sameBarcode.Row.Reasons));
@@ -251,7 +253,7 @@ public class BackendIntegrationTests(BackendProcess backend, ITestOutputHelper o
         Assert.Equal("Reject warnings: 0 total, 0 loaded. All loaded.", station.Warnings.Summary);
         Assert.Equal(4, counts["event_receipts"]);
         Assert.Equal(4, counts["scan_decisions"]);
-        Assert.Equal(2, counts["reject_requests"]);
+        Assert.Equal(3, counts["reject_requests"]); // with the NO_READ's
         Assert.Equal(2, counts["global_barcodes"]);
     }
 

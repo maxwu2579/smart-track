@@ -40,7 +40,7 @@ def test_alembic_ini_holds_no_connection_url() -> None:
 def test_history_is_a_single_line_starting_at_the_baseline() -> None:
     scripts = ScriptDirectory.from_config(alembic_config())
 
-    assert scripts.get_heads() == ["0020"]
+    assert scripts.get_heads() == ["0021"]
     assert scripts.get_bases() == ["0001"]
     assert scripts.get_revision("0001").down_revision is None
     assert scripts.get_revision("0002").down_revision == "0001"
@@ -157,8 +157,9 @@ def test_offline_upgrade_generates_sql_without_any_database() -> None:
     # Alembic bookkeeping and the reviewed application tables; nothing else.
     assert sql.count("CREATE TABLE") == 30  # 0015 adds the two SAP mapping tables, 0017 the four export tables.
     assert "DROP TABLE" not in sql
-    # 0010 replaces fixed-name checks (3); 0020 frees fixed field names (5: two per field table, one in the catalog).
-    assert sql.count("DROP CONSTRAINT") == 8
+    # 0010 replaces fixed-name checks (3); 0020 frees fixed field names (5: two per field table, one in the catalog);
+    # 0021 lets the Reject Request of a NO_READ have an empty Barcode (1).
+    assert sql.count("DROP CONSTRAINT") == 9
 
 
 def test_profile_limits_are_required_and_have_no_default_in_the_schema() -> None:

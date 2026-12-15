@@ -264,7 +264,8 @@ def test_console_start_sequence_association_scans_and_changed_limits(
         assert answer["profile_version_id"] == shown["id"]
         assert (answer["min_camera_score"], answer["expected_camera_count"]) == ("50", 12)
     assert (low[1]["result"], low[1]["reasons"]) == ("RED", ["LOW_SCORE"])
-    assert (no_read[1]["result"], no_read[1]["reject_request"]) == ("NO_READ", None)
+    assert no_read[1]["result"] == "NO_READ"
+    assert (no_read[1]["reject_request"]["barcode"], no_read[1]["reject_request"]["state"]) == ("", "PENDING")
     assert (other[1]["result"], other[1]["min_camera_score"], other[1]["expected_camera_count"]) == (
         "PASS",
         "80",

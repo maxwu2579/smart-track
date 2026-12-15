@@ -12,7 +12,7 @@ public enum ScanStatus
     /// <summary>The backend committed the scan and decided RED.</summary>
     Red,
 
-    /// <summary>The backend committed the scan and decided NO_READ.</summary>
+    /// <summary>The backend committed the scan and decided NO_READ (rejected like a RED).</summary>
     NoRead,
 
     /// <summary>The backend refused the scan, or the input was a fault. Nothing was recorded as a scan.</summary>
@@ -109,9 +109,9 @@ public sealed class ScanProcessor(
         };
 
         var dispatch = DispatchOutcome.NotRequired;
-        // Only RED has a Reject Request (checked above); the result is asked again
-        // here so that no other result can ever reach the dispatcher.
-        if (status == ScanStatus.Red && response.RejectRequest is { } request)
+        // Only RED and NO_READ have a Reject Request (checked above); the result is
+        // asked again here so that a PASS can never reach the dispatcher.
+        if (status is ScanStatus.Red or ScanStatus.NoRead && response.RejectRequest is { } request)
         {
             // More than one attempt means every earlier one ended unknown: a
             // replay then answers this submission's own lost request.

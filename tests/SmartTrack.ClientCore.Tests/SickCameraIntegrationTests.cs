@@ -61,14 +61,14 @@ public class SickCameraIntegrationTests(BackendProcess backend) : IAsyncLifetime
             results.Select(r => r.Outcome.Response!.Reasons.ToArray()));
         Assert.Equal(
             [DispatchStatus.NotRequired, DispatchStatus.NotRequired, DispatchStatus.Dispatched,
-             DispatchStatus.Dispatched, DispatchStatus.Dispatched, DispatchStatus.NotRequired],
+             DispatchStatus.Dispatched, DispatchStatus.Dispatched, DispatchStatus.Dispatched],
             results.Select(r => r.Outcome.Dispatch.Status));
-        Assert.Equal(3, station.Plc.InvocationCount);
+        Assert.Equal(4, station.Plc.InvocationCount); // the three RED and the NO_READ
 
         var stored = await backend.GetAsync($"{Fake}/scan-events/{results[0].Scan.Observation.SourceEventId}");
         Assert.Equal("PASS", stored.GetProperty("result").GetString());
         var counts = await backend.CountsAsync();
-        Assert.Equal((6, 3), (counts["event_receipts"], counts["reject_requests"]));
+        Assert.Equal((6, 4), (counts["event_receipts"], counts["reject_requests"]));
 
         // The Camera goes away: a connection event, no scan, nothing recorded.
         FakeSickCameraServer.Reset(connection);
@@ -76,6 +76,6 @@ public class SickCameraIntegrationTests(BackendProcess backend) : IAsyncLifetime
             adapter, e => e is CameraConnectionEvent { State: CameraConnectionState.Disconnected });
         Assert.Empty(down.OfType<CameraFrameEvent>());
         Assert.Equal(6, (await backend.CountsAsync())["event_receipts"]);
-        Assert.Equal(3, station.Plc.InvocationCount);
+        Assert.Equal(4, station.Plc.InvocationCount);
     }
 }

@@ -314,7 +314,7 @@ def test_migrations_apply_and_revert(database: Database) -> None:
 
     try:
         command.upgrade(alembic_config(settings), "head")
-        assert applied_revisions() == ["0019"]
+        assert applied_revisions() == ["0021"]
         assert default_schema_tables() - before == {"alembic_version"} | ALL_TABLES | TABLES_0009 | TABLES_0014 | TABLES_0015
 
         # The models and the migration describe the same schema.

@@ -46,6 +46,8 @@ public sealed class MachineLinkView : OperatorView
         Text = "Load the product's machine recipe when the product changes", UseMnemonic = false,
     };
     private readonly TextBox _recipeDetail = NewBox();
+    private readonly TextBox _bottleCounter = NewBox();
+    private readonly TextBox _cameraAnswer = NewBox();
     private readonly TextBox _address = NewBox();
     private readonly TextBox _value = NewBox();
     private readonly Button _read = NewButton("Read");
@@ -99,6 +101,10 @@ public sealed class MachineLinkView : OperatorView
         link.Add(_control);
         link.Add(_recipeFollows);
         link.Add(PageKit.Field("Recipe number detail", _recipeDetail));
+        link.Add(PageKit.Field("Bottle counter for the camera (D register, empty = off)", _bottleCounter));
+        link.Add(PageKit.Field("Camera answer time (ms)", _cameraAnswer));
+        link.Add(PageKit.Note("With a bottle counter, the camera takes one picture for each bottle the PLC counts. "
+                              + "A bottle without an answer in time is a NO_READ and is rejected."));
         link.Add(PageKit.Buttons(_test, _save)).WrapContents = false;
         link.Add(_result);
 
@@ -164,6 +170,8 @@ public sealed class MachineLinkView : OperatorView
         _recipeFollows.CheckedChanged += (_, _) => UpdateActions();
         _recipeDetail.TextChanged += (_, _) => UpdateActions();
         _station.TextChanged += (_, _) => UpdateActions();
+        _bottleCounter.TextChanged += (_, _) => UpdateActions();
+        _cameraAnswer.TextChanged += (_, _) => UpdateActions();
         _profile.SelectedIndexChanged += (_, _) => UpdateActions();
         _address.TextChanged += (_, _) => UpdateActions();
         _test.Click += async (_, _) => await TestAsync();
@@ -301,6 +309,8 @@ public sealed class MachineLinkView : OperatorView
         _control.Checked = options.ControlEnabled;
         _recipeFollows.Checked = options.RecipeFollowsProduct;
         _recipeDetail.Text = options.RecipeDetail;
+        _bottleCounter.Text = options.BottleCounter;
+        _cameraAnswer.Text = options.CameraAnswerMilliseconds.ToString(CultureInfo.InvariantCulture);
         FillProfiles(_monitor.Profile.Id);
         RenderNow();
     }
@@ -344,17 +354,48 @@ public sealed class MachineLinkView : OperatorView
             return null;
         }
 
+        var counter = _bottleCounter.Text.Trim().ToUpperInvariant();
+        if (BottleTriggerSettings.CounterProblem(counter) is { } counterProblem)
+        {
+            if (show)
+            {
+                Say(false, counterProblem);
+            }
+            return null;
+        }
+
+        if (!int.TryParse(_cameraAnswer.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var answer)
+            || BottleTriggerSettings.AnswerProblem(answer) is not null)
+        {
+            if (show)
+            {
+                Say(false, BottleTriggerSettings.AnswerProblem(0)!);
+            }
+            return null;
+        }
+
+        if (counter.Length > 0 && !mx)
+        {
+            if (show)
+            {
+                Say(false, "The bottle counter is read through MX Component: choose MX Component, or clear the bottle counter.");
+            }
+            return null;
+        }
+
         return (new MachineOptions
         {
             Source = source, LogicalStationNumber = station, RefreshMilliseconds = _monitor.Options.RefreshMilliseconds,
             ControlEnabled = _control.Checked, ProfileId = profile.Id, RecipeFollowsProduct = _recipeFollows.Checked, RecipeDetail = detail,
+            BottleCounter = counter, BottleCounterPollMilliseconds = _monitor.Options.BottleCounterPollMilliseconds,
+            CameraAnswerMilliseconds = answer,
         }, profile);
     }
 
     private void UpdateActions()
     {
         _station.Enabled = !_busy && _source.SelectedIndex == 1;
-        _source.Enabled = _profile.Enabled = _control.Enabled = _recipeFollows.Enabled = !_busy;
+        _source.Enabled = _profile.Enabled = _control.Enabled = _recipeFollows.Enabled = _bottleCounter.Enabled = _cameraAnswer.Enabled = !_busy;
         _recipeDetail.Enabled = !_busy && _recipeFollows.Checked;
         _test.Enabled = _save.Enabled = !_busy && Typed(show: false) is not null;
         var address = MachineAddress.Parse(_address.Text);
@@ -418,6 +459,8 @@ public sealed class MachineLinkView : OperatorView
         if (previousProfile != profile.Id) fields.Add("ProfileId");
         if (previous.RecipeFollowsProduct != options.RecipeFollowsProduct) fields.Add("RecipeFollowsProduct");
         if (previous.RecipeDetail != options.RecipeDetail) fields.Add("RecipeDetail");
+        if (previous.BottleCounter != options.BottleCounter) fields.Add("BottleCounter");
+        if (previous.CameraAnswerMilliseconds != options.CameraAnswerMilliseconds) fields.Add("CameraAnswerMilliseconds");
         if (fields.Count > 0 && _console?.Factory is { } factory)
         {
             _audit?.ReportSettingsChanged(factory.Id, "machine", fields);
@@ -430,7 +473,9 @@ public sealed class MachineLinkView : OperatorView
             : !profile.Items.Any(item => item.Kind == MachineItemKind.Recipe) ? " The profile has no Recipe row, so product changes load no recipe."
             : !options.ControlEnabled ? " Product changes load no recipe while operating is off."
             : $" Product changes offer the recipe in the product detail {options.RecipeDetail}.";
-        Say(true, $"Saved. {where} with \"{profile.Name}\"; {(options.ControlEnabled ? "its buttons can operate the machine." : "it only shows the machine.")}{recipe}");
+        var trigger = options.BottleCounter.Length == 0 ? ""
+            : $" The camera takes one picture per bottle of counter {options.BottleCounter} from the next production start.";
+        Say(true, $"Saved. {where} with \"{profile.Name}\"; {(options.ControlEnabled ? "its buttons can operate the machine." : "it only shows the machine.")}{recipe}{trigger}");
     }
 
     // --- read / write test (uses the saved connection) -------------------------------------------------------------

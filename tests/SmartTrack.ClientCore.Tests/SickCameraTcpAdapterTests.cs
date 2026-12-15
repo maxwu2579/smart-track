@@ -451,9 +451,9 @@ public class SickCameraTcpAdapterTests
             [ScanStatus.Pass, ScanStatus.Red, ScanStatus.NoRead, ScanStatus.Red],
             results.Select(r => r.Outcome.Status));
         Assert.Equal(
-            [DispatchStatus.NotRequired, DispatchStatus.Dispatched, DispatchStatus.NotRequired, DispatchStatus.Dispatched],
+            [DispatchStatus.NotRequired, DispatchStatus.Dispatched, DispatchStatus.Dispatched, DispatchStatus.Dispatched],
             results.Select(r => r.Outcome.Dispatch.Status));
-        Assert.Equal(2, station.Plc.InvocationCount);
+        Assert.Equal(3, station.Plc.InvocationCount);
         var fault = Assert.Single(faults);
         Assert.Equal(InputFaultKind.MalformedMessage, fault.Kind);
         Assert.Contains(CameraFrameFaults.ScoreInvalid, fault.Message);

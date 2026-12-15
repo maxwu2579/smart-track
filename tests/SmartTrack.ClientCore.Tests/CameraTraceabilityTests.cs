@@ -340,6 +340,6 @@ public class CameraTraceabilityTests
         var result = await LineAsync(station, "OCR=;Score=0;Count=0;SAP=\uD800");
 
         Assert.Equal(ScanStatus.NoRead, result.Outcome.Status);
-        Assert.Equal(0, station.Plc.InvocationCount);
+        Assert.Equal(1, station.Plc.InvocationCount); // a NO_READ is rejected
     }
 }

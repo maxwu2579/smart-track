@@ -280,7 +280,8 @@ def test_history_on_snapshots_pass_red_and_no_read(
     assert processed.result is result
     assert _values(processed.fixed_fields) == {"Line": ("A", "BATCH")}
     assert _values(_stored_snapshot(database, processed.source_event_id)) == {"Line": ("A", "BATCH")}  # type: ignore[arg-type]
-    assert _counts(database)["reject_requests"] == (1 if result is ScanResult.RED else 0)
+    # RED and NO_READ are rejected (NO_READ since 2026-12-15).
+    assert _counts(database)["reject_requests"] == (0 if result is ScanResult.PASS else 1)
 
 
 def test_history_off_keeps_no_snapshot_and_no_fixed_catalogue_but_every_mandatory_record(database: Database) -> None:
@@ -293,7 +294,7 @@ def test_history_off_keeps_no_snapshot_and_no_fixed_catalogue_but_every_mandator
 
     assert (red.fixed_fields, no_read.fixed_fields) == (None, None)
     counts = _counts(database)
-    assert (counts["event_receipts"], counts["scan_decisions"], counts["reject_requests"]) == (2, 2, 1)
+    assert (counts["event_receipts"], counts["scan_decisions"], counts["reject_requests"]) == (2, 2, 2)
     assert (counts["scan_history"], counts["batch_field_catalog"]) == (0, 0)
     # The configuration itself is kept: it is operation data, not scan history.
     assert (counts["custom_fields"], counts["custom_field_versions"]) == (1, 1)

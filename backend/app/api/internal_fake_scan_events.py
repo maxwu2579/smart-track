@@ -118,7 +118,7 @@ class ScanEventCreate(_Request):
 
 
 class RejectRequestResponse(_Response):
-    """A logical Reject Request. No state means the product was physically rejected."""
+    """A logical Reject Request (of a RED or a NO_READ). No state means the product was physically rejected."""
 
     source_event_id: uuid.UUID
     barcode: str

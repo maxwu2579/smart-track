@@ -32,7 +32,7 @@ public class ScanResponseConsistencyTests
     private static (HttpStatusCode Status, string Body) Valid(Start start, SentRequest request) => start switch
     {
         Start.Pass => (HttpStatusCode.Created, Scan(request, "PASS")),
-        Start.NoRead => (HttpStatusCode.Created, Scan(request, "NO_READ")),
+        Start.NoRead => (HttpStatusCode.Created, Scan(request, "NO_READ", rejectState: "PENDING")),
         Start.NewRed => (HttpStatusCode.Created, Scan(request, "RED", Low, rejectState: "PENDING")),
         _ => (HttpStatusCode.OK, Scan(request, "RED", Low, replayed: true, rejectState: "PENDING")),
     };
@@ -69,7 +69,9 @@ public class ScanResponseConsistencyTests
         ("PASS with a DUPLICATE claim", Start.Pass, a => a["barcode_claim"] = "DUPLICATE", true),
         ("PASS with no Barcode claim", Start.Pass, a => a["barcode_claim"] = "NOT_APPLICABLE", true),
         // 3: NO_READ
-        ("NO_READ with a Reject Request", Start.NoRead, a => a["reject_request"] = PendingReject(a), true),
+        ("NO_READ without a Reject Request", Start.NoRead, a => a["reject_request"] = null, true),
+        ("NO_READ whose request has RED reasons", Start.NoRead, a => a["reject_request"]!["reasons"] = Array("LOW_SCORE"), true),
+        ("NO_READ whose request has another Barcode", Start.NoRead, a => a["reject_request"]!["barcode"] = "SYN-OTHER", true),
         ("NO_READ with RED reasons", Start.NoRead, a => a["reasons"] = Array("COUNT_TOO_SHORT"), true),
         ("NO_READ with a Barcode claim", Start.NoRead, a => a["barcode_claim"] = "FIRST_OCCURRENCE", true),
         // 4: RED without a usable Reject Request
@@ -251,21 +253,19 @@ public class ScanResponseConsistencyTests
         Assert.Equal("UNCONFIRMED", row.StatusText);
         Assert.NotEqual(ScanRowStatus.Pass, row.Status);
         Assert.Equal(
-            "PROTOCOL FAULT: The backend's answer is inconsistent: a result that is not RED carries a Reject Request."
+            "PROTOCOL FAULT: The backend's answer is inconsistent: PASS carries a Reject Request."
             + " The result is not confirmed, nothing was dispatched and the event was not sent again.",
             row.Detail);
         Assert.Equal(["/scan-events"], handler.Requests.Select(r => r.Path[r.Path.LastIndexOf('/')..]));
         Assert.Equal(0, station.Plc.InvocationCount);
     }
 
-    [Theory]
-    [InlineData(Start.Pass, ScanStatus.Pass)]
-    [InlineData(Start.NoRead, ScanStatus.NoRead)]
-    public async Task Valid_pass_and_no_read_are_confirmed_and_dispatch_nothing(Start start, ScanStatus status)
+    [Fact]
+    public async Task Valid_pass_is_confirmed_and_dispatches_nothing()
     {
         var handler = new RecordingHandler((request, _) =>
         {
-            var (code, body) = Valid(start, request);
+            var (code, body) = Valid(Start.Pass, request);
             return Response(code, body);
         });
         var station = FakeStation.Over(handler);
@@ -273,10 +273,29 @@ public class ScanResponseConsistencyTests
         var outcome = await station.Processor.ProcessAsync(
             station.Camera.EmitScan(new FakeTestContext(Product, Batch), Barcode, 90m, 12), CancellationToken.None);
 
-        Assert.Equal((status, false), (outcome.Status, outcome.ProtocolFault));
+        Assert.Equal((ScanStatus.Pass, false), (outcome.Status, outcome.ProtocolFault));
         Assert.NotNull(outcome.Response);
         Assert.Single(handler.Requests);
         Assert.Equal(0, station.Plc.InvocationCount);
+    }
+
+    [Fact]
+    public async Task Valid_no_read_is_confirmed_and_its_reject_is_dispatched_once()
+    {
+        // A bottle without a readable code is rejected: NO_READ carries a Reject Request without reasons.
+        var backend = RedBackend();
+        var handler = new RecordingHandler((request, number) => request.Is(HttpMethod.Post, "/scan-events")
+            ? Response(HttpStatusCode.Created, Scan(request, "NO_READ", rejectState: "PENDING"))
+            : backend(request, number));
+        var station = FakeStation.Over(handler);
+
+        var outcome = await station.Processor.ProcessAsync(
+            station.Camera.EmitScan(new FakeTestContext(Product, Batch), "", 0m, 0), CancellationToken.None);
+
+        Assert.Equal((ScanStatus.NoRead, false), (outcome.Status, outcome.ProtocolFault));
+        Assert.Equal(DispatchStatus.Dispatched, outcome.Dispatch.Status);
+        Assert.Equal(1, station.Plc.InvocationCount);
+        Assert.Single(handler.To(HttpMethod.Post, "/dispatch-start"));
     }
 
     [Theory]

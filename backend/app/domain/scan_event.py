@@ -135,7 +135,9 @@ class ScanDecision:
 
     @property
     def needs_reject_request(self) -> bool:
-        return self.result is ScanResult.RED
+        # A NO_READ is rejected too (owner decision 2026-12-15): a product without a
+        # readable code must not pass. It still carries no reason.
+        return self.result in (ScanResult.RED, ScanResult.NO_READ)
 
 
 def evaluate(
@@ -158,7 +160,8 @@ def evaluate(
         raise ValueError("the expected camera count of the profile is missing")
 
     if barcode_claim is BarcodeClaim.NOT_APPLICABLE:
-        # An empty read is exclusive: its Score and Count are not judged.
+        # An empty read is exclusive: its Score and Count are not judged. It is
+        # rejected without a reason (see ScanDecision.needs_reject_request).
         return ScanDecision(ScanResult.NO_READ, ())
 
     reasons = []

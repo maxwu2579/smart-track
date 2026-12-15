@@ -130,8 +130,8 @@ public class ConsoleIntegrationTests(BackendProcess backend) : IAsyncLifetime
             result => Assert.Equal(batch1, result.Outcome.Response!.BatchId));
         Assert.Equal(ProductId(station, "P-50-12"), pass.Outcome.Response!.ProductId);
         Assert.Equal(ProductId(station, "P-80-8"), duplicate.Outcome.Response.ProductId);
-        // Four RED events: four Reject Requests, four FakePLC calls, all recorded.
-        Assert.Equal(4, station.Plc.InvocationCount);
+        // Four RED events and a NO_READ: five Reject Requests, five FakePLC calls, all recorded.
+        Assert.Equal(5, station.Plc.InvocationCount);
         Assert.All(
             new[] { low, wouldPassStrictCount, strictLow, duplicate },
             result => Assert.Equal(DispatchStatus.Dispatched, result.Outcome.Dispatch.Status));
@@ -145,7 +145,7 @@ public class ConsoleIntegrationTests(BackendProcess backend) : IAsyncLifetime
             batchJson.EnumerateObject().Select(member => member.Name).Order(StringComparer.Ordinal));
         Assert.Equal([1], versions.Value!.Items.Select(version => version.VersionNumber));
         Assert.Equal((1, 2, 2, 2), (counts["factories"], counts["products"], counts["batches"], counts["batch_products"]));
-        Assert.Equal((7, 7, 7, 4), (counts["event_receipts"], counts["scan_decisions"], counts["scan_history"], counts["reject_requests"]));
+        Assert.Equal((7, 7, 7, 5), (counts["event_receipts"], counts["scan_decisions"], counts["scan_history"], counts["reject_requests"]));
         Assert.Equal(0, station.Warnings.TotalCount);
     }
 

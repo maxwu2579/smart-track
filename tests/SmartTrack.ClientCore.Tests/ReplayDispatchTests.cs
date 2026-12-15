@@ -270,22 +270,36 @@ public class ReplayDispatchTests
     }
 
     [Theory]
-    [InlineData("PASS-1", ScanStatus.Pass, 0)]
-    [InlineData("PASS-1", ScanStatus.Pass, 1)]
-    [InlineData("", ScanStatus.NoRead, 0)]
-    [InlineData("", ScanStatus.NoRead, 1)]
-    public async Task Pass_and_no_read_make_no_call_also_when_confirmed_by_replay(string barcode, ScanStatus status, int lost)
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Pass_makes_no_call_also_when_confirmed_by_replay(int lost)
     {
         var backend = new StatefulBackend();
         var handler = backend.Handler(lostScanAnswers: lost);
         var station = FakeStation.Over(handler);
 
-        var outcome = await station.Processor.ProcessAsync(Observe(station, barcode), CancellationToken.None);
+        var outcome = await station.Processor.ProcessAsync(Observe(station, "PASS-1"), CancellationToken.None);
 
-        Assert.Equal((status, lost == 1), (outcome.Status, outcome.Response!.Replayed));
+        Assert.Equal((ScanStatus.Pass, lost == 1), (outcome.Status, outcome.Response!.Replayed));
         Assert.Equal(DispatchStatus.NotRequired, outcome.Dispatch.Status);
         Assert.Equal((0, 0), (Starts(handler), station.Plc.InvocationCount));
         Assert.Equal("", ScanRow.From(outcome).Dispatch);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task No_read_is_rejected_once_also_when_confirmed_by_replay(int lost)
+    {
+        var backend = new StatefulBackend();
+        var handler = backend.Handler(lostScanAnswers: lost);
+        var station = FakeStation.Over(handler);
+
+        var outcome = await station.Processor.ProcessAsync(Observe(station, ""), CancellationToken.None);
+
+        Assert.Equal((ScanStatus.NoRead, lost == 1), (outcome.Status, outcome.Response!.Replayed));
+        Assert.Equal(DispatchStatus.Dispatched, outcome.Dispatch.Status);
+        Assert.Equal((1, 1), (Starts(handler), station.Plc.InvocationCount));
     }
 
     [Theory]

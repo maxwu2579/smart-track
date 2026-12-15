@@ -3,8 +3,8 @@ using System.Text.Json;
 namespace SmartTrack.ClientCore.Machine;
 
 /// <summary>
-/// The Machine connection saved from Settings (source, MX Component logical station, the machine profile in use, and
-/// whether the Machine page may operate the machine), in the client state folder as machine-settings.json. It replaces the "Machine" startup
+/// The Machine connection saved from Settings (source, MX Component logical station, the machine profile in use,
+/// whether the Machine page may operate the machine, and the bottle counter that triggers the Camera), in the client state folder as machine-settings.json. It replaces the "Machine" startup
 /// configuration when present. A file without the control setting (0.11.12/0.11.13) leaves operating off.
 /// </summary>
 public sealed class MachineSettingsStore(string directory)
@@ -13,7 +13,7 @@ public sealed class MachineSettingsStore(string directory)
     public const int MaxLogicalStation = 1023;
 
     private sealed record Stored(int Format, string Source, int LogicalStationNumber, bool ControlEnabled = false, string? ProfileId = null,
-        bool RecipeFollowsProduct = false, string? RecipeDetail = null);
+        bool RecipeFollowsProduct = false, string? RecipeDetail = null, string? BottleCounter = null, int? CameraAnswerMilliseconds = null);
 
     public string FilePath { get; } = Path.Combine(directory, FileName);
 
@@ -31,6 +31,10 @@ public sealed class MachineSettingsStore(string directory)
                     ControlEnabled = stored.ControlEnabled, ProfileId = stored.ProfileId ?? "",
                     RecipeFollowsProduct = stored.RecipeFollowsProduct,
                     RecipeDetail = stored.RecipeDetail is { Length: > 0 } detail ? detail : MachineOptions.DefaultRecipeDetail,
+                    // A file from before the bottle counter (0.11.41 and older) keeps trigger mode off.
+                    BottleCounter = stored.BottleCounter ?? "",
+                    BottleCounterPollMilliseconds = startup.BottleCounterPollMilliseconds,
+                    CameraAnswerMilliseconds = stored.CameraAnswerMilliseconds ?? startup.CameraAnswerMilliseconds,
                 };
             }
         }
@@ -49,12 +53,23 @@ public sealed class MachineSettingsStore(string directory)
             return problem;
         }
 
+        if (Production.BottleTriggerSettings.CounterProblem(options.BottleCounter) is { } counter)
+        {
+            return counter;
+        }
+
+        if (Production.BottleTriggerSettings.AnswerProblem(options.CameraAnswerMilliseconds) is { } answer)
+        {
+            return answer;
+        }
+
         var temporary = $"{FilePath}.{Guid.NewGuid():N}.tmp";
         try
         {
             Directory.CreateDirectory(directory);
             File.WriteAllText(temporary, JsonSerializer.Serialize(new Stored(1, options.Source, options.LogicalStationNumber, options.ControlEnabled, options.ProfileId,
-                options.RecipeFollowsProduct, options.RecipeDetail),
+                options.RecipeFollowsProduct, options.RecipeDetail,
+                (options.BottleCounter ?? "").Trim().ToUpperInvariant(), options.CameraAnswerMilliseconds),
                 new JsonSerializerOptions { WriteIndented = true }));
             File.Move(temporary, FilePath, overwrite: true);
             return null;

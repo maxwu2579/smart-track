@@ -310,11 +310,12 @@ class ScanDecision(Base):
 
 
 class RejectRequest(Base):
-    """The one logical Reject Request of a RED scan, and its dispatch state.
+    """The one logical Reject Request of a RED or NO_READ scan, and its dispatch state.
 
     Created PENDING in the transaction that commits the decision. Its reasons
-    are those of the decision. It keeps the original Barcode text whether
-    History is on or off; that column has no index and nothing searches by it.
+    are those of the decision (none for a NO_READ). It keeps the original Barcode
+    text whether History is on or off (empty for a NO_READ); that column has no
+    index and nothing searches by it.
 
     Only the dispatch columns ever change, and only forward (see
     app.application.reject_dispatch). No state means "physically rejected".
@@ -326,9 +327,8 @@ class RejectRequest(Base):
             "state IN (" + ", ".join(f"'{state.value}'" for state in RejectState) + ")",
             name="state_known",
         ),
-        CheckConstraint(
-            f"char_length(barcode) BETWEEN 1 AND {BARCODE_MAX_LENGTH}", name="barcode_length"
-        ),
+        # 0021: empty for the Reject Request of a NO_READ.
+        CheckConstraint(f"char_length(barcode) <= {BARCODE_MAX_LENGTH}", name="barcode_length"),
         # An attempt is recorded exactly when the request has left PENDING, and a
         # result time exactly when an outcome was reported.
         CheckConstraint(

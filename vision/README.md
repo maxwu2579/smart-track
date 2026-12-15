@@ -49,7 +49,7 @@ python -m venv --system-site-packages .venv
 
 ## 触发模式（产线用）：一个瓶子一个结果
 
-瓶子停在相机下时，PLC 给"到位"信号（一个 M 点）。Smart Track 本来就通过 MX Component 连着 PLC，由它看这个点，每来一个瓶子就在相机连接上发一行：
+PLC 用一个 D 点数瓶子（瓶子计数，每停一个瓶子加 1）。Smart Track 本来就通过 MX Component 连着 PLC，在 Settings › Machine link 填上这个 D 点（Bottle counter），它就每 10 毫秒读一次；计数每加 1，就在相机连接上发一行：
 
 ```
 TRIGGER;Seq=<编号>
@@ -66,6 +66,7 @@ OCR=;Score=0;Count=0;Img=13;Seq=58        ← 没拍到、没有标签或读不�
 - 拍照按时间选图：摄像头一直在出图，程序记住最近约 3 秒的图和到达时间，触发后用"触发时刻 + `--latency-ms`"之后到达的第一张。上一个瓶子还在识别时，下一个瓶子的图也不会拍晚。
 - 在 `--window-ms`（默认 150 毫秒）内没有图到达，就是读不到，不会拿瓶子已经开走时的图。
 - 本程序是 64 位 Python，电脑上的 MX Component 是 32 位，所以不直接读 PLC，由 Smart Track 转发触发。
+- Smart Track 那边：规定时间（Camera answer time，默认 500 毫秒）内没收到这个 Seq 的结果，就当读不到（NO_READ）并剔除；之后才到的结果不算扫描，只记一条故障。计数一次加了 2 以上，说明有瓶子没拍到，记故障并写明几个。
 
 ```bat
 :: 识别程序（触发模式）
@@ -78,7 +79,6 @@ OCR=;Score=0;Count=0;Img=13;Seq=58        ← 没拍到、没有标签或读不�
 
 ## 还没做
 
-- Smart Track 这边：看 PLC 到位信号、发 `TRIGGER;Seq=`、按 Seq 对结果；规定时间内没回答也当读不到。
 - 工业相机取图（硬件触发、短曝光）——选好相机后加一个取图来源，其他部分不变。
-- Smart Track 里的 USB Camera 选项、启动时自动带起本程序、打包。
-- NO_READ 改为剔除（后端判定规则）。
+- Smart Track 启动时自动带起本程序、打包。
+- 在贴标机上实测：读一次计数要几毫秒、摄像头延迟（`--latency-ms`）、从计数到剔除的总时间。

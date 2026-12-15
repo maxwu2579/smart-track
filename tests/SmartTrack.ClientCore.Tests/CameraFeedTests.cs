@@ -180,9 +180,9 @@ public class CameraFeedTests
             [ScanStatus.Pass, ScanStatus.Red, ScanStatus.NoRead, ScanStatus.Red],
             processed.Select(p => p.Outcome.Status));
         Assert.Equal(
-            [DispatchStatus.NotRequired, DispatchStatus.Dispatched, DispatchStatus.NotRequired, DispatchStatus.Dispatched],
+            [DispatchStatus.NotRequired, DispatchStatus.Dispatched, DispatchStatus.Dispatched, DispatchStatus.Dispatched],
             processed.Select(p => p.Outcome.Dispatch.Status));
-        Assert.Equal(2, rig.Station.Plc.InvocationCount);
+        Assert.Equal(3, rig.Station.Plc.InvocationCount);
         Assert.Equal(
             ["PASS-00114503", "00720", "", "PASS-00114503"],
             rig.Backend.To(HttpMethod.Post, "/scan-events").Select(p => p.Json.GetProperty("barcode").GetString()));

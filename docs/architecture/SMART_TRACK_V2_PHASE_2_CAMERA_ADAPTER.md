@@ -6,7 +6,7 @@
 
 - Camera: SICK InspectorP611. The Camera performs OCR itself and is the **TCP server**; the Windows client is the **TCP client**. Previously confirmed endpoint: `192.168.3.100:8500` (not configured anywhere; see section 4).
 - String formatter (expected): `OCR=<TextResult>;Score=<MatchScore>;Count=<NumChars>` followed by LF.
-- Smart Track only receives and parses results. The adapter **never sends a byte** to the Camera.
+- Smart Track only receives and parses results. The adapter **never sends a byte** to the Camera, except the trigger lines of trigger mode (section 9), which is off unless a bottle counter is set.
 - PLC: out of scope here; FakePLC remains the only Reject driver.
 
 ## 2. What is implemented (ClientCore)
@@ -25,7 +25,7 @@ Not yet implemented: an observe-only capture mode for the first hardware session
 ## 3. Rules kept (unchanged)
 
 - OCR text is kept **exactly**: leading zeros, inner and outer spaces, case. Nothing is trimmed or normalised; the Score keeps its decimal scale.
-- Evaluation stays in the backend: PASS (no PLC signal), DUPLICATE / LOW_SCORE (below the configured threshold; equal is not low) / COUNT_TOO_SHORT → RED (one Reject request), NO_READ (empty OCR) → recorded, no PLC signal.
+- Evaluation stays in the backend: PASS (no PLC signal), DUPLICATE / LOW_SCORE (below the configured threshold; equal is not low) / COUNT_TOO_SHORT → RED (one Reject request), NO_READ (empty OCR) → recorded, no PLC signal. **Changed 2026-12-15 (section 9): NO_READ is rejected like a RED.**
 - **A Camera disconnection on its own is a communication FAULT, never a product scan.** A closed, reset or unreachable connection is a connection event only: no scan, no NO_READ, no key occupied. A result cut off by the disconnection is an input fault (`FRAME_NOT_TERMINATED`), never a scan. In this Camera-only stage the only NO_READ input is a complete frame with an empty OCR; the factory NO_READ driven by PLC product events (section 8) is not implemented yet.
 - An incomplete or unreadable result (missing, repeated or invalid OCR/Score/Count) is an input fault: not PASS, not NO_READ, nothing submitted.
 - The Camera sends no timestamp: the capture time is the Windows time at which the frame's terminator arrived.
@@ -101,3 +101,26 @@ Owner clarification (2026-10-16), to be implemented with PLC product-event input
 6. A Camera disconnection **without** a PLC product event is a communication FAULT and must not create a product scan (as implemented now).
 
 Open for that stage: the matching window and its clock, the PLC event fields and identity, how a Camera result is paired with a product event (order, sequence number, time), a late Camera result after its window, and a Camera result without a PLC event. The current Camera-only simulation does **not** validate this rule; real NO_READ acceptance is **not** PASS.
+
+## 9. Trigger mode and NO_READ rejected (2026-12-15, branch `feature/usb-camera`)
+
+Owner decisions of 2026-12-15, for the USB-camera edition:
+
+- **NO_READ is rejected.** The backend creates one Reject Request for a NO_READ, as for a RED (no reasons, empty Barcode); the client dispatches it through the same flow. This replaces rule 5 of section 8.
+- **One picture per bottle, asked for by Smart Track.** The PLC counts the bottles that stop under the camera in a D register (the *bottle counter*, +1 per bottle; address free, set in Settings › Machine link). Smart Track reads it through its own MX Component control every 10 ms (`Machine:BottleCounterPollMilliseconds`), and for each step of 1 sends `TRIGGER;Seq=<n>` on the Camera connection. The camera program (`vision/`, serve `--trigger command`) answers exactly one result line with the same `Seq`.
+
+Rules (`ClientCore/Production/BottleTrigger.cs`, `CameraFeed`):
+
+| Case | Result |
+|---|---|
+| Answer with the bottle's `Seq` within the answer time (`CameraAnswerMilliseconds`, default 500) | the bottle's one scan; its monotonic time is the bottle's moment in the counter, so the Reject time window runs from the bottle |
+| No answer in time | a NO_READ made by Smart Track (`OCR=;Score=0;Count=0;Seq=<n>;Answer=NONE`), rejected |
+| Trigger could not be sent (camera not connected) | the same NO_READ at once, `Answer=NOT_SENT` |
+| Answer after its NO_READ, without `Seq`, or with an unknown `Seq` | a fault (`InputFaultKind.BottleTrigger`), never a scan: a bottle is never counted twice |
+| Counter up by more than 1 between two readings | one trigger (the bottle now under the camera) and a fault naming how many bottles had no picture |
+| Counter back, or up by more than 20 | a fault; counting starts again from the new value |
+| Counter not readable | one fault until it can be read again; the bottles in between show as missed when it is |
+| Counter set but machine link Simulated, or MX Component not installed | production does not start (`CameraFeed.StartBlocker`) |
+
+Not verified on the machine: how long one MX Component read of the counter takes on the labeller's link, the camera latency, and the time from counter to Reject against the Reject time window.
+

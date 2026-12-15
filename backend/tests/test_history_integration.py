@@ -332,7 +332,8 @@ def test_result_and_reason_filters_show_red_and_no_read_as_recorded(database: Da
     assert items[low].reject_request_state is RejectState.PENDING
     assert items[dup].reasons == (RedReason.DUPLICATE,)
     assert items[no_read].result is ScanResult.NO_READ
-    assert items[no_read].barcode == "" and items[no_read].reasons == () and items[no_read].reject_request_state is None
+    assert items[no_read].barcode == "" and items[no_read].reasons == ()
+    assert items[no_read].reject_request_state is RejectState.PENDING  # a NO_READ is rejected
     assert {i.source_event_id for i in page(database, result=ScanResult.RED).items} == {low, dup}
     assert {i.source_event_id for i in page(database, result=ScanResult.NO_READ).items} == {no_read}
     assert {i.source_event_id for i in page(database, reason=RedReason.DUPLICATE).items} == {dup}

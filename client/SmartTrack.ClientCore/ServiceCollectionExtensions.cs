@@ -196,7 +196,10 @@ public static class ServiceCollectionExtensions
             provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<CameraFeed>>(),
             provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SickCameraTcpAdapter>>(),
             provider.GetRequiredService<CameraLineLog>(),
-            provider.GetRequiredService<AuditReporter>()));
+            provider.GetRequiredService<AuditReporter>(),
+            // Trigger mode: the bottle counter named in Settings › Machine link, read through its own MX Component control.
+            () => provider.GetRequiredService<MachineMonitor>().Options,
+            new MxBottleCounterSource()));
         services.AddSingleton<ConfigurationEditor>();
         // Phase 1.1G-M2 operator fixed fields of the selected Factory.
         services.AddSingleton<FixedFieldEditor>();

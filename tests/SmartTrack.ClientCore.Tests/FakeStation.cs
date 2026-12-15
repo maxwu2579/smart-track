@@ -161,8 +161,8 @@ internal sealed class FakeStation
 /// request for an event is answered 201, every later one 200 with the stored
 /// result and the current state of its Reject Request; one dispatch attempt is
 /// authorised per request, and a result is recorded. The result of a scan is a
-/// script for the test, not a rule: an empty Barcode is NO_READ, a Barcode seen
-/// before is RED DUPLICATE, a new Barcode that starts with "PASS" is PASS, and
+/// script for the test, not a rule: an empty Barcode is NO_READ (with a Reject
+/// Request, as RED), a Barcode seen before is RED DUPLICATE, a new Barcode that starts with "PASS" is PASS, and
 /// anything else is RED LOW_SCORE.
 /// </summary>
 internal sealed class StatefulBackend
@@ -223,7 +223,8 @@ internal sealed class StatefulBackend
                         : !_barcodes.Add(barcode) ? ("RED", "\"DUPLICATE\"")
                         : barcode.StartsWith("PASS", StringComparison.Ordinal) ? ("PASS", "")
                         : ("RED", "\"LOW_SCORE\"");
-                    entry = _events[id] = new Entry(result, reasons) { State = result == "RED" ? "PENDING" : null };
+                    // RED and NO_READ have a Reject Request (a bottle without a readable code is rejected).
+                    entry = _events[id] = new Entry(result, reasons) { State = result is "RED" or "NO_READ" ? "PENDING" : null };
                 }
 
                 return BackendJson.Response(

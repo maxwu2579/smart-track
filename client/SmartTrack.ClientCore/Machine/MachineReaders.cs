@@ -39,6 +39,19 @@ public sealed class MachineOptions
     /// <summary>The product detail (PROFILES page) that holds each product's machine recipe number.</summary>
     public string RecipeDetail { get; set; } = DefaultRecipeDetail;
 
+    /// <summary>
+    /// The PLC's bottle counter: a D register the PLC adds 1 to for each bottle that stops under the camera, for
+    /// example D200. Set: the real Camera takes one picture per bottle (trigger mode, see BottleTriggerLoop). Empty
+    /// (default): no trigger, the Camera sends results by itself as before. Needs <see cref="MxComponent"/>.
+    /// </summary>
+    public string BottleCounter { get; set; } = "";
+
+    /// <summary>How often the bottle counter is read (its own MX Component control, not the page's).</summary>
+    public int BottleCounterPollMilliseconds { get; set; } = 10;
+
+    /// <summary>How long a bottle waits for the Camera's answer before it is a NO_READ (and rejected).</summary>
+    public int CameraAnswerMilliseconds { get; set; } = 500;
+
     public bool UsesMxComponent => string.Equals(Source, MxComponent, StringComparison.OrdinalIgnoreCase);
 }
 

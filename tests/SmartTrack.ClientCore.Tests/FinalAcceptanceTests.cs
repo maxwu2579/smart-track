@@ -122,20 +122,22 @@ public class FinalAcceptanceTests(BackendProcess backend) : IAsyncLifetime
         Assert.Equal(everything.Outcome.Dispatch.AttemptId, request.GetProperty("dispatch_attempt_id").GetGuid());
         Assert.Single(station.Plc.Calls, call => call.SourceEventId == everything.Outcome.Observation.SourceEventId);
 
-        // ORANGE: recorded, and nothing dispatched.
-        Assert.Equal((ScanRowStatus.NoRead, "NO_READ", ""), (noRead.Row.Status, noRead.Row.StatusText, noRead.Row.Dispatch));
-        Assert.Null(noRead.Outcome.Response!.RejectRequest);
+        // ORANGE: recorded, and rejected (owner decision 2026-12-15): one Reject Request without reasons.
+        Assert.Equal((ScanRowStatus.NoRead, "NO_READ"), (noRead.Row.Status, noRead.Row.StatusText));
+        Assert.Equal(DispatchStatus.Dispatched, noRead.Outcome.Dispatch.Status);
+        Assert.Empty(noRead.Outcome.Response!.RejectRequest!.Reasons);
         Assert.True(noRead.Outcome.Response.HistoryRecorded);
 
-        // Seven RED events, seven requests, seven calls, each for its own event; five others, none.
+        // Seven RED events and the NO_READ: eight requests, eight calls, each for its own event; four others, none.
         var red = new[] { lowForStrict, shortForWide, longTextShortCount, otherProductAgain, otherBatchAgain, otherFactoryAgain, everything };
         Assert.Equal(
-            red.Select(scan => scan.Outcome.Observation.SourceEventId), station.Plc.Calls.Select(call => call.SourceEventId));
+            red.Append(noRead).Select(scan => scan.Outcome.Observation.SourceEventId).Order(),
+            station.Plc.Calls.Select(call => call.SourceEventId).Order());
         Assert.All(red, scan => Assert.StartsWith("DISPATCHED - FakePLC adapter acknowledged one call (not a confirmed physical rejection)", scan.Row.Dispatch));
         Assert.Equal(12, counts["event_receipts"]);
         Assert.Equal(12, counts["scan_decisions"]);
         Assert.Equal(12, counts["scan_history"]);
-        Assert.Equal(7, counts["reject_requests"]);
+        Assert.Equal(8, counts["reject_requests"]);
         // SYN-ACC-1..4 and the three texts of the Count cases; the empty Barcode holds no key.
         Assert.Equal(7, counts["global_barcodes"]);
         Assert.Equal(0, station.Warnings.TotalCount);
@@ -244,13 +246,13 @@ public class FinalAcceptanceTests(BackendProcess backend) : IAsyncLifetime
         Assert.Equal(ScanRowStatus.NoRead, noRead.Row.Status);
         // The replay returns what was stored and writes nothing.
         Assert.Equal((ScanStatus.Red, true, DispatchStatus.NotDispatchedReplay), (again.Status, again.Response!.Replayed, again.Dispatch.Status));
-        Assert.Equal(2, station.Plc.InvocationCount);
+        Assert.Equal(3, station.Plc.InvocationCount); // two DUPLICATE and the NO_READ
         // Only the scan made while History was ON has a History row; everything else is kept.
         Assert.Equal(1, counts["scan_history"]);
         Assert.Equal(5, counts["event_receipts"]);
         Assert.Equal(5, counts["scan_decisions"]);
         Assert.Equal(2, counts["global_barcodes"]);
-        Assert.Equal(2, counts["reject_requests"]);
+        Assert.Equal(3, counts["reject_requests"]); // two DUPLICATE and the NO_READ
     }
 
     /// <summary>

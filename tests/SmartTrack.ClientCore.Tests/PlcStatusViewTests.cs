@@ -165,7 +165,7 @@ public class PlcStatusViewTests
         Assert.DoesNotContain("FakePLC", row.Dispatch);
         Assert.DoesNotContain("DISPATCHED", row.Dispatch);
         Assert.Equal("", ScanRow.From(results[0].Outcome).Dispatch);
-        Assert.Equal("", ScanRow.From(results[1].Outcome).Dispatch);
+        Assert.Equal(DispatchStatus.DispatchFailed, results[1].Outcome.Dispatch.Status); // a NO_READ is rejected too
     }
 
     [Fact]
@@ -179,6 +179,6 @@ public class PlcStatusViewTests
         Assert.Equal(
             "DISPATCHED - MX Component (M430) adapter acknowledged one call (not a confirmed physical rejection).",
             ScanRow.From(results[0].Outcome).Dispatch);
-        Assert.Equal(1, factory.Writes);
+        Assert.Equal(2, factory.Writes); // the RED and the NO_READ, one write each
     }
 }

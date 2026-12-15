@@ -1,7 +1,9 @@
+using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SmartTrack.ClientCore.Api;
 using SmartTrack.ClientCore.Configuration;
+using SmartTrack.ClientCore.Machine;
 using SmartTrack.ClientCore.Scanning;
 
 namespace SmartTrack.ClientCore.Production;
@@ -58,6 +60,10 @@ public sealed record CameraFeedStatus(CameraFeedState State, string Text, DateTi
 ///   is not running is not a scan and is not submitted.
 /// - A lost connection is reported (status, one input fault per loss while running)
 ///   and never becomes a scan or a NO_READ.
+/// - Trigger mode, when the machine link names a bottle counter: one picture per
+///   bottle, asked for by Smart Track; a bottle without an answer in time is a
+///   NO_READ (see <see cref="BottleTriggerLoop"/>). Without a usable counter
+///   reading (MX Component), production does not start.
 ///
 /// Events are raised on a background thread, in order. A window must marshal them
 /// to its UI thread.
@@ -73,10 +79,16 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
     private readonly ILogger<SickCameraTcpAdapter> _adapterLogger;
     private readonly CameraLineLog? _lineLog;
     private readonly AuditReporter? _audit;
+    private readonly Func<MachineOptions>? _machine;
+    private readonly IBottleCounterSource? _counters;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly CancellationTokenSource _exit = new();
     private SickCameraTcpAdapter? _adapter;
     private Task? _pump;
+    private Task? _trigger;
+    private CancellationTokenSource? _triggerStop;
+    private IMachineWordReader? _counter;
+    private string _triggerNote = "";
     private CameraFeedStatus _status;
     private bool _disposed;
 
@@ -96,9 +108,12 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
     public CameraFeed(
         CameraSourceConfiguration configuration, ProductionConsole console, TimeProvider time,
         ILogger<CameraFeed> logger, ILogger<SickCameraTcpAdapter> adapterLogger, CameraLineLog? lineLog = null,
-        AuditReporter? audit = null)
+        AuditReporter? audit = null, Func<MachineOptions>? machine = null,
+        IBottleCounterSource? counters = null)
     {
         _configuration = configuration;
+        _machine = machine;
+        _counters = counters;
         _console = console;
         _time = time;
         _logger = logger;
@@ -146,7 +161,26 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
         : _options.UsesRealCamera && !_options.RealDeviceConnectionApproved
             ? "SICK TCP is selected but this client has no real-device connection approval (Camera:RealDeviceConnectionApproved)."
               + " Select Fake Camera in Camera Settings, or start the client with the Owner's approval."
+            : UsesRealCamera && TriggerProblem() is { } trigger ? $"the Camera trigger cannot be used: {trigger}"
             : null;
+
+    private string? TriggerProblem()
+    {
+        if (_machine is null)
+        {
+            return null;
+        }
+
+        var options = _machine();
+        if (BottleTriggerSettings.From(options, out var problem) is null)
+        {
+            return problem;
+        }
+
+        return _counters is null ? "this client cannot read the bottle counter."
+            : _counters.Unavailable() is { } unavailable ? $"the bottle counter cannot be read: {unavailable}"
+            : null;
+    }
 
     /// <summary>
     /// True when the Camera settings may be saved and applied now: production is
@@ -322,6 +356,16 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
                 _pump = null;
             }
 
+            // Read once for the session: a change in Settings applies from the next production start.
+            var machine = _machine?.Invoke();
+            var trigger = machine is null ? null : BottleTriggerSettings.From(machine, out _);
+            if (machine is not null && TriggerProblem() is { } blocked)
+            {
+                _logger.LogError("The Camera trigger cannot be used: {Problem}", blocked);
+                SetStatus(CameraFeedState.Error, $"Camera {Endpoint}: ERROR - the Camera trigger cannot be used: {blocked}");
+                return;
+            }
+
             SickCameraTcpAdapter adapter;
             try
             {
@@ -335,8 +379,50 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
             }
 
             _adapter = adapter;
+            if (trigger is null)
+            {
+                _triggerNote = "";
+                adapter.Start();
+                _pump = Task.Run(() => PumpAsync(adapter.Events, null, _exit.Token));
+                return;
+            }
+
+            // Trigger mode: the Camera's events and the bottle counter's, in one ordered stream.
+            _triggerNote = $" · one picture per bottle (counter {trigger.CounterDevice})";
+            var merged = Channel.CreateUnbounded<CameraAdapterEvent>(new UnboundedChannelOptions { SingleReader = true });
+            var counter = _counters!.Open(machine!);
+            _counter = counter;
+            _triggerStop = new CancellationTokenSource();
+            var loop = new BottleTriggerLoop(counter, trigger,
+                (line, cancel) => adapter.SendLineAsync(line, trigger.AnswerTimeout, cancel), merged.Writer, _time, _logger);
             adapter.Start();
-            _pump = Task.Run(() => PumpAsync(adapter, _exit.Token));
+            var forward = Task.Run(async () =>
+            {
+                await foreach (var item in adapter.Events.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
+                {
+                    merged.Writer.TryWrite(item);
+                }
+
+                merged.Writer.TryComplete();
+            });
+            var stop = _triggerStop.Token;
+            _trigger = Task.Run(async () =>
+            {
+                try
+                {
+                    await loop.RunAsync(stop).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                {
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError("The bottle counter loop stopped unexpectedly ({ExceptionType}).", ex.GetType().Name);
+                    merged.Writer.TryWrite(new BottleCounterEvent(
+                        "The bottle counter stopped being read (internal error). No picture is taken: stop production.", true, _time.GetUtcNow()));
+                }
+            });
+            _pump = Task.WhenAll(forward, Task.Run(() => PumpAsync(merged.Reader, new BottleAnswerBook(), _exit.Token)));
         }
         finally
         {
@@ -364,6 +450,26 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
 
     private async Task StopCoreAsync()
     {
+        // The counter first: no trigger is sent to a Camera that is closing.
+        if (_triggerStop is { } triggerStop)
+        {
+            triggerStop.Cancel();
+            if (_trigger is not null)
+            {
+                await _trigger.ConfigureAwait(false);
+            }
+
+            _trigger = null;
+            triggerStop.Dispose();
+            _triggerStop = null;
+        }
+
+        if (_counter is { } counter)
+        {
+            _counter = null;
+            counter.Dispose();
+        }
+
         var adapter = _adapter;
         _adapter = null;
         if (adapter is not null)
@@ -385,20 +491,55 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
         }
     }
 
-    private async Task PumpAsync(SickCameraTcpAdapter adapter, CancellationToken exit)
+    private async Task PumpAsync(ChannelReader<CameraAdapterEvent> events, BottleAnswerBook? book, CancellationToken exit)
     {
         var wasConnected = false;
         try
         {
-            await foreach (var item in adapter.Events.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
+            await foreach (var item in events.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
             {
                 switch (item)
                 {
                     case CameraConnectionEvent connection:
                         wasConnected = OnConnection(connection, wasConnected);
                         break;
-                    case CameraFrameEvent frame:
+                    case CameraFrameEvent frame when book is null || frame.Result.Frame is null:
+                        // Without trigger mode every frame; with it, a frame that cannot be read is a fault as before
+                        // (its bottle gets its NO_READ when its answer is due).
                         await OnFrameAsync(frame, exit).ConfigureAwait(false);
+                        break;
+                    case CameraFrameEvent frame:
+                        if (book.Answer(frame.Result.Frame!) is { } answered)
+                        {
+                            // The bottle's moment, not the answer's: the Reject time window runs from the bottle.
+                            await OnFrameAsync(frame with { Timestamp = answered.Timestamp }, exit).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            Fault(frame.At, "Camera: an answer no bottle is waiting for (no Seq, an unknown Seq, or too late). "
+                                            + "Not a scan; that bottle already has its result.");
+                        }
+
+                        break;
+                    case BottleArrivedEvent bottle when book is not null:
+                        book.Arrived(bottle);
+                        break;
+                    case BottleAnswerDueEvent due when book is not null:
+                        // Null when the answer came in time: nothing more for that bottle.
+                        if (book.Due(due) is { } unanswered)
+                        {
+                            _logger.LogWarning("Bottle {Seq}: no Camera answer ({Why}); recorded as NO_READ.", due.Seq, due.Why);
+                            await OnFrameAsync(
+                                new CameraFrameEvent(unanswered.NoRead, due.At) { Timestamp = unanswered.Bottle.Timestamp }, exit).ConfigureAwait(false);
+                        }
+
+                        break;
+                    case BottleCounterEvent counter:
+                        if (counter.Fault)
+                        {
+                            Fault(counter.At, counter.Message);
+                        }
+
                         break;
                 }
             }
@@ -422,7 +563,7 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
                 SetStatus(CameraFeedState.Connecting, $"Camera {Endpoint}: CONNECTING...");
                 return wasConnected;
             case CameraConnectionState.Connected:
-                SetStatus(CameraFeedState.Connected, $"Camera {Endpoint}: CONNECTED");
+                SetStatus(CameraFeedState.Connected, $"Camera {Endpoint}: CONNECTED{_triggerNote}");
                 return true;
             case CameraConnectionState.Disconnected:
                 SetStatus(CameraFeedState.Disconnected,
@@ -440,6 +581,17 @@ public sealed class CameraFeed : IAsyncDisposable, IDisposable
             default:
                 return wasConnected;
         }
+    }
+
+    private void Fault(DateTimeOffset at, string message)
+    {
+        if (!_console.IsRunning)
+        {
+            return;
+        }
+
+        _console.RecordInputFault();
+        FaultReceived?.Invoke(this, new InputFault(InputFaultKind.BottleTrigger, CameraEmissions.Microseconds(at), message));
     }
 
     private async Task OnFrameAsync(CameraFrameEvent frame, CancellationToken exit)

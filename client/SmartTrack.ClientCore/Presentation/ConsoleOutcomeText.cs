@@ -7,7 +7,7 @@ namespace SmartTrack.ClientCore.Presentation;
 /// <summary>How a scan's Reject handling is shown as one badge. Never a physical rejection.</summary>
 public enum DispatchBadgeKind
 {
-    /// <summary>The scan has no Reject Request (PASS, NO_READ, FAULT, UNCONFIRMED).</summary>
+    /// <summary>The scan has no Reject Request (PASS, FAULT, UNCONFIRMED).</summary>
     None,
 
     /// <summary>The request was not dispatched by this scan (PENDING, too late, or handled by an earlier attempt).</summary>
