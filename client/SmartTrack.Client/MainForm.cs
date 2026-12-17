@@ -128,7 +128,8 @@ public partial class MainForm : Form
         PageFactory<ProductionDataView>? productionDataView = null,
         PageFactory<MachineView>? machineView = null,
         PageFactory<MachineLinkView>? machineLinkView = null,
-        PageFactory<MachineProfilesView>? machineProfilesView = null)
+        PageFactory<MachineProfilesView>? machineProfilesView = null,
+        PageFactory<ImageArchiveSettingsView>? imageArchiveView = null)
     {
         _healthClient = healthClient;
         _logStatus = logStatus;
@@ -181,6 +182,10 @@ public partial class MainForm : Form
         // A Camera page not built yet takes the permission when it is built.
         _refreshDevicePermissions = () => { cameraPage.Built?.RefreshPermission(); _systemView.RefreshFieldSettings(); _systemView.RefreshManualTest(); };
         _settingsView.Add("camera", "CAMERA", cameraPage);
+        if (imageArchiveView is not null)
+        {
+            _settingsView.Add("image-archive", "IMAGE ARCHIVE", new DeferredPage<ImageArchiveSettingsView>(imageArchiveView.Create));
+        }
         _settingsView.Add("system", "PLC", _systemView);
         _settingsView.Add("fixed", "FIXED FIELDS", new DeferredPage<FixedFieldsView>(fixedFieldsView.Create));
         if (auditLogView is not null)

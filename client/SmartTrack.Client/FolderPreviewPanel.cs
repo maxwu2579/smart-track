@@ -27,6 +27,7 @@ internal sealed class FolderPreviewPanel : UserControl
     private readonly string _state;
     private readonly ILogger _logger;
     private FolderImageSource? _source;
+    private readonly ImageArchive? _archive;
     private Bitmap? _pending;
     private DecodeJob? _job;
     private ImageMatchState? _scheduledState;
@@ -44,9 +45,11 @@ internal sealed class FolderPreviewPanel : UserControl
     public bool UsesImageNumbers => _matcher is not null;
     public int NextTestNumber => Volatile.Read(ref _sequence) + 1;
 
-    public FolderPreviewPanel(string folder, string state, ImagePreviewOptions? options = null, ILogger? logger = null)
+    public FolderPreviewPanel(string folder, string state, ImagePreviewOptions? options = null, ILogger? logger = null,
+        ImageArchive? archive = null)
     {
         _logger = logger ?? NullLogger.Instance;
+        _archive = archive;
         Folder = folder;
         _state = state;
         NumberField = options?.NumberField ?? "Img";
@@ -168,6 +171,16 @@ internal sealed class FolderPreviewPanel : UserControl
 
     private void ReceiveImage(PreviewImage image)
     {
+        try
+        {
+            // A copy for the image archive (kept with its scan); the preview below is unchanged.
+            _archive?.OfferImage(image.FileName, image.Bytes);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "Image archive: a picture was not taken");
+        }
+
         lock (_sync)
         {
             if (_closed)

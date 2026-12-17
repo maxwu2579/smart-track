@@ -52,6 +52,8 @@ public sealed class ProductionConsoleView : OperatorView
     private readonly RejectWarningsList _warnings;
     private readonly BackendLink _link;
     private readonly CameraFeed _feed;
+    private readonly ImageArchive? _archive;
+    private readonly string _imageNumberField = "Img";
     private readonly bool _enabled;
     private readonly Microsoft.Extensions.Logging.ILogger<ProductionConsoleView>? _logger;
     private bool _rendering;
@@ -213,8 +215,10 @@ public sealed class ProductionConsoleView : OperatorView
         AuditReporter? audit = null,
         SapApiClient? sap = null,
         SmartTrack.ClientCore.Machine.MachineMonitor? machine = null,
-        SmartTrack.ClientCore.Machine.MachineRecipeStore? recipes = null)
+        SmartTrack.ClientCore.Machine.MachineRecipeStore? recipes = null,
+        ImageArchive? archive = null)
     {
+        _archive = archive;
         _recipes = recipes;
         _sap = sap;
         _machine = machine;
@@ -256,10 +260,11 @@ public sealed class ProductionConsoleView : OperatorView
         Theme.DarkScrollBars(_warningsList);
 
         var previewFolder = cameraOptions?.Value.ImagePreview.Folder ?? "";
+        _imageNumberField = cameraOptions?.Value.ImagePreview.NumberField is { Length: > 0 } field ? field : "Img";
         if (previewFolder.Length > 0)
         {
             _preview = new FolderPreviewPanel(previewFolder, options.Value.StateDirectory.Length > 0
-                ? options.Value.StateDirectory : ProfileSaveGuard.DefaultDirectory, cameraOptions?.Value.ImagePreview, logger);
+                ? options.Value.StateDirectory : ProfileSaveGuard.DefaultDirectory, cameraOptions?.Value.ImagePreview, logger, archive);
         }
         SuspendLayout();
         BuildLayout();
@@ -1478,6 +1483,20 @@ public sealed class ProductionConsoleView : OperatorView
 
     private void ShowPreviewResult(ConsoleScan scan)
     {
+        if (_archive is not null)
+        {
+            try
+            {
+                var numbers = scan.Observation.CameraFields.Where(f => f.Name == _imageNumberField).ToArray();
+                var number = numbers.Length == 1 ? ImageNumberMatcher.ParseNumber(numbers[0].Value) : null;
+                _archive.OfferResult(scan.Observation.SourceEventId, number, scan.Observation.Barcode, scan.Observation.CapturedAt);
+            }
+            catch
+            {
+                // The archive is display-only: it never interrupts submission, dispatch or counters.
+            }
+        }
+
         if (_preview is FolderPreviewPanel preview)
         {
             try
@@ -1534,6 +1553,15 @@ public sealed class ProductionConsoleView : OperatorView
 
         row = row with { Detail = string.Join(" ", notes.Where(note => note.Length > 0)) };
         var shown = new Shown(row, scan, result.Outcome, null, result.FromEarlierSession);
+        try
+        {
+            _archive?.OfferDecision(scan.Observation.SourceEventId, row.StatusText);
+        }
+        catch
+        {
+            // Display-only: never interrupts the scan.
+        }
+
         Show(item, row, result.FromEarlierSession ? $"{context} (session {scan.Session})" : context, shown);
         if (!result.FromEarlierSession)
         {
@@ -1796,25 +1824,48 @@ public sealed class ProductionConsoleView : OperatorView
         }
 
         var row = shown.Row;
-        var text = string.Join(Environment.NewLine, new[]
-        {
-            $"Captured (UTC):   {row.Time.UtcDateTime:yyyy-MM-dd HH:mm:ss.fff}",
-            $"Status:           {row.StatusText}",
-            $"Barcode:          {row.Barcode}",
-            $"Camera Score:     {row.Score}",
-            $"Camera Count:     {row.Count}",
-            $"RED reasons:      {row.Reasons}",
-            $"Reject request:   {row.Dispatch}",
-            $"{(shown.Outcome is { } o ? HistoryRecordText.Of(o).Text : "History: no scan was submitted")}",
-            $"Product / Batch:  {shown.Context}",
-            "",
-            $"Detail:           {row.Detail}",
-            "",
-            $"Camera / fixed fields / traceability: {row.TraceabilityColumn()}",
-            "",
-            $"Source event ID:  {row.SourceEventId?.ToString() ?? "(none: nothing was submitted)"}",
-        });
-        using var dialog = new DetailDialog("Scan details", text);
+        var scan = shown.Scan;
+        var observation = scan?.Observation;
+        var profile = scan?.DisplayedProfile;
+        string Utc(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture) + " UTC";
+        var details = new ScanDetails(
+            row.Status,
+            row.StatusText,
+            row.Barcode,
+            row.Time,
+            row.SourceEventId,
+            [
+                new DetailGroup("Result", [
+                    new DetailLine("Status", row.StatusText),
+                    new DetailLine("RED reasons", row.Reasons),
+                    new DetailLine("Reject request", row.Dispatch),
+                    new DetailLine("Detail", row.Detail),
+                ]),
+                new DetailGroup("Camera", [
+                    new DetailLine("Barcode", row.Barcode.Length == 0 ? "(none)" : row.Barcode, Mono: true),
+                    new DetailLine("Score", profile is null ? row.Score
+                        : $"{row.Score}   (minimum {profile.MinCameraScore.ToString(CultureInfo.InvariantCulture)})"),
+                    new DetailLine("Count", profile is null ? row.Count
+                        : $"{row.Count}   (expected {profile.ExpectedCameraCount.ToString(CultureInfo.InvariantCulture)})"),
+                    new DetailLine("Camera fields", observation is null ? ""
+                        : string.Join("   ", observation.CameraFields.Select(f => $"{f.Name}={f.Value}")), Mono: true),
+                ]),
+                new DetailGroup("Product", [
+                    new DetailLine("Product / Batch", shown.Context),
+                    new DetailLine("Profile version", profile is null ? "" : profile.VersionNumber.ToString(CultureInfo.InvariantCulture)),
+                ]),
+                new DetailGroup("Time", [
+                    new DetailLine("Captured", $"{row.Time.ToLocalTime():yyyy-MM-dd HH:mm:ss.fff}  ({Utc(row.Time)})"),
+                ]),
+                new DetailGroup("Traceability", [
+                    new DetailLine("Fields", row.TraceabilityColumn()),
+                ]),
+                new DetailGroup("Record", [
+                    new DetailLine("History", shown.Outcome is { } o ? HistoryRecordText.Of(o).Text : "No scan was submitted."),
+                    new DetailLine("Source event ID", row.SourceEventId?.ToString() ?? "(none: nothing was submitted)", Mono: true),
+                ]),
+            ]);
+        using var dialog = new ScanDetailsDialog(details, _archive);
         dialog.ShowDialog(this);
     }
 

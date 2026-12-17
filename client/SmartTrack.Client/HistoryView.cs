@@ -5,6 +5,7 @@ using SmartTrack.ClientCore.Api;
 using SmartTrack.ClientCore.Configuration;
 using SmartTrack.ClientCore.History;
 using SmartTrack.ClientCore.Production;
+using SmartTrack.ClientCore.Scanning;
 
 namespace SmartTrack.Client;
 
@@ -70,6 +71,7 @@ public sealed class HistoryView : OperatorView
     private readonly Button _moreButton = NewButton("Load more", 140);
     private readonly Button _exportButton = NewButton("Export...", 140);
     private readonly Button _cancelExportButton = NewButton("Cancel export", 130);
+    private readonly SmartTrack.ClientCore.Scanning.ImageArchive? _archive;
     private readonly ListView _list;
 
     // The initial columns (above) are kept until the first search: they were scaled by the
@@ -83,8 +85,9 @@ public sealed class HistoryView : OperatorView
 
     public HistoryView(
         ProductionConsole console, HistoryBrowser browser, HistoryExportClient exporter, IOptions<ClientOptions> options,
-        FakeScanApiClient? templateApi = null)
+        FakeScanApiClient? templateApi = null, ImageArchive? archive = null)
     {
+        _archive = archive;
         _console = console;
         _browser = browser;
         _exporter = exporter;
@@ -96,6 +99,8 @@ public sealed class HistoryView : OperatorView
         _list = NewList([
             .. HistoryPresentation.CoreHeaders.Select((title, i) => (title, HistoryColumnLayout.CoreDesignWidths[i])),
             ("Fields (CAMERA / FIXED)", HistoryColumnLayout.AggregateDesignWidth)]);
+        // Double-click (or Enter) opens the scan with its picture from the image archive.
+        _list.ItemActivate += (_, _) => ShowDetails();
 
         SuspendLayout();
         BuildLayout();
@@ -428,6 +433,68 @@ public sealed class HistoryView : OperatorView
             HistoryPresentation.AggregateHeader(_browser.View ?? HistoryViewKind.All),
             HistoryColumnLayout.Scaled(HistoryColumnLayout.AggregateDesignWidth, dpi));
         PageKit.FillLastColumn(_list);
+    }
+
+    private void ShowDetails()
+    {
+        if (_list.SelectedItems.Count == 0 || _list.SelectedItems[0].Tag is not Guid eventId
+            || _browser.Rows.FirstOrDefault(row => row.SourceEventId == eventId) is not { } scan)
+        {
+            return;
+        }
+
+        var status = HistoryPresentation.Result(scan.Result);
+        string Local(DateTimeOffset at) =>
+            $"{at.ToLocalTime():yyyy-MM-dd HH:mm:ss.fff}  ({at.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture)} UTC)";
+        var details = new ScanDetails(
+            scan.Result switch
+            {
+                ScanResult.Pass => SmartTrack.ClientCore.Presentation.ScanRowStatus.Pass,
+                ScanResult.Red => SmartTrack.ClientCore.Presentation.ScanRowStatus.Red,
+                _ => SmartTrack.ClientCore.Presentation.ScanRowStatus.NoRead,
+            },
+            status,
+            scan.Barcode,
+            scan.CapturedAt,
+            scan.SourceEventId,
+            [
+                new DetailGroup("Result", [
+                    new DetailLine("Status", status),
+                    new DetailLine("RED reasons", HistoryPresentation.Reasons(scan.Reasons)),
+                    new DetailLine("Reject request", HistoryPresentation.RejectStatus(scan.RejectRequestState)),
+                ]),
+                new DetailGroup("Camera", [
+                    new DetailLine("Barcode", scan.Barcode.Length == 0 ? "(none)" : scan.Barcode, Mono: true),
+                    new DetailLine("Score", $"{scan.CameraScore}   (minimum {scan.ScoreThreshold})"),
+                    new DetailLine("Count", $"{scan.CameraCount.ToString(CultureInfo.InvariantCulture)}   (expected "
+                                            + $"{scan.ExpectedCameraCount.ToString(CultureInfo.InvariantCulture)})"),
+                    new DetailLine("Camera fields", string.Join("   ", scan.CameraFields.Select(f => $"{f.Name}={f.Value}")), Mono: true),
+                    new DetailLine("Field issues", HistoryPresentation.Issues(scan)),
+                ]),
+                new DetailGroup("Product", [
+                    new DetailLine("Factory", scan.FactoryCode),
+                    new DetailLine("Product", $"{scan.ProductCode}  {scan.ProductName}".Trim()),
+                    new DetailLine("Batch", scan.BatchCode ?? ""),
+                    new DetailLine("Profile version", scan.ProfileVersionNumber.ToString(CultureInfo.InvariantCulture)),
+                    new DetailLine("Operator", scan.Operator ?? ""),
+                    new DetailLine("SAP code", scan.SapCode ?? ""),
+                    new DetailLine("DN number", scan.DnNumber ?? ""),
+                    new DetailLine("Customer", scan.Customer ?? ""),
+                ]),
+                new DetailGroup("Time", [
+                    new DetailLine("Captured", Local(scan.CapturedAt)),
+                    new DetailLine("Recorded", Local(scan.RecordedAt)),
+                ]),
+                new DetailGroup("Traceability", [
+                    new DetailLine("Fixed fields", string.Join("   ", scan.FixedFields.Select(f => $"{f.Name}={f.Value}"))),
+                    new DetailLine("Other fields", HistoryPresentation.Aggregate(scan.OtherFields)),
+                ]),
+                new DetailGroup("Record", [
+                    new DetailLine("Source event ID", scan.SourceEventId.ToString(), Mono: true),
+                ]),
+            ]);
+        using var dialog = new ScanDetailsDialog(details, _archive);
+        dialog.ShowDialog(this);
     }
 
     private static ListViewItem Item(HistoryScanView scan)

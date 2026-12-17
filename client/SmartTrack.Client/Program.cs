@@ -269,6 +269,7 @@ internal static class Program
         builder.Services.AddTransient<SapMappingsView>();
         builder.Services.AddTransient<ProductionDataView>();
         builder.Services.AddTransient<CameraSettingsView>();
+        builder.Services.AddTransient<ImageArchiveSettingsView>();
         builder.Services.AddTransient<MachineView>();
         builder.Services.AddTransient<MachineLinkView>();
         builder.Services.AddTransient<MachineProfilesView>();
