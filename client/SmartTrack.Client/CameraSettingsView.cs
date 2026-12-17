@@ -53,6 +53,10 @@ public sealed class CameraSettingsView : OperatorView
         Text = "Start the USB camera reader with Smart Track", UseMnemonic = false,
     };
     private readonly TextBox _readerCamera = Box();
+    private readonly ComboBox _readerSource = NewCombo();
+    private readonly TextBox _readerCognex = Box();
+    private readonly ComboBox _readerRead = NewCombo();
+    private readonly TextBox _readerQrKey = Box();
     private readonly TextBox _readerLayout = Box();
     private readonly TextBox _readerLatency = Box();
     private readonly Button _readerBrowse = Command("Choose layout file", 200);
@@ -110,6 +114,17 @@ public sealed class CameraSettingsView : OperatorView
             var saved = _reader.Store.Load();
             _readerOn.Checked = saved.Enabled;
             _readerCamera.Text = saved.Camera.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            _readerSource.Items.AddRange(["USB camera (this PC)", "Cognex camera (network)"]);
+            _readerSource.SelectedIndex = saved.Source == VisionCameraSource.Cognex ? 1 : 0;
+            _readerCognex.Text = saved.CognexAddress;
+            _readerCognex.MaxLength = 15;
+            _readerRead.Items.AddRange(["Digits (OCR)", "QR code", "Digits + QR code"]);
+            _readerRead.SelectedIndex = (int)saved.Read;
+            _readerQrKey.Text = saved.QrKey;
+            _readerQrKey.MaxLength = VisionReaderSettings.MaxQrKeyLength;
+            _readerSource.SelectedIndexChanged += (_, _) => ShowReaderChoices();
+            _readerRead.SelectedIndexChanged += (_, _) => ShowReaderChoices();
+            ShowReaderChoices();
             _readerLayout.Text = saved.LayoutFile;
             _readerLatency.Text = saved.LatencyMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
             _readerStatus.Text = _reader.Status.Text;
@@ -133,6 +148,17 @@ public sealed class CameraSettingsView : OperatorView
         {
             _reader.StatusChanged -= Reader_StatusChanged;
         }
+    }
+
+    /// <summary>Only the boxes that apply: the camera number for a USB camera, the IP address for a Cognex camera,
+    /// the layout file when digits are read, the QR code part when the QR code is the barcode.</summary>
+    private void ShowReaderChoices()
+    {
+        var cognex = _readerSource.SelectedIndex == 1;
+        _readerCamera.Enabled = !cognex;
+        _readerCognex.Enabled = cognex;
+        _readerLayout.Enabled = _readerBrowse.Enabled = _readerRead.SelectedIndex != 1;
+        _readerQrKey.Enabled = _readerRead.SelectedIndex == 1;
     }
 
     private void Reader_StatusChanged(object? sender, VisionReaderStatus status) => OnUi(() => _readerStatus.Text = status.Text);
@@ -171,7 +197,12 @@ public sealed class CameraSettingsView : OperatorView
             return;
         }
 
-        var settings = new VisionReaderSettings(_readerOn.Checked, camera, _readerLayout.Text.Trim(), latency);
+        var settings = new VisionReaderSettings(
+            _readerOn.Checked, camera, _readerLayout.Text.Trim(), latency,
+            _readerSource.SelectedIndex == 1 ? VisionCameraSource.Cognex : VisionCameraSource.Usb,
+            _readerCognex.Text.Trim(),
+            _readerRead.SelectedIndex switch { 1 => VisionReadMode.Qr, 2 => VisionReadMode.Both, _ => VisionReadMode.Ocr },
+            _readerQrKey.Text.Trim());
         if (_reader.Store.Save(settings) is { } problem)
         {
             _readerResult.Text = "Not saved: " + problem;
@@ -410,12 +441,18 @@ public sealed class CameraSettingsView : OperatorView
         camera.Add(_lock);
         if (_reader is not null)
         {
-            var reader = left.Add(new Section("USB camera reader (this PC)"));
-            reader.Add(PageKit.Note("For a USB camera instead of the SICK camera. Set the Camera IP address above to 127.0.0.1, "
-                                    + "and the bottle counter in Settings › Machine link: the reader takes one picture per bottle."));
+            var reader = left.Add(new Section("Camera reader (this PC)"));
+            reader.Add(PageKit.Note("For a USB or Cognex camera instead of the SICK camera: the camera takes the pictures, this PC reads "
+                                    + "them. Set the Camera IP address above to 127.0.0.1. A USB camera needs the bottle counter "
+                                    + "(Settings › Machine link). A Cognex camera triggers itself (sensor on its trigger input, or "
+                                    + "In-Sight's Trigger button) unless the bottle counter is set; then Smart Track triggers it."));
             reader.Add(_readerOn);
-            reader.Add(PageKit.Pair(PageKit.Field("Camera number (0 = first)", _readerCamera), PageKit.Field("Camera delay (ms)", _readerLatency)));
-            reader.Add(PageKit.Field("Label layout file", _readerLayout));
+            reader.Add(PageKit.Pair(PageKit.Field("Camera", _readerSource), PageKit.Field("Cognex camera IP address", _readerCognex)));
+            reader.Add(PageKit.Pair(PageKit.Field("USB camera number (0 = first)", _readerCamera), PageKit.Field("Camera delay (ms)", _readerLatency)));
+            reader.Add(PageKit.Pair(PageKit.Field("Read", _readerRead), PageKit.Field("QR code part (empty = all)", _readerQrKey)));
+            reader.Add(PageKit.Note("QR code part: the name of a parameter of the web address in the QR code, for example t "
+                                    + "to use only what follows t=. The whole QR code is still recorded (field QR)."));
+            reader.Add(PageKit.Field("Label layout file (for digits)", _readerLayout));
             reader.Add(PageKit.Buttons(_readerBrowse, _readerSave));
             reader.Add(_readerStatus);
             reader.Add(PageKit.HideWhenEmpty(_readerResult));

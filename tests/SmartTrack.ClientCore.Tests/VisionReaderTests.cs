@@ -65,7 +65,7 @@ public sealed class VisionReaderTests : IDisposable
 
         Assert.Null(problem);
         Assert.Equal(
-            ["serve", "--webcam", "1", "--layout", @"C:\labels\layout.json", "--host", "127.0.0.1", "--port", "2111",
+            ["serve", "--webcam", "1", "--layout", @"C:\labels\layout.json", "--read", "ocr", "--host", "127.0.0.1", "--port", "2111",
              "--trigger", "command", "--latency-ms", "40", "--image-folder", @"C:\images"],
             arguments);
         Assert.DoesNotContain("--image-folder", VisionReaderHost.Arguments(settings, Camera(), Machine(), true, out _)!);
@@ -83,6 +83,76 @@ public sealed class VisionReaderTests : IDisposable
 
         Assert.Null(VisionReaderHost.Arguments(settings, Camera(host, port), Machine(counter), layoutExists, out var found));
         Assert.Contains(problem, found);
+    }
+
+    [Fact]
+    public void A_cognex_camera_triggers_itself_without_a_bottle_counter_and_is_triggered_with_one()
+    {
+        var settings = new VisionReaderSettings(true, 0, "", 0, VisionCameraSource.Cognex, "192.168.3.100", VisionReadMode.Qr, "t");
+
+        var self = VisionReaderHost.Arguments(settings, Camera(folder: @"C:\images"), Machine(counter: ""), layoutExists: false, out var problem);
+        Assert.Null(problem);
+        Assert.Equal(
+            ["serve", "--cognex", "192.168.3.100", "--read", "qr", "--qr-key", "t", "--host", "127.0.0.1", "--port", "2111",
+             "--trigger", "camera", "--image-folder", @"C:\images"],
+            self);
+
+        var triggered = VisionReaderHost.Arguments(settings with { LatencyMilliseconds = 20 }, Camera(), Machine(), false, out _)!;
+        Assert.Equal(["--trigger", "command", "--latency-ms", "20"], triggered.Skip(triggered.Count - 4));
+    }
+
+    [Fact]
+    public void Digits_need_the_layout_and_both_reads_digits_with_the_qr_code()
+    {
+        var both = new VisionReaderSettings(true, 0, @"C:\labels\layout.json", 0, VisionCameraSource.Cognex, "192.168.3.100", VisionReadMode.Both, "t");
+        var arguments = VisionReaderHost.Arguments(both, Camera(), Machine(counter: ""), layoutExists: true, out _)!;
+        Assert.Equal(["--layout", @"C:\labels\layout.json", "--read", "both"], arguments.Skip(3).Take(4));
+        Assert.DoesNotContain("--qr-key", arguments); // the part applies only when the QR code is the barcode
+        Assert.Null(VisionReaderHost.Arguments(both, Camera(), Machine(counter: ""), layoutExists: false, out var problem));
+        Assert.Contains("does not exist", problem);
+
+        Assert.Contains("layout", (both with { LayoutFile = "" }).Problem());
+        Assert.Null((both with { LayoutFile = "", Read = VisionReadMode.Qr }).Problem());
+    }
+
+    [Theory]
+    [InlineData("", "IP address")]
+    [InlineData("127.0.0.1", "IP address")]
+    [InlineData("192.168.3", "IP address")]
+    [InlineData("camera.local", "IP address")]
+    public void A_cognex_camera_needs_its_ip_address(string address, string problem)
+    {
+        var settings = new VisionReaderSettings(false, 0, "", 0, VisionCameraSource.Cognex, address, VisionReadMode.Qr);
+        Assert.Contains(problem, settings.Problem());
+    }
+
+    [Theory]
+    [InlineData("t", true)]
+    [InlineData("", true)]
+    [InlineData("serial_no.2-x", true)]
+    [InlineData("t;x", false)]
+    [InlineData("t x", false)]
+    [InlineData("中", false)]
+    public void The_qr_code_part_is_a_parameter_name(string key, bool valid)
+    {
+        var settings = new VisionReaderSettings(false, 0, "", 0, Read: VisionReadMode.Qr, QrKey: key);
+        Assert.Equal(valid, settings.Problem() is null);
+    }
+
+    [Fact]
+    public void Settings_saved_before_the_cognex_camera_read_as_a_usb_camera_reading_digits()
+    {
+        var store = new VisionReaderStore(_folder);
+        var layout = Path.Combine(_folder, "layout.json").Replace("\\", "\\\\");
+        File.WriteAllText(store.FilePath, $"{{\"Enabled\":true,\"Camera\":1,\"LayoutFile\":\"{layout}\",\"LatencyMilliseconds\":40}}");
+
+        var loaded = store.Load();
+
+        Assert.True(loaded.Enabled);
+        Assert.Equal((VisionCameraSource.Usb, "", VisionReadMode.Ocr, ""), (loaded.Source, loaded.CognexAddress, loaded.Read, loaded.QrKey));
+        var cognex = loaded with { Source = VisionCameraSource.Cognex, CognexAddress = "192.168.3.100", Read = VisionReadMode.Both, QrKey = "t" };
+        Assert.Null(store.Save(cognex));
+        Assert.Equal(cognex, store.Load());
     }
 
     private VisionReaderHost Host(string? program, VisionReaderSettings settings, out string log)

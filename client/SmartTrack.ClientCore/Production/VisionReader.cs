@@ -10,20 +10,62 @@ using SmartTrack.ClientCore.Machine;
 
 namespace SmartTrack.ClientCore.Production;
 
+/// <summary>Which camera the reader takes its pictures from.</summary>
+public enum VisionCameraSource
+{
+    /// <summary>A USB camera on this PC (Camera number).</summary>
+    Usb,
+
+    /// <summary>A Cognex In-Sight camera on the network (its IP address): pictures by FTP, triggered over Native Mode.</summary>
+    Cognex,
+}
+
+/// <summary>What the reader sends as the barcode.</summary>
+public enum VisionReadMode
+{
+    /// <summary>The digit row (OCR, with the taught label layout).</summary>
+    Ocr,
+
+    /// <summary>The label's QR code: its whole content, or one parameter of the web address in it (QrKey).</summary>
+    Qr,
+
+    /// <summary>The digit row; the QR code's content is also recorded, as the Camera field QR.</summary>
+    Both,
+}
+
 /// <summary>
-/// The USB camera reader (vision, <c>SmartTrack.Vision.exe</c>) on this PC: whether Smart Track starts it, which camera
-/// it uses, where the taught label layout is, and the camera's delay. Saved in the client's state folder.
+/// The camera reader (vision, <c>SmartTrack.Vision.exe</c>) on this PC: whether Smart Track starts it, which camera it
+/// uses (a USB camera, or a Cognex camera by its IP address), what it reads (digits, QR code or both), where the taught
+/// label layout is, and the camera's delay. Saved in the client's state folder; a file saved before the Cognex camera
+/// and the QR code existed reads as a USB camera reading digits.
 /// </summary>
-public sealed record VisionReaderSettings(bool Enabled, int Camera, string LayoutFile, int LatencyMilliseconds)
+public sealed record VisionReaderSettings(
+    bool Enabled,
+    int Camera,
+    string LayoutFile,
+    int LatencyMilliseconds,
+    VisionCameraSource Source = VisionCameraSource.Usb,
+    string CognexAddress = "",
+    VisionReadMode Read = VisionReadMode.Ocr,
+    string QrKey = "")
 {
     public const int MaxCamera = 9;
     public const int MaxLatencyMilliseconds = 1000;
+    public const int MaxQrKeyLength = 32;
 
     public static VisionReaderSettings Off { get; } = new(false, 0, "", 0);
 
-    /// <summary>Why these values cannot be saved, or null. A layout file is required only when the reader is on.</summary>
+    /// <summary>The digit row needs the taught label layout; the QR code alone does not.</summary>
+    public bool NeedsLayout => Read != VisionReadMode.Qr;
+
+    /// <summary>Why these values cannot be saved, or null. A layout file is required only when the reader is on and reads digits.</summary>
     public string? Problem()
     {
+        if (!Enum.IsDefined(Source) || !Enum.IsDefined(Read))
+        {
+            return "Choose the camera and what it reads.";
+        }
+
         if (Camera is < 0 or > MaxCamera)
         {
             return $"The camera number must be 0 to {MaxCamera} (0 is the first camera Windows found).";
@@ -34,13 +76,28 @@ public sealed record VisionReaderSettings(bool Enabled, int Camera, string Layou
             return $"The camera delay must be 0 to {MaxLatencyMilliseconds} ms.";
         }
 
-        if (Enabled && (string.IsNullOrWhiteSpace(LayoutFile) || !Path.IsPathFullyQualified(LayoutFile)))
+        if (Source == VisionCameraSource.Cognex
+            && (!IPAddress.TryParse(CognexAddress ?? "", out var address) || address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork
+                || IPAddress.IsLoopback(address) || (CognexAddress ?? "").Count(c => c == '.') != 3))
         {
-            return "Choose the label layout file (layout.json, made with the reader's teach command).";
+            return "Type the Cognex camera's IP address, for example 192.168.3.100.";
+        }
+
+        if ((QrKey ?? "").Length > MaxQrKeyLength || (QrKey ?? "").Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-')))
+        {
+            return $"The QR code part is the name of a web address parameter (for example t): letters, digits, '_', '.', '-', {MaxQrKeyLength} at most. Leave it empty to use the whole QR code.";
+        }
+
+        if (Enabled && NeedsLayout && (string.IsNullOrWhiteSpace(LayoutFile) || !Path.IsPathFullyQualified(LayoutFile)))
+        {
+            return "Choose the label layout file (layout.json, made with the reader's teach command). Reading the QR code alone needs none.";
         }
 
         return null;
     }
+
+    /// <summary>"USB camera reader" or "Cognex camera reader", for the status line.</summary>
+    public string Name => Source == VisionCameraSource.Cognex ? "Cognex camera reader" : "USB camera reader";
 }
 
 public sealed class VisionReaderStore(string directory)
@@ -54,7 +111,11 @@ public sealed class VisionReaderStore(string directory)
         try
         {
             var stored = JsonSerializer.Deserialize<VisionReaderSettings>(File.ReadAllText(FilePath));
-            return stored is not null && stored.Problem() is null ? stored with { LayoutFile = stored.LayoutFile ?? "" } : VisionReaderSettings.Off;
+            stored = stored is null ? null : stored with
+            {
+                LayoutFile = stored.LayoutFile ?? "", CognexAddress = stored.CognexAddress ?? "", QrKey = stored.QrKey ?? "",
+            };
+            return stored is not null && stored.Problem() is null ? stored : VisionReaderSettings.Off;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
         {
@@ -172,27 +233,42 @@ public sealed class VisionReaderHost : IAsyncDisposable, IDisposable
         ArgumentNullException.ThrowIfNull(camera);
         ArgumentNullException.ThrowIfNull(machine);
         problem = settings.Problem()
-            ?? (!layoutExists ? $"the label layout file {settings.LayoutFile} does not exist." : null)
+            ?? (settings.NeedsLayout && !layoutExists ? $"the label layout file {settings.LayoutFile} does not exist." : null)
             ?? (!string.Equals(camera.Mode, CameraOptions.SickTcpMode, StringComparison.Ordinal)
                 ? "the Camera is not set to the real camera connection (SICK TCP)." : null)
             ?? (!IsThisPc(camera.Host)
                 ? "the Camera IP address must be 127.0.0.1 (the reader runs on this PC). Set it in the Camera result link above." : null)
             ?? (camera.Port is < 1 or > 65535 ? "the Camera TCP port is not set." : null)
-            ?? (string.IsNullOrWhiteSpace(machine.BottleCounter)
+            ?? (settings.Source == VisionCameraSource.Usb && string.IsNullOrWhiteSpace(machine.BottleCounter)
                 ? "the reader takes one picture per bottle, so it needs the bottle counter (Settings › Machine link)." : null);
         if (problem is not null)
         {
             return null;
         }
 
-        var arguments = new List<string>
+        // A USB camera is always triggered by Smart Track (bottle counter). A Cognex camera is triggered by Smart Track
+        // when the bottle counter is set (SE8 over Native Mode), otherwise it triggers itself (its trigger input, or
+        // the Trigger button of In-Sight Explorer) and each picture it takes is one result.
+        var triggered = settings.Source == VisionCameraSource.Usb || !string.IsNullOrWhiteSpace(machine.BottleCounter);
+        var arguments = new List<string> { "serve" };
+        arguments.AddRange(settings.Source == VisionCameraSource.Cognex
+            ? ["--cognex", settings.CognexAddress]
+            : ["--webcam", settings.Camera.ToString(CultureInfo.InvariantCulture)]);
+        if (settings.NeedsLayout)
         {
-            "serve", "--webcam", settings.Camera.ToString(CultureInfo.InvariantCulture),
-            "--layout", settings.LayoutFile,
-            "--host", "127.0.0.1", "--port", camera.Port.ToString(CultureInfo.InvariantCulture),
-            "--trigger", "command",
-            "--latency-ms", settings.LatencyMilliseconds.ToString(CultureInfo.InvariantCulture),
-        };
+            arguments.AddRange(["--layout", settings.LayoutFile]);
+        }
+
+        arguments.AddRange(["--read", settings.Read.ToString().ToLowerInvariant()]);
+        if (settings.Read == VisionReadMode.Qr && settings.QrKey.Length > 0)
+        {
+            arguments.AddRange(["--qr-key", settings.QrKey]);
+        }
+
+        arguments.AddRange(["--host", "127.0.0.1", "--port", camera.Port.ToString(CultureInfo.InvariantCulture)]);
+        arguments.AddRange(triggered
+            ? ["--trigger", "command", "--latency-ms", settings.LatencyMilliseconds.ToString(CultureInfo.InvariantCulture)]
+            : ["--trigger", "camera"]);
         if (camera.ImagePreview.Folder is { Length: > 0 } folder
             && string.Equals(camera.ImagePreview.Match, "ImageNumber", StringComparison.Ordinal)
             && string.Equals(camera.ImagePreview.NumberField, "Img", StringComparison.Ordinal))
@@ -202,6 +278,14 @@ public sealed class VisionReaderHost : IAsyncDisposable, IDisposable
 
         return arguments;
     }
+
+    /// <summary>"digits", "QR code", "QR code (t)" or "digits + QR code".</summary>
+    public static string ReadText(VisionReaderSettings settings) => settings.Read switch
+    {
+        VisionReadMode.Qr => settings.QrKey.Length > 0 ? $"QR code ({settings.QrKey})" : "QR code",
+        VisionReadMode.Both => "digits + QR code",
+        _ => "digits",
+    };
 
     private static bool IsThisPc(string host) =>
         string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
@@ -235,7 +319,7 @@ public sealed class VisionReaderHost : IAsyncDisposable, IDisposable
 
             if (Arguments(settings, _camera(), _machine(), File.Exists(settings.LayoutFile), out var problem) is not { } arguments)
             {
-                SetStatus(VisionReaderState.Problem, $"USB camera reader: NOT STARTED - {problem}");
+                SetStatus(VisionReaderState.Problem, $"{settings.Name}: NOT STARTED - {problem}");
                 return;
             }
 
@@ -263,7 +347,7 @@ public sealed class VisionReaderHost : IAsyncDisposable, IDisposable
             catch (Exception exception) when (exception is Win32Exception or IOException or InvalidOperationException)
             {
                 _logger.LogError("The USB camera reader could not be started ({ExceptionType}).", exception.GetType().Name);
-                SetStatus(VisionReaderState.Problem, $"USB camera reader: NOT STARTED - Windows refused to start it ({exception.Message}).");
+                SetStatus(VisionReaderState.Problem, $"{settings.Name}: NOT STARTED - Windows refused to start it ({exception.Message}).");
                 return;
             }
 
@@ -271,7 +355,9 @@ public sealed class VisionReaderHost : IAsyncDisposable, IDisposable
             TimeSpan pause;
             _logger.LogInformation("USB camera reader started (camera {Camera}, delay {Latency} ms). Pid={Pid}",
                 settings.Camera, settings.LatencyMilliseconds, process.Id);
-            SetStatus(VisionReaderState.Running, $"USB camera reader: RUNNING (camera {settings.Camera}, delay {settings.LatencyMilliseconds} ms).");
+            SetStatus(VisionReaderState.Running, settings.Source == VisionCameraSource.Cognex
+                ? $"{settings.Name}: RUNNING (camera {settings.CognexAddress}, reads {ReadText(settings)})."
+                : $"{settings.Name}: RUNNING (camera {settings.Camera}, delay {settings.LatencyMilliseconds} ms, reads {ReadText(settings)}).");
             using (process)
             {
                 try
@@ -289,7 +375,7 @@ public sealed class VisionReaderHost : IAsyncDisposable, IDisposable
                 _logger.LogWarning("The USB camera reader stopped by itself (exit code {Code}); starting it again in {Pause} s.",
                     process.ExitCode, pause.TotalSeconds);
                 SetStatus(VisionReaderState.Restarting,
-                    $"USB camera reader: STOPPED (exit code {process.ExitCode}) - starting again in {pause.TotalSeconds:0} s. "
+                    $"{settings.Name}: STOPPED (exit code {process.ExitCode}) - starting again in {pause.TotalSeconds:0} s. "
                     + $"See {Path.Combine(_logDirectory, "vision-reader.log")}.");
             }
 

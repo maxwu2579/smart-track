@@ -5,6 +5,8 @@
     python -m smarttrack_vision serve  --layout layout.json --folder photos\\ --per-second 3
     python -m smarttrack_vision serve  --layout layout.json --webcam 0
     python -m smarttrack_vision serve  --layout layout.json --webcam 0 --trigger command
+    python -m smarttrack_vision serve  --cognex 192.168.3.100 --read qr            (each picture the camera takes)
+    python -m smarttrack_vision serve  --cognex 192.168.3.100 --layout layout.json --trigger command
     python -m smarttrack_vision trigger --count 10 --per-second 3     (plays Smart Track's part)
 """
 
@@ -24,7 +26,7 @@ import cv2
 import numpy as np
 
 from .locate import LabelLayout, extract_digits, fixed_layout, teach
-from .reader import DigitReader
+from .reader import READ_MODES, DigitReader, LabelReader
 from .result_line import format_line
 from .server import ResultServer
 from .sources import folder_frames, read_image, webcam_frames
@@ -48,13 +50,19 @@ def _teach(args: argparse.Namespace) -> int:
     return 0
 
 
+def _make_reader(args: argparse.Namespace) -> LabelReader:
+    """The reader of the chosen mode. The digit row needs a layout (layout.json in the working folder by default)."""
+    layout = args.layout or (None if args.read == "qr" else "layout.json")
+    return LabelReader(args.read, LabelLayout.load(Path(layout)) if layout else None, args.qr_key)
+
+
 def _bench(args: argparse.Namespace) -> int:
-    reader = DigitReader(LabelLayout.load(Path(args.layout)))
+    reader = _make_reader(args)
     rows, times = [], []
     for frame in folder_frames(Path(args.folder)):
         report = reader.read(frame.image)
         times.append(report.milliseconds)
-        verdict = ("" if frame.expected is None
+        verdict = ("" if frame.expected is None or args.read == "qr"  # a file name holds the digits, not the QR code
                    else "RIGHT" if report.result.text == frame.expected
                    else "NO_READ" if report.result.is_no_read else "WRONG")
         rows.append([frame.name, frame.expected or "", report.result.text, report.raw_text,
@@ -67,7 +75,9 @@ def _bench(args: argparse.Namespace) -> int:
         writer.writerow(["file", "expected", "read", "raw", "score", "reason", "ms", "verdict"])
         writer.writerows(rows)
     known = [r for r in rows if r[1]]
-    print(f"\n{len(rows)} images, median {statistics.median(times):.1f} ms, slowest {max(times):.1f} ms")
+    read = sum(1 for r in rows if r[2])
+    print(f"\n{len(rows)} images, {read} read ({read / len(rows):.0%}), median {statistics.median(times):.1f} ms,"
+          f" slowest {max(times):.1f} ms")
     if known:
         for verdict in ("RIGHT", "WRONG", "NO_READ"):
             n = sum(r[7] == verdict for r in known)
@@ -97,9 +107,18 @@ def save_preview(image: np.ndarray, folder: Path, number: int) -> Path:
 def _serve(args: argparse.Namespace) -> int:
     if args.trigger == "command":
         return _serve_on_trigger(args)
-    reader = DigitReader(LabelLayout.load(Path(args.layout)))
-    frames = (webcam_frames(args.webcam, args.per_second) if args.webcam is not None
-              else folder_frames(Path(args.folder), args.per_second, repeat=args.repeat))
+    reader = _make_reader(args)
+    camera = None
+    if args.cognex:
+        from .cognex import CognexCamera, cognex_frames
+
+        camera = CognexCamera(args.cognex)
+        frames = cognex_frames(camera)
+        log.info("Cognex camera %s: each picture it takes is read (%s)", args.cognex, args.read)
+    elif args.webcam is not None:
+        frames = webcam_frames(args.webcam, args.per_second)
+    else:
+        frames = folder_frames(Path(args.folder), args.per_second, repeat=args.repeat)
     image_folder = Path(args.image_folder) if args.image_folder else None
     server = ResultServer(args.host, args.port).start()
     try:
@@ -115,14 +134,23 @@ def _serve(args: argparse.Namespace) -> int:
         pass
     finally:
         server.close()
+        if camera is not None:
+            camera.close()
     return 0
 
 
 def _serve_on_trigger(args: argparse.Namespace) -> int:
     from .trigger import FolderGrabber, TriggerService, WebcamGrabber
 
-    reader = DigitReader(LabelLayout.load(Path(args.layout)))
-    grabber = WebcamGrabber(args.webcam) if args.webcam is not None else FolderGrabber(Path(args.folder))
+    reader = _make_reader(args)
+    if args.cognex:
+        from .cognex import CognexCamera, CognexGrabber
+
+        grabber = CognexGrabber(CognexCamera(args.cognex))
+    elif args.webcam is not None:
+        grabber = WebcamGrabber(args.webcam)
+    else:
+        grabber = FolderGrabber(Path(args.folder))
     image_folder = Path(args.image_folder) if args.image_folder else None
 
     def preview(outcome) -> None:
@@ -208,8 +236,20 @@ def _selfcheck(args: argparse.Namespace) -> int:
     import cv2
 
     RapidOCR()(np.full((48, 160, 3), 255, dtype=np.uint8))
+    from .qr import decode_qr
+
+    decode_qr(np.full((48, 160, 3), 255, dtype=np.uint8))  # the QR code decoder is packaged too
     print(f"selfcheck ok (opencv {cv2.__version__})")
     return 0
+
+
+def _read_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--read", choices=READ_MODES, default="ocr",
+                   help="ocr: the digit row is the barcode; qr: the QR code is the barcode; both: the digit row, with"
+                        " the QR code's content as the field QR")
+    p.add_argument("--qr-key", default="", metavar="NAME",
+                   help="with --read qr: use only this parameter of the web address in the QR code (e.g. t);"
+                        " default: the whole content")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -227,21 +267,25 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("bench", help="read every photo of a folder and report")
     p.add_argument("folder")
-    p.add_argument("--layout", default="layout.json")
+    p.add_argument("--layout", help="the taught digit row (default layout.json; not needed with --read qr)")
+    _read_options(p)
     p.set_defaults(run=_bench)
 
     p = sub.add_parser("serve", help="act as the camera for Smart Track (TCP, SICK result format)")
-    p.add_argument("--layout", default="layout.json")
+    p.add_argument("--layout", help="the taught digit row (default layout.json; not needed with --read qr)")
     src = p.add_mutually_exclusive_group(required=True)
     src.add_argument("--folder", help="pretend camera: the photos of this folder")
     src.add_argument("--webcam", type=int, help="webcam index (desk tests only)")
+    src.add_argument("--cognex", metavar="IP", help="Cognex In-Sight camera at this address (FTP + Native Mode)")
+    _read_options(p)
     p.add_argument("--per-second", type=float, default=3.0)
     p.add_argument("--repeat", action="store_true", help="loop over the folder")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=2111)
     p.add_argument("--image-folder", help="also save each image here for Smart Track's preview")
-    p.add_argument("--trigger", choices=["timer", "command"], default="timer",
-                   help="timer: a result every 1/per-second s (tests); command: one result per TRIGGER line"
+    p.add_argument("--trigger", choices=["timer", "camera", "command"], default="timer",
+                   help="timer: a result every 1/per-second s (tests); camera (same as timer with --cognex): a result"
+                        " for each picture the Cognex camera takes by itself; command: one result per TRIGGER line"
                         " from Smart Track (production)")
     p.add_argument("--latency-ms", type=float, default=0.0,
                    help="trigger mode: use the first image arriving this long after the trigger (camera delay)")

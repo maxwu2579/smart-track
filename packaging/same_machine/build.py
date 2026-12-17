@@ -122,7 +122,7 @@ def main() -> None:
 
     # --- USB camera reader (vision, x64): started by the client when switched on in Settings > Camera ----------
     vision_python = os.environ.get("SMARTTRACK_VISION_PYTHON") or sys.executable
-    run(vision_python, "-c", "import cv2, numpy, onnxruntime, rapidocr_onnxruntime, PyInstaller")
+    run(vision_python, "-c", "import cv2, numpy, onnxruntime, rapidocr_onnxruntime, zxingcpp, PyInstaller")
     run(vision_python, "-m", "PyInstaller", "--noconfirm", "--onedir", "--console",
         "--name", "SmartTrack.Vision", "--distpath", out / "vision",
         "--workpath", work / "pyinstaller-vision", "--specpath", work,
@@ -130,6 +130,8 @@ def main() -> None:
         # The OCR models and settings as data, its code compiled into the archive (no .py files shipped).
         "--collect-data", "rapidocr_onnxruntime", "--collect-submodules", "rapidocr_onnxruntime",
         "--collect-binaries", "onnxruntime",
+        # The QR code decoder (Read: QR code), a compiled module imported only when the QR code is read.
+        "--hidden-import", "zxingcpp", "--collect-binaries", "zxingcpp",
         "--exclude-module", "pytest", "--exclude-module", "tkinter",
         HERE / "vision_entry.py")
     result = subprocess.run([str(out / "vision/SmartTrack.Vision/SmartTrack.Vision.exe"), "selfcheck"],

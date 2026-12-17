@@ -58,3 +58,54 @@ class DigitReader:
 
 def _ms(start: float) -> float:
     return (time.perf_counter() - start) * 1000
+
+
+READ_MODES = ("ocr", "qr", "both")
+
+
+class LabelReader:
+    """What is sent as the barcode (Settings › Camera › Read):
+
+    * ``ocr``: the digit row (as :class:`DigitReader`);
+    * ``qr``: the label's QR code: its whole content, or one parameter of the web address in it
+      (``qr_key``, e.g. ``t``). Score 100 when read; when the QR code is not read, or has no such
+      parameter, a no-read. When only a part is used, the whole content is also sent as the field QR;
+    * ``both``: the digit row is the barcode, and the QR code's content is sent as the field QR
+      (traceability: a QR code not read leaves the field out and changes nothing else).
+
+    The QR code needs no taught layout; the digit row does.
+    """
+
+    def __init__(self, mode: str = "ocr", layout: LabelLayout | None = None, qr_key: str = ""):
+        from .qr import valid_key_name
+
+        if mode not in READ_MODES:
+            raise ValueError(f"read mode must be one of {', '.join(READ_MODES)}")
+        if mode != "qr" and layout is None:
+            raise ValueError("reading the digits needs a taught layout (--layout)")
+        if not valid_key_name(qr_key):
+            raise ValueError("the QR parameter name may use letters, digits, '_', '.' and '-' (32 at most)")
+        self.mode = mode
+        self._qr_key = qr_key
+        self._digits = DigitReader(layout) if mode != "qr" else None
+
+    def read(self, image: np.ndarray, extra: dict[str, str] | None = None) -> ReadReport:
+        from .qr import decode_qr, line_value, qr_key
+
+        start = time.perf_counter()
+        extra = dict(extra or {})
+        content = decode_qr(image) if self.mode != "ocr" else None
+        if self.mode == "qr":
+            if content is None:
+                return ReadReport(ReadResult.no_read(extra), "", "qr_not_found", _ms(start))
+            whole = line_value(content)
+            key = line_value(qr_key(content, self._qr_key))
+            if key != whole:
+                extra["QR"] = whole
+            if not key:
+                return ReadReport(ReadResult.no_read(extra), content, "qr_key_missing", _ms(start))
+            return ReadReport(ReadResult(key, 100.0, extra), content, "ok", _ms(start))
+        if content is not None:
+            extra["QR"] = line_value(content)
+        report = self._digits.read(image, extra)
+        return ReadReport(report.result, report.raw_text, report.reason, _ms(start))
