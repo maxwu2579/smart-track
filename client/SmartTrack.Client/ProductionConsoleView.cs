@@ -39,6 +39,7 @@ public sealed class ProductionConsoleView : OperatorView
         AutoSize = false, AutoEllipsis = true, Height = 22, Width = 120,
         Font = Theme.Body(9.5f), ForeColor = Theme.Ink2,
         Margin = new Padding(0, 2, 0, 0),
+        Visible = false,
     };
     private readonly NoteLabel _exportWarning = new() { Visible = false, Tone = Tone.Warn };
     private readonly FixedFieldEditor _fixedFields;
@@ -468,6 +469,7 @@ public sealed class ProductionConsoleView : OperatorView
         var factoryId = _console.Factory?.Id;
         var generation = ++_sapGeneration;
         _sapLine.Text = "";
+        _sapLine.Visible = false;
         _productDetailsTip.SetToolTip(_sapLine, null);
         _exportWarning.Visible = false;
         if (_sap is null || product is null || factoryId is null || !CartonBarcode.IsSapCode(product.Code))
@@ -491,6 +493,7 @@ public sealed class ProductionConsoleView : OperatorView
                 _sapLine.Text = !mapping.Ok ? "DN not read"
                     : mapping.Value is { } found ? $"DN {found.DnNumber} · {found.Customer}"
                     : "NO DN — recorded without DN";
+                _sapLine.Visible = _sapLine.Text.Length > 0;
                 _productDetailsTip.SetToolTip(_sapLine,
                     $"SAP {product.Code}\nDN {mapping.Value?.DnNumber ?? "—"}\nCustomer {mapping.Value?.Customer ?? "—"}\nCarton extra {_console.CartonExtra ?? "—"}");
                 if (export.Ok && export.Value is { Enabled: true, LastError: { Length: > 0 } error })
@@ -498,6 +501,7 @@ public sealed class ProductionConsoleView : OperatorView
                     _exportWarning.Text = $"Automatic export failed: {SapPresentation.ErrorText(error)}. Production is not affected.";
                     _exportWarning.Visible = true;
                 }
+                UpdateRunMessagesVisibility();
             });
         }
         catch (Exception) when (!IsDisposed && !Disposing)
@@ -505,6 +509,7 @@ public sealed class ProductionConsoleView : OperatorView
             if (generation == _sapGeneration && _console.Product?.Id == product.Id)
             {
                 _sapLine.Text = "DN not read";
+                _sapLine.Visible = true;
                 _sapLine.ForeColor = Theme.Tone(Tone.Warn).Fore;
                 _productDetailsTip.SetToolTip(_sapLine,
                     $"SAP {product.Code}\nDN not read\nCustomer —\nCarton extra {_console.CartonExtra ?? "—"}");
@@ -681,18 +686,28 @@ public sealed class ProductionConsoleView : OperatorView
             _stripCard.Note = counters.Total == 0 ? "no results in this session"
                 : $"{counters.Total} · session {_console.Session}{(running ? "" : " (stopped)")}";
             _limitsAlert.Set("LIMITS DIFFER FROM THOSE SHOWN", _console.LimitsNotice);
-            // Running, nothing blocks Start: the label gives its room to the run bar.
-            _blockerLabel.Visible = !running;
-            _blockerLabel.Text = running ? ""
+            // Show Start blocker on screen when Start is unavailable (touchscreens have no hover);
+            // when Ready or Running, give the space back to the stage.
+            var showBlocker = !running && (_console.IsStarting || blocker is not null);
+            _blockerLabel.Visible = showBlocker;
+            _blockerLabel.Text = !showBlocker ? ""
                 : _console.IsStarting ? "Verifying the context with the backend..."
-                : blocker is null ? "Ready: Start is available."
                 : $"Start is unavailable: {blocker}";
-            _blockerLabel.Tone = running || _console.IsStarting ? Tone.Neutral : blocker is null ? Tone.Info : Tone.Bad;
+            _blockerLabel.Tone = _console.IsStarting ? Tone.Info : Tone.Bad;
             _contextFeedback.Visible = _contextFeedback.Text.Length > 0 && _contextFeedback.Text != _blockerLabel.Text;
+            UpdateRunMessagesVisibility();
         }
         finally
         {
             _rendering = false;
+        }
+    }
+
+    private void UpdateRunMessagesVisibility()
+    {
+        if (_runMessages is not null)
+        {
+            _runMessages.Visible = _blockerLabel.Visible || _contextFeedback.Visible || _exportWarning.Visible || _plcPreparationLabel.Visible;
         }
     }
 
@@ -1261,10 +1276,12 @@ public sealed class ProductionConsoleView : OperatorView
                 _plcPreparationLabel.Tone = Tone.Info;
                 // The FakePLC has no station to open: the SIMULATION badge already says so.
                 _plcPreparationLabel.Visible = _plcStatus.RealPlc;
+                UpdateRunMessagesVisibility();
                 var prepared = await _rejectDriver.PrepareWithResultAsync(token);
                 if (IsDisposed) return;
                 _plcPreparationLabel.Text = prepared.Summary;
                 _plcPreparationLabel.Tone = prepared.Opened == false ? Tone.Warn : Tone.Neutral;
+                UpdateRunMessagesVisibility();
                 _plcOpenAlert.Set("PLC STATION NOT OPENED — REJECT OUTPUT NOT READY",
                     prepared.Opened == false ? prepared.Summary + " Check the PLC settings. Production is running, but Rejects may not be written." : null);
                 if (prepared.Opened == false) SetLastFault(prepared.Summary);
@@ -2031,6 +2048,7 @@ public sealed class ProductionConsoleView : OperatorView
 
     private TableLayoutPanel? _root;
     private TableLayoutPanel? _center;
+    private TableLayoutPanel? _runMessages;
     private Shown? _latestShown;
     private bool? _tightApplied;
     private bool _tight;
@@ -2120,32 +2138,31 @@ public sealed class ProductionConsoleView : OperatorView
         _minScore.Font = _expectedCount.Font = Theme.Head(_tight ? 15f : 18f, FontStyle.Bold);
         _resultBarcode.Font = Theme.Mono(_tight ? 13f : 17f, FontStyle.Bold);
         _scoreValue.Font = _countValue.Font = Theme.Head(_tight ? 13f : 16f, FontStyle.Bold);
-        _lockButton.TouchHeight = _tight ? 44 : 56;
-        _startButton.TouchHeight = _stopButton.TouchHeight = _tight ? 48 : 64;
+        _lockButton.TouchHeight = _tight ? 44 : 52;
+        _startButton.TouchHeight = _stopButton.TouchHeight = _tight ? 48 : 56;
         _startButton.Font = _stopButton.Font = Theme.Head(_tight ? 13f : 15f, FontStyle.Bold);
         ShowLatest(_latestShown);
     }
 
     private Control BuildRunBar()
     {
-        // One row: run state · Product · limits (or why there are none) · Batch · why Start is unavailable · Lock ·
-        // Start/Stop. The last action's answer and the PLC station result go on a second row, only when set.
+        // One compact row: run state · Product · limits · Batch · Lock · Start/Stop.
+        // Blocker reason, action feedback and transient PLC station status share a collapsible second row.
         var bar = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 7, RowCount = 2,
-            BackColor = Theme.Panel, Padding = new Padding(14, 10, 14, 8), Margin = new Padding(0, 0, 0, 10),
+            Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 6, RowCount = 2,
+            BackColor = Theme.Panel, Padding = new Padding(12, 6, 12, 6), Margin = new Padding(0, 0, 0, 8),
         };
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         bar.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        _runState.Margin = new Padding(0, 6, 0, 0);
+        _runState.Margin = new Padding(0, 4, 0, 0);
         _runSession.Margin = new Padding(0, 2, 0, 0);
         bar.Controls.Add(Group(null, _runState, _runSession), 0, 0);
         _productText.Visible = false;
@@ -2158,9 +2175,6 @@ public sealed class ProductionConsoleView : OperatorView
         {
             productGroup.SetCellPosition(productGroup.Controls[row], new TableLayoutPanelCellPosition(0, row));
         }
-        // Reserve the same one-line detail space for ordinary and SAP Products.
-        productGroup.RowStyles[3] = new RowStyle(SizeType.Absolute, 26);
-        productGroup.RowStyles[4] = new RowStyle(SizeType.Absolute, 24);
         bar.Controls.Add(productGroup, 1, 0);
 
         _limitTiles.AutoSize = true;
@@ -2178,7 +2192,7 @@ public sealed class ProductionConsoleView : OperatorView
         _limitsVersion.Margin = new Padding(6, 0, 0, 0);
         var limitsHead = new FlowLayoutPanel
         {
-            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = new Padding(0, 0, 0, 4), BackColor = Theme.Panel,
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = new Padding(0, 0, 0, 3), BackColor = Theme.Panel,
         };
         limitsHead.Controls.Add(limitsCaption);
         limitsHead.Controls.Add(_limitsVersion);
@@ -2186,7 +2200,7 @@ public sealed class ProductionConsoleView : OperatorView
         _refreshLimitsButton.Anchor = AnchorStyles.None;
         _refreshLimitsButton.Margin = new Padding(4, 0, 0, 0);
         // Limits in force, or (when there are none yet) why not, beside the Product.
-        _limitsMessage.MaximumSize = new Size(260, 0);
+        _limitsMessage.MaximumSize = new Size(220, 0);
         _limitsMessage.Margin = new Padding(0, 0, 6, 0);
         var limitsRow = new FlowLayoutPanel
         {
@@ -2201,22 +2215,16 @@ public sealed class ProductionConsoleView : OperatorView
         _batchGroup = Group("BATCH", _batchBox);
         bar.Controls.Add(_batchGroup, 3, 0);
 
-        // Why Start is unavailable (or that it is ready), right of the Batch.
-        _blockerLabel.MaximumSize = new Size(240, 0);
-        _blockerLabel.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
-        _blockerLabel.Margin = new Padding(0, 0, 16, 0);
-        bar.Controls.Add(_blockerLabel, 4, 0);
-
         _lockButton.AutoSize = true;
-        _lockButton.TouchHeight = 56;
+        _lockButton.TouchHeight = 52;
         _lockButton.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
-        _lockButton.Margin = new Padding(0, 0, 16, 0);
-        bar.Controls.Add(_lockButton, 5, 0);
+        _lockButton.Margin = new Padding(0, 0, 10, 0);
+        bar.Controls.Add(_lockButton, 4, 0);
 
-        _startButton.TouchHeight = 64;
-        _stopButton.TouchHeight = 64;
+        _startButton.TouchHeight = 56;
+        _stopButton.TouchHeight = 56;
         _startButton.AutoSize = _stopButton.AutoSize = true;
-        _startButton.Padding = _stopButton.Padding = new Padding(18, 0, 18, 0);
+        _startButton.Padding = _stopButton.Padding = new Padding(16, 0, 16, 0);
         _startButton.Margin = new Padding(0, 0, 8, 0);
         _stopButton.Margin = new Padding(0);
         _startButton.AccessibleName = "Start Production";
@@ -2228,25 +2236,25 @@ public sealed class ProductionConsoleView : OperatorView
         };
         run.Controls.Add(_startButton);
         run.Controls.Add(_stopButton);
-        bar.Controls.Add(run, 6, 0);
+        bar.Controls.Add(run, 5, 0);
 
-        // The last action's answer and the PLC station result: one line each, only when set.
+        // Collapsible message row: visible only when a blocker, action feedback, export warning or PLC open note is shown.
         var messages = Column();
+        _runMessages = messages;
         messages.AutoSize = true;
-        // Shrinks back when a message clears or gets shorter (the default only grows, leaving an empty band).
         messages.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         messages.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
-        messages.Margin = new Padding(0, 6, 0, 0);
-        foreach (var label in new[] { _contextFeedback, _exportWarning, _plcPreparationLabel })
+        messages.Margin = new Padding(0, 4, 0, 0);
+        foreach (var label in new[] { _blockerLabel, _contextFeedback, _exportWarning, _plcPreparationLabel })
         {
-            label.Margin = new Padding(0, 0, 0, 4);
+            label.Margin = new Padding(0, 0, 0, 3);
             messages.Controls.Add(label);
         }
 
         Finish(messages);
-        FitWidth(messages, _contextFeedback, _exportWarning, _plcPreparationLabel);
+        FitWidth(messages, _blockerLabel, _contextFeedback, _exportWarning, _plcPreparationLabel);
         bar.Controls.Add(messages, 0, 1);
-        bar.SetColumnSpan(messages, 7);
+        bar.SetColumnSpan(messages, 6);
         return bar;
     }
 
@@ -2257,7 +2265,7 @@ public sealed class ProductionConsoleView : OperatorView
         group.AutoSize = true;
         group.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         group.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
-        group.Margin = new Padding(0, 0, 16, 0);
+        group.Margin = new Padding(0, 0, 10, 0);
         if (caption is not null)
         {
             var label = Caption(caption);
