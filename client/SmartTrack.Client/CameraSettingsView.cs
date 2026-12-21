@@ -57,7 +57,7 @@ public sealed class CameraSettingsView : OperatorView
     private readonly CheckBox _readerOn = new()
     {
         AutoSize = true, ForeColor = Theme.Ink, Font = Theme.Body(10.5f, FontStyle.Bold), Margin = new Padding(0, 6, 0, 2),
-        Text = "Start the USB camera reader with Smart Track", UseMnemonic = false,
+        Text = "Start the camera reader with Smart Track", UseMnemonic = false,
     };
     private readonly TextBox _readerCamera = Box();
     private readonly ComboBox _readerSource = NewCombo();
@@ -92,6 +92,7 @@ public sealed class CameraSettingsView : OperatorView
     private readonly Button _readerBrowse = Command("Choose layout file", 200);
     private readonly Button _readerSave = Command("Save and restart reader", 200);
     private readonly Button _readerTools = Command("Edit reading tools...", 200);
+    private readonly List<(Control Row, Func<int, bool, bool> Shown)> _readerRows = [];
     private readonly Label _readerStatus = Line("", bold: true);
     private readonly Label _readerResult = Line("");
     private bool _rendering;
@@ -220,24 +221,19 @@ public sealed class CameraSettingsView : OperatorView
 
     /// <summary>Only the boxes that apply: the camera number for a USB camera, the IP address for a Cognex camera,
     /// the layout file when digits are read, the QR code part when the QR code is the barcode.</summary>
+    /// <summary>Only what the chosen camera and Read use is shown (Read: 0 text row, 1 code, 2 text row + codes, 3 reading tools).</summary>
     private void ShowReaderChoices()
     {
         var cognex = _readerSource.SelectedIndex == 1;
-        _readerCamera.Enabled = !cognex;
-        _readerCognex.Enabled = cognex;
-        var tools = _readerRead.SelectedIndex == 3;
-        _readerLayout.Enabled = _readerBrowse.Enabled = _readerRead.SelectedIndex is 0 or 2;
-        _readerQrKey.Enabled = _readerCodeType.Enabled = _readerRead.SelectedIndex == 1;
-        _readerDnMask.Enabled = _readerRead.SelectedIndex is 1 or 2;
-        _readerDnText.Enabled = _readerDnMask.Enabled && _readerDnMask.Text.Trim().Length > 0;
-        var codes = _readerRead.SelectedIndex != 0;
-        var textRow = _readerRead.SelectedIndex is 0 or 2;
-        _readerDecoder.Enabled = _readerTimeout.Enabled = _readerMinGrade.Enabled = codes;
-        _readerExpectCodes.Enabled = codes && !tools;
-        _readerCodeFormat.Enabled = _readerRead.SelectedIndex == 1;
-        _readerOcrChars.Enabled = _readerOcrFormat.Enabled = _readerDotPrint.Enabled = textRow;
-        _readerOcrCustom.Enabled = textRow && _readerOcrChars.SelectedIndex == 3;
-        _readerTextFields.Enabled = !tools;
+        var read = Math.Max(0, _readerRead.SelectedIndex);
+        SuspendLayout();
+        foreach (var (row, shown) in _readerRows)
+        {
+            row.Visible = shown(read, cognex);
+        }
+
+        _readerDnText.Enabled = _readerDnMask.Text.Trim().Length > 0;
+        ResumeLayout(true);
     }
 
     private void Reader_StatusChanged(object? sender, VisionReaderStatus status) => OnUi(() => _readerStatus.Text = status.Text);
@@ -583,51 +579,78 @@ public sealed class CameraSettingsView : OperatorView
         if (_reader is not null)
         {
             var reader = left.Add(new Section("Camera reader (this PC)"));
-            reader.Add(PageKit.Note("For a USB or Cognex camera instead of the SICK camera: the camera takes the pictures, this PC reads "
-                                    + "them. Set the Camera IP address above to 127.0.0.1. A USB camera needs the bottle counter "
-                                    + "(Settings › Machine link). A Cognex camera triggers itself (sensor on its trigger input, or "
-                                    + "In-Sight's Trigger button) unless the bottle counter is set; then Smart Track triggers it."));
+            T Row<T>(T control, Func<int, bool, bool> shown) where T : Control
+            {
+                reader.Add(control);
+                _readerRows.Add((control, shown));
+                return control;
+            }
+
+            static bool Always(int read, bool cognex) => true;
+            static bool TextRow(int read, bool cognex) => read is 0 or 2;
+            static bool Codes(int read, bool cognex) => read is 1 or 2 or 3;
+
+            reader.Add(PageKit.Note("A USB or Cognex camera instead of the SICK camera: the camera takes the pictures, this PC reads "
+                                    + "them. Set the Camera IP address above to 127.0.0.1."));
             reader.Add(_readerOn);
-            reader.Add(PageKit.Pair(PageKit.Field("Camera", _readerSource), PageKit.Field("Cognex IP address", _readerCognex)));
-            reader.Add(PageKit.Pair(PageKit.Field("USB camera index", _readerCamera), PageKit.Field("Camera delay (ms)", _readerLatency)));
-            reader.Add(PageKit.Pair(PageKit.Field("Read", _readerRead), PageKit.Field("Barcode is the", _readerCodeType)));
-            reader.Add(PageKit.Pair(PageKit.Field("Code parameter", _readerQrKey), PageKit.Field("Label DN pattern", _readerDnMask)));
-            reader.Add(_readerDnText);
-            reader.Add(PageKit.Note("USB index: 0 = first camera. Every code in the picture is recorded as a Camera field named by its "
-                                    + "type (QR, DataMatrix, Code128...). Code parameter: blank = the whole code, or a web address "
-                                    + "key such as t to use only what follows t=. Label DN pattern: # a digit, @ a letter, * any "
-                                    + "one character, e.g. S###########; the DN found is recorded as LabelDN (only recorded, it "
-                                    + "changes no result). Blank = no DN."));
-            reader.Add(PageKit.Field("Label layout file (for the text row)", _readerLayout));
 
-            reader.Add(PageKit.Caption("Codes"));
-            reader.Add(PageKit.Pair(PageKit.Field("Decoder", _readerDecoder), PageKit.Field("Timeout (ms, 0 = none)", _readerTimeout)));
-            reader.Add(PageKit.Note("Fast: one pass. Balanced: also at twice the size (small codes). Aggressive: also with more "
-                                    + "contrast, sharpening and other thresholds, for faint or damaged codes; slower when a code is "
-                                    + "missing. Each code is recorded with a print quality grade 0-4 (4 best; an estimate, not an ISO "
-                                    + "verification), its pixels per module and angle."));
+            // The camera.
+            reader.Add(PageKit.Pair(PageKit.Field("Camera", _readerSource), PageKit.Field("Camera delay (ms)", _readerLatency)));
+            Row(PageKit.Field("Cognex IP address", _readerCognex), (_, cognex) => cognex);
+            Row(PageKit.Field("USB camera index (0 = the first camera)", _readerCamera), (_, cognex) => !cognex);
+            Row(PageKit.Note("A USB camera takes one picture per bottle, so it needs the bottle counter (Settings › Machine link). "
+                             + "Camera delay: how long after the bottle signal the picture is taken."), (_, cognex) => !cognex);
+            Row(PageKit.Note("A Cognex camera triggers itself (sensor on its trigger input) unless the bottle counter is set; then "
+                             + "Smart Track triggers it, after the camera delay."), (_, cognex) => cognex);
 
-            reader.Add(PageKit.Caption("Text (OCR)"));
-            reader.Add(PageKit.Pair(PageKit.Field("Text row characters", _readerOcrChars), PageKit.Field("Custom characters", _readerOcrCustom)));
-            reader.Add(_readerDotPrint);
-            reader.Add(PageKit.Field("Text fields found anywhere in the picture (NAME=PATTERN; ...)", _readerTextFields));
-            reader.Add(PageKit.Note("For example Batch=#######; Date=##.##.####. Each one found is recorded as a field of that name. "
-                                    + "Reading the printed text of the whole picture adds 0.2 to 0.4 s a bottle. 4 at most."));
+            // What is read.
+            reader.Add(PageKit.Caption("What is read"));
+            reader.Add(PageKit.Field("Read", _readerRead));
+            Row(PageKit.Note("Text row: one printed line, at the place taught in the layout file. Code: one code is the barcode; "
+                             + "every other code is recorded too. Reading tools: boxes drawn on a picture, each a code or a text."), Always);
+            Row(PageKit.Pair(PageKit.Field("Barcode is the", _readerCodeType), PageKit.Field("Code parameter (blank = whole code)", _readerQrKey)),
+                (read, _) => read == 1);
+            Row(PageKit.Note("Code parameter: for a code holding a web address, a key such as t keeps only what follows t=."),
+                (read, _) => read == 1);
+            Row(PageKit.Field("Label layout file (made with the reader's teach command)", _readerLayout), TextRow);
+            Row(PageKit.Buttons(_readerBrowse), TextRow);
+            Row(PageKit.Buttons(_readerTools), (read, _) => read == 3);
+            Row(PageKit.Note("Each box is a code or a text, recorded as a field of its name, with its own pattern; one is the "
+                             + "barcode. The label must be in the same place in every picture. Changing them needs SYSADMIN."),
+                (read, _) => read == 3);
 
+            // Label DN (code reading only).
+            Row(PageKit.Caption("Label DN"), (read, _) => read is 1 or 2);
+            Row(PageKit.Field("Label DN pattern (blank = no DN)", _readerDnMask), (read, _) => read is 1 or 2);
+            Row(_readerDnText, (read, _) => read is 1 or 2);
+            Row(PageKit.Note("Only when the DN is printed on the label: its form, e.g. S###########. The DN found is recorded as "
+                             + "LabelDN; it changes no result."), (read, _) => read is 1 or 2);
+
+            // How codes are read.
+            Row(PageKit.Caption("Codes"), Codes);
+            Row(PageKit.Pair(PageKit.Field("Decoder", _readerDecoder), PageKit.Field("Timeout (ms, 0 = none)", _readerTimeout)), Codes);
+            Row(PageKit.Note("Balanced suits most labels. Fast: one try. Aggressive: also tries harder on faint or damaged codes "
+                             + "(slower when a code is missing). Each code is recorded with a print grade 0-4 (4 best)."), Codes);
+
+            // How text is read.
+            Row(PageKit.Caption("Text (OCR)"), (read, _) => read != 3);
+            Row(PageKit.Field("Text row characters", _readerOcrChars), TextRow);
+            Row(PageKit.Field("Custom characters", _readerOcrCustom), (read, _) => TextRow(read, false) && _readerOcrChars.SelectedIndex == 3);
+            Row(_readerDotPrint, TextRow);
+            Row(PageKit.Field("Text found anywhere in the picture (NAME=PATTERN; ...)", _readerTextFields), (read, _) => read != 3);
+            Row(PageKit.Note("For example Batch=#######: a 7-digit number anywhere is recorded as Batch. Adds 0.2 to 0.4 s a "
+                             + "bottle. Blank = none."), (read, _) => read != 3);
+
+            // Checks.
             reader.Add(PageKit.Caption("Checks"));
-            reader.Add(PageKit.Pair(PageKit.Field("Expected codes (0 = no check)", _readerExpectCodes), PageKit.Field("Minimum grade", _readerMinGrade)));
-            reader.Add(PageKit.Pair(PageKit.Field("Barcode pattern (Read: Code)", _readerCodeFormat), PageKit.Field("Text row pattern", _readerOcrFormat)));
+            Row(PageKit.Field("Expected codes (0 = no check)", _readerExpectCodes), (read, _) => read is 1 or 2);
+            Row(PageKit.Field("Minimum code grade", _readerMinGrade), Codes);
+            Row(PageKit.Field("Barcode pattern (blank = any)", _readerCodeFormat), (read, _) => read == 1);
+            Row(PageKit.Field("Text row pattern (blank = any)", _readerOcrFormat), TextRow);
             reader.Add(PageKit.Field("When a check fails", _readerOnFail));
-            reader.Add(PageKit.Note("A text field that is not found also fails. Record only: the field Check says OK, or FAIL and why. "
-                                    + "Reject the bottle: a failed check is sent as a no-read (NO_READ, rejected) and what was read is "
-                                    + "kept in the field Barcode."));
-            reader.Add(PageKit.Caption("Reading tools"));
-            reader.Add(PageKit.Note("Read: Reading tools draws boxes on a picture of the label (as SICK Nova): each box is a code or "
-                                    + "a text, recorded as a field of its name, with its own pattern; one of them is the barcode, and "
-                                    + "the field Check says which did not pass. The label must be in the same place in every picture. "
-                                    + "Changing them needs SYSADMIN."));
-            reader.Add(PageKit.Buttons(_readerTools));
-            reader.Add(PageKit.Buttons(_readerBrowse, _readerSave));
+            reader.Add(PageKit.Note("Patterns: # a digit, @ a letter, * any one character. The field Check says OK, or FAIL and why. "
+                                    + "Reject the bottle: a failed check is a no-read (rejected); what was read is kept in Barcode."));
+            reader.Add(PageKit.Buttons(_readerSave));
             reader.Add(_readerStatus);
             reader.Add(PageKit.HideWhenEmpty(_readerResult));
         }
