@@ -129,6 +129,13 @@ public sealed class ProductionConsoleView : OperatorView
     private readonly Alert _plcAlert = new(Tone.Warn);
     private readonly Alert _plcOpenAlert = new(Tone.Warn);
     private readonly Alert _limitsAlert = new(Tone.Warn);
+    private readonly Alert _dnAlert = new(Tone.Warn);
+    private readonly DarkButton _dnAlertOk = new("OK", ButtonKind.Primary, 9.5f) { AutoSize = true, TouchHeight = 44 };
+    // The DN shown for the selected SAP Product, checked again every 15 s: a new picklist file changes it while production runs.
+    private readonly System.Windows.Forms.Timer _dnPoll = new() { Interval = 15000 };
+    private (Guid ProductId, string? Dn, string? Customer)? _shownDn;
+    private Guid? _dnAlertProductId;
+    private bool _dnChecking;
     private readonly DarkButton _resumeButton = new("Resume Reject output...", ButtonKind.Warn, 9.5f) { AutoSize = true, TouchHeight = 44, Visible = false };
 
     private readonly Card _resultCard = new("Latest result");
@@ -338,6 +345,12 @@ public sealed class ProductionConsoleView : OperatorView
             alert.Changed += (_, _) => UpdateAlertSummary();
         }
         _interlockPoll.Tick += (_, _) => ShowInterlock();
+        _dnAlert.Controls.Add(_dnAlertOk, 1, 0);
+        _dnAlert.SetRowSpan(_dnAlertOk, 2);
+        _dnAlertOk.Margin = new Padding(8, 0, 0, 0);
+        _dnAlertOk.Click += (_, _) => _dnAlert.Set("DN CHANGED", null);
+        _dnPoll.Tick += async (_, _) => await CheckDnAsync();
+        _dnPoll.Start();
         _console.Changed += Console_Changed;
         _console.BatchUnlocked += Console_BatchUnlocked;
         _fixedFields.Changed += FixedFields_Changed;
@@ -409,6 +422,8 @@ public sealed class ProductionConsoleView : OperatorView
         _interlock.Changed -= Interlock_Changed;
         _interlockPoll.Stop();
         _interlockPoll.Dispose();
+        _dnPoll.Stop();
+        _dnPoll.Dispose();
         if (_preview is FolderPreviewPanel preview)
         {
             preview.Dispose();
@@ -497,6 +512,12 @@ public sealed class ProductionConsoleView : OperatorView
         var product = _console.Product;
         var factoryId = _console.Factory?.Id;
         var generation = ++_sapGeneration;
+        _shownDn = null;
+        if (_dnAlert.IsActive && _dnAlertProductId != product?.Id)
+        {
+            _dnAlert.Set("DN CHANGED", null); // about another Product
+        }
+
         _sapLine.Text = "";
         _sapLine.Visible = false;
         _productDetailsTip.SetToolTip(_sapLine, null);
@@ -517,14 +538,8 @@ public sealed class ProductionConsoleView : OperatorView
                     return;
                 }
 
-                _sapLine.ForeColor = mapping.Ok && mapping.Value is not null
-                    ? Theme.Ink2 : Theme.Tone(Tone.Warn).Fore;
-                _sapLine.Text = !mapping.Ok ? "DN not read"
-                    : mapping.Value is { } found ? $"DN {found.DnNumber} · {found.Customer}"
-                    : "NO DN — recorded without DN";
-                _sapLine.Visible = _sapLine.Text.Length > 0;
-                _productDetailsTip.SetToolTip(_sapLine,
-                    $"SAP {product.Code}\nDN {mapping.Value?.DnNumber ?? "—"}\nCustomer {mapping.Value?.Customer ?? "—"}\nCarton extra {_console.CartonExtra ?? "—"}");
+                ShowSapLine(product, mapping.Ok, mapping.Value);
+                _shownDn = mapping.Ok ? (product.Id, mapping.Value?.DnNumber, mapping.Value?.Customer) : null;
                 if (export.Ok && export.Value is { Enabled: true, LastError: { Length: > 0 } error })
                 {
                     _exportWarning.Text = $"Automatic export failed: {SapPresentation.ErrorText(error)}. Production is not affected.";
@@ -544,6 +559,64 @@ public sealed class ProductionConsoleView : OperatorView
                     $"SAP {product.Code}\nDN not read\nCustomer —\nCarton extra {_console.CartonExtra ?? "—"}");
             }
             _logger?.LogWarning("Could not read the SAP mapping of the selected Product.");
+        }
+    }
+
+    private void ShowSapLine(ProductResponse product, bool read, SapMapping? mapping)
+    {
+        _sapLine.ForeColor = read && mapping is not null ? Theme.Ink2 : Theme.Tone(Tone.Warn).Fore;
+        _sapLine.Text = !read ? "DN not read"
+            : mapping is { } found ? $"DN {found.DnNumber} · {found.Customer}"
+            : "NO DN — recorded without DN";
+        _sapLine.Visible = _sapLine.Text.Length > 0;
+        _productDetailsTip.SetToolTip(_sapLine,
+            $"SAP {product.Code}\nDN {mapping?.DnNumber ?? "—"}\nCustomer {mapping?.Customer ?? "—"}\nCarton extra {_console.CartonExtra ?? "—"}");
+    }
+
+    /// <summary>
+    /// Reads the selected SAP Product's mapping again; when its DN or customer is no longer the one shown, shows the new
+    /// one and the DN CHANGED notice (until OK). The scans already carry the new DN: the backend copies it at each scan.
+    /// </summary>
+    private async Task CheckDnAsync()
+    {
+        var product = _console.Product;
+        var factoryId = _console.Factory?.Id;
+        if (_dnChecking || _sap is null || IsDisposed || Disposing || product is null || factoryId is null
+            || _shownDn is not { } shown || shown.ProductId != product.Id)
+        {
+            return;
+        }
+
+        _dnChecking = true;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var mapping = await _sap.LookupAsync(factoryId.Value, product.Code, timeout.Token);
+            if (!mapping.Ok || IsDisposed || Disposing || _console.Product?.Id != product.Id || _shownDn != shown)
+            {
+                return;
+            }
+
+            var text = DnChangeNotice.Describe(shown.Dn, shown.Customer, mapping.Value?.DnNumber, mapping.Value?.Customer, DateTimeOffset.Now);
+            if (text is null)
+            {
+                return;
+            }
+
+            _logger?.LogInformation("The SAP mapping of the selected Product changed: DN {OldDn} -> {NewDn}.",
+                shown.Dn ?? "none", mapping.Value?.DnNumber ?? "none");
+            _shownDn = (product.Id, mapping.Value?.DnNumber, mapping.Value?.Customer);
+            ShowSapLine(product, true, mapping.Value);
+            _dnAlertProductId = product.Id;
+            _dnAlert.Set("DN CHANGED", text);
+        }
+        catch (Exception) when (!IsDisposed && !Disposing)
+        {
+            // Not read this time (backend busy or away): the next check tries again; the backend alert reports an outage.
+        }
+        finally
+        {
+            _dnChecking = false;
         }
     }
 
@@ -2520,7 +2593,7 @@ public sealed class ProductionConsoleView : OperatorView
     }
 
     private Alert[] AllAlerts() =>
-        [_interlockAlert, _backendAlert, _cameraAlert, _plcAlert, _plcOpenAlert, _limitsAlert];
+        [_interlockAlert, _backendAlert, _cameraAlert, _dnAlert, _plcAlert, _plcOpenAlert, _limitsAlert];
 
     private void UpdateAlertSummary()
     {
