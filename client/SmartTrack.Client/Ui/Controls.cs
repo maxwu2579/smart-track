@@ -130,7 +130,18 @@ internal sealed class DarkButton : Button
 
     protected override void OnMouseUp(MouseEventArgs mevent) { _down = false; Invalidate(); base.OnMouseUp(mevent); }
 
-    protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+    protected override void OnEnabledChanged(EventArgs e)
+    {
+        Cursor = Enabled ? Cursors.Hand : Cursors.Default;
+        if (!Enabled)
+        {
+            _hover = false;
+            _down = false;
+        }
+
+        Invalidate();
+        base.OnEnabledChanged(e);
+    }
 
     protected override void OnPaint(PaintEventArgs pevent)
     {
@@ -154,8 +165,15 @@ internal sealed class DarkButton : Button
 
         if (border != Color.Transparent)
         {
-            using var pen = new Pen(border);
-            g.DrawRectangle(pen, r);
+            var penWidth = Math.Max(1f, (float)Math.Round(Theme.Scale(this)));
+            using var pen = new Pen(border, penWidth);
+            if (!Enabled && _kind != ButtonKind.Nav)
+            {
+                pen.DashStyle = DashStyle.Dash;
+            }
+
+            var inset = (int)(penWidth / 2f);
+            g.DrawRectangle(pen, inset, inset, Math.Max(1, Width - 1 - (inset * 2)), Math.Max(1, Height - 1 - (inset * 2)));
         }
 
         if (_kind == ButtonKind.Nav && _selected)
@@ -178,7 +196,10 @@ internal sealed class DarkButton : Button
     {
         if (!Enabled)
         {
-            return _kind == ButtonKind.Nav ? (Theme.Top, Color.Transparent, Theme.Disabled) : (Theme.Hex(0x0C1424), Theme.Line2, Theme.Disabled);
+            // Unified neutral disabled look (no green/red/cyan tint) with higher-contrast ink and dashed border.
+            return _kind == ButtonKind.Nav
+                ? (Theme.Top, Color.Transparent, Theme.Hex(0x7B8CA6))
+                : (Theme.Hex(0x0E1626), Theme.Hex(0x334866), Theme.Hex(0x8A9BB5));
         }
 
         return _kind switch

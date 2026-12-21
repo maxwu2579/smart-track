@@ -626,6 +626,9 @@ public sealed class ProductionConsoleView : OperatorView
             _lockButton.Kind = locked ? ButtonKind.Primary : ButtonKind.Neutral;
             _lockButton.Enabled = _enabled && (locked ? _console.CanUnlockBatch : _console.CanLockBatch);
             _lockButton.AccessibleDescription = locked ? "The Batch selection is locked in this window only." : "Start never locks the Batch.";
+            _resultsTip.SetToolTip(_lockButton, _lockButton.Enabled
+                ? (locked ? "Unlock the Batch selection" : "Lock the selected Batch")
+                : (locked ? "Stop production before unlocking the Batch." : "Select a Product and Batch first."));
 
             var running = _console.IsRunning;
             _runState.Text = running ? "● PRODUCTION RUNNING" : _console.IsStarting ? "● STARTING..." : "● NOT RUNNING";
@@ -635,6 +638,10 @@ public sealed class ProductionConsoleView : OperatorView
             var blocker = _console.StartBlocker ?? (running || _console.IsStarting ? null : _feed.StartBlocker);
             _startButton.Enabled = _enabled && blocker is null;
             _stopButton.Enabled = _enabled && running;
+            _resultsTip.SetToolTip(_startButton, _startButton.Enabled
+                ? "Start production"
+                : running ? "Production is already running." : blocker is not null ? $"Start is unavailable: {blocker}" : "Start is unavailable.");
+            _resultsTip.SetToolTip(_stopButton, _stopButton.Enabled ? "Stop production" : "Production is not running.");
             // With the real Camera configured, synthetic input is off: no fabricated scan mixes into real production.
             // Only with the FakeCamera as the effective source: never as a stand-in for a real Camera.
             var fakeInput = _enabled && _feed.AllowsFakeInput;
@@ -2007,6 +2014,7 @@ public sealed class ProductionConsoleView : OperatorView
         _resultsInfo.Text = _resultsCleared is { } at ? $"{rows} · cleared {at:HH:mm}, see History" : rows;
         _clearResultsButton.Enabled = count > 0;
         _resultsTip.SetToolTip(_resultsInfo, _resultsInfo.Text);
+        _resultsTip.SetToolTip(_clearResultsButton, count > 0 ? "Clear live results list on screen (History is kept)" : "No live results to clear.");
     }
 
     private readonly ToolTip _resultsTip = new();
