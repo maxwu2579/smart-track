@@ -199,6 +199,9 @@ class LabelReader:
         allowed = o.ocr_custom.replace(" ", "") if o.ocr_chars == "custom" else CHAR_SETS[o.ocr_chars]
         self._digits = DigitReader(layout, allowed, o.dot_print) if mode != "qr" else None
         self._text_ocr = None
+        if self._fields or o.dn_text:
+            # Loaded now, not at the first bottle (loading and a first run take seconds).
+            self._text_lines(np.full((64, 160, 3), 255, np.uint8))
 
     def read(self, image: np.ndarray, extra: dict[str, str] | None = None) -> ReadReport:
         from .codes import DN_FIELD, DN_FROM_FIELD, MAX_CODES, decode_all, field_names, find_dn, is_type, matches_mask
