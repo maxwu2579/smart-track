@@ -163,6 +163,11 @@ public sealed class ProductionConsoleView : OperatorView
     private readonly DarkButton _warningsTab = new("REJECT WARNINGS", ButtonKind.Nav, 9.5f);
     private readonly DarkList _resultsList = new() { Dock = DockStyle.Fill };
     private readonly Panel _warningsPanel = new() { Dock = DockStyle.Fill, BackColor = Theme.Panel, Visible = false };
+    // Live results: the list, with its row count and CLEAR above it (the list only; History, the counters and the
+    // Reject warnings are never cleared from here).
+    private readonly Panel _resultsPanel = new() { Dock = DockStyle.Fill, BackColor = Theme.Panel };
+    private readonly Label _resultsInfo = Lbl(9f, Theme.Ink2, body: true, text: "0 rows");
+    private readonly DarkButton _clearResultsButton = new("CLEAR", ButtonKind.Neutral, 9f);
     private readonly DarkList _warningsList = new() { Dock = DockStyle.Fill };
     private readonly Label _warningsLabel = Lbl(9f, Theme.Ink2, body: true);
     private readonly DarkButton _refreshButton = new("Refresh", ButtonKind.Neutral, 9f);
@@ -300,6 +305,7 @@ public sealed class ProductionConsoleView : OperatorView
         _liveTab.Click += (_, _) => ShowTab(warnings: false);
         _warningsTab.Click += (_, _) => ShowTab(warnings: true);
         _resultsList.ItemActivate += (_, _) => ShowDetails();
+        _clearResultsButton.Click += (_, _) => ClearResults();
         _resumeButton.Click += (_, _) => ResumeRejectOutput();
         _interlockPoll.Tick += (_, _) => ShowInterlock();
         _console.Changed += Console_Changed;
@@ -1621,6 +1627,7 @@ public sealed class ProductionConsoleView : OperatorView
         }
 
         _resultsList.EndUpdate();
+        ShowResultsCount();
         if (row.Status == ScanRowStatus.Submitting && !shown.FromEarlierSession)
         {
             ShowLatest(shown);
@@ -1950,10 +1957,66 @@ public sealed class ProductionConsoleView : OperatorView
         }
     }
 
+    /// <summary>
+    /// CLEAR on Live results: empties the list on screen only. Rows still waiting for the backend (SUBMITTING) stay, so
+    /// their result is still seen. Nothing recorded is touched: History, the session counters, the result strip and the
+    /// Reject warnings are unchanged.
+    /// </summary>
+    private void ClearResults()
+    {
+        var clearable = _resultsList.Items.Cast<ListViewItem>()
+            .Where(item => item.Tag is not RowLook { Payload: Shown { Row.Status: ScanRowStatus.Submitting } })
+            .ToList();
+        if (clearable.Count == 0)
+        {
+            return;
+        }
+
+        if (MessageBox.Show(this,
+                $"Clear the live results list ({clearable.Count} row{(clearable.Count == 1 ? "" : "s")})?\n\n"
+                + "Only the list on screen is cleared. The scans stay recorded in History; the counters and the Reject "
+                + "warnings are not changed. Rows still waiting for the backend stay.",
+                "Clear live results", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK)
+        {
+            return;
+        }
+
+        _resultsList.BeginUpdate();
+        foreach (var item in clearable)
+        {
+            _resultsList.Items.Remove(item);
+        }
+
+        _resultsList.EndUpdate();
+        // Rows no longer in the list are forgotten; a result still arriving for one is shown as a new row.
+        foreach (var (id, item) in _cameraRows.Where(pair => pair.Value.ListView is null).ToList())
+        {
+            _cameraRows.Remove(id);
+        }
+
+        _resultsCleared = DateTime.Now;
+        ShowResultsCount();
+    }
+
+    private DateTime? _resultsCleared;
+
+    private void ShowResultsCount()
+    {
+        var count = _resultsList.Items.Count;
+        var rows = $"{count} row{(count == 1 ? "" : "s")}";
+        _resultsInfo.Text = _resultsCleared is { } at
+            ? $"{rows} · cleared at {at:HH:mm}; earlier results are in History"
+            : rows;
+        _clearResultsButton.Enabled = count > 0;
+        _resultsTip.SetToolTip(_resultsInfo, _resultsInfo.Text);
+    }
+
+    private readonly ToolTip _resultsTip = new();
+
     private void ShowTab(bool warnings)
     {
         _warningsPanel.Visible = warnings;
-        _resultsList.Visible = !warnings;
+        _resultsPanel.Visible = !warnings;
         _liveTab.Selected = !warnings;
         _warningsTab.Selected = warnings;
     }
@@ -2463,8 +2526,26 @@ public sealed class ProductionConsoleView : OperatorView
         _warningsPanel.Controls.Add(bar);
         FitWidth(_warningsPanel, _warningsLabel);
 
+        var resultsBar = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 1, BackColor = Theme.Panel, Padding = new Padding(8, 6, 8, 6),
+        };
+        resultsBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        resultsBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _resultsInfo.AutoSize = false;
+        _resultsInfo.Dock = DockStyle.Fill;
+        _resultsInfo.TextAlign = ContentAlignment.MiddleLeft;
+        _resultsInfo.AutoEllipsis = true; // the column is narrow: the whole text is in the tooltip
+        _clearResultsButton.AutoSize = true;
+        _clearResultsButton.Enabled = false;
+        _clearResultsButton.Margin = new Padding(8, 0, 0, 0);
+        resultsBar.Controls.Add(_resultsInfo, 0, 0);
+        resultsBar.Controls.Add(_clearResultsButton, 1, 0);
+        _resultsPanel.Controls.Add(_resultsList);
+        _resultsPanel.Controls.Add(resultsBar);
+
         var body = new Panel { BackColor = Theme.Panel };
-        body.Controls.Add(_resultsList);
+        body.Controls.Add(_resultsPanel);
         body.Controls.Add(_warningsPanel);
         body.Controls.Add(tabs);
         card.SetBody(body);
