@@ -253,6 +253,25 @@ internal static class PageKit
             using var line = new Pen(Theme.Line2);
             e.Graphics.DrawLine(line, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
         };
+        // Row height matches DarkList.RowHeight() for consistent touch usability across all lists.
+        static int RowHeight(ListView target) => Math.Max(24, (int)(target.Font.Height * 2.1));
+        var rowHeightImages = new ImageList { ImageSize = new Size(1, RowHeight(list)) };
+        list.SmallImageList = rowHeightImages;
+        list.FontChanged += (_, _) =>
+        {
+            if (!list.IsDisposed)
+            {
+                rowHeightImages.ImageSize = new Size(1, RowHeight(list));
+            }
+        };
+        list.HandleCreated += (_, _) =>
+        {
+            if (!list.IsDisposed)
+            {
+                rowHeightImages.ImageSize = new Size(1, RowHeight(list));
+            }
+        };
+        list.Disposed += (_, _) => rowHeightImages.Dispose();
         list.MouseUp += (_, _) => list.Invalidate();
         list.ItemSelectionChanged += (_, _) => list.Invalidate();
         // The last column fills the rest of the row, so the header has no unpainted (white) end.

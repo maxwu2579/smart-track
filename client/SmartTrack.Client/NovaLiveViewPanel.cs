@@ -12,8 +12,13 @@ internal sealed class NovaLiveViewPanel : UserControl
     private readonly Func<Uri?> _address;
     private readonly string _userData;
     private readonly ILogger _logger;
-    private readonly Label _url = new() { Dock = DockStyle.Top, Height = 40, ForeColor = Theme.Ink3, AutoEllipsis = true };
-    private readonly Label _status = new() { Dock = DockStyle.Bottom, Height = 40, Text = "Not loaded", ForeColor = Theme.Ink };
+    private readonly Label _url = new() { Dock = DockStyle.Top, ForeColor = Theme.Ink3, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false };
+    private readonly Label _warning = new()
+    {
+        Dock = DockStyle.Top, ForeColor = Theme.Ink3, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false,
+        Text = "View only: changes made in this page apply to the camera directly. Not linked to scan results.",
+    };
+    private readonly Label _status = new() { Dock = DockStyle.Bottom, Text = "Not loaded", ForeColor = Theme.Ink, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false };
     private readonly Panel _frame = new() { Dock = DockStyle.Fill, BackColor = Theme.Bg };
     private readonly DarkButton _show = new("Show live view", ButtonKind.Primary, 9.5f) { AutoSize = true, Margin = new Padding(0, 0, 8, 6) };
     private readonly DarkButton _hide = new("Hide live view", ButtonKind.Neutral, 9.5f) { AutoSize = true, Margin = new Padding(0, 0, 8, 6) };
@@ -37,9 +42,8 @@ internal sealed class NovaLiveViewPanel : UserControl
         BackColor = Theme.Panel;
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
         buttons.Controls.Add(_show); buttons.Controls.Add(_hide);
-        var warning = new Label { Dock = DockStyle.Top, Height = 40, ForeColor = Theme.Ink3, AutoEllipsis = true,
-            Text = "View only: changes made in this page apply to the camera directly. Not linked to scan results." };
-        Controls.Add(_frame); Controls.Add(_status); Controls.Add(warning); Controls.Add(buttons); Controls.Add(_url);
+        Controls.Add(_frame); Controls.Add(_status); Controls.Add(_warning); Controls.Add(buttons); Controls.Add(_url);
+        ApplyMetrics();
         _show.Click += async (_, _) => await ShowViewAsync();
         _hide.Click += (_, _) => HideView();
         RefreshAddress();
@@ -57,11 +61,25 @@ internal sealed class NovaLiveViewPanel : UserControl
         if (_address is null) return;
         if (!Visible) HideView(); else RefreshAddress();
     }
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyMetrics();
+    }
+
     protected override void OnDpiChangedAfterParent(EventArgs e)
     {
         base.OnDpiChangedAfterParent(e);
-        Height = LogicalToDeviceUnits(540);
-        _url.Height = LogicalToDeviceUnits(40); _status.Height = LogicalToDeviceUnits(40);
+        ApplyMetrics();
+    }
+
+    private void ApplyMetrics()
+    {
+        Height = PageKit.Px(this, 540);
+        var line = Math.Max(PageKit.Px(this, 28), TextRenderer.MeasureText("Ag", Font).Height + PageKit.Px(this, 10));
+        _url.Height = line;
+        _warning.Height = line;
+        _status.Height = line;
     }
     private async Task ShowViewAsync()
     {

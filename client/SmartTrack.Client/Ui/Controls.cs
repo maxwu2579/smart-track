@@ -213,6 +213,18 @@ internal sealed class DarkCombo : ComboBox
         ItemHeight = RowHeight();
     }
 
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ItemHeight = RowHeight();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        ItemHeight = RowHeight();
+    }
+
     protected override void OnFontChanged(EventArgs e)
     {
         base.OnFontChanged(e);
@@ -261,8 +273,8 @@ internal sealed class DarkCombo : ComboBox
         }
     }
 
-    // Touch-sized: about two text lines high.
-    private int RowHeight() => Math.Max(38, (int)(Font.Height * 2.2));
+    // Touch-sized: 44 logical px outer height (ComboBox adds 6 px chrome around ItemHeight) and about two text lines high.
+    private int RowHeight() => Math.Max(Theme.Touch(this, 38), (int)(Font.Height * 2.2));
 }
 
 /// <summary>A titled panel: a header line (title left, note right) above its content.</summary>

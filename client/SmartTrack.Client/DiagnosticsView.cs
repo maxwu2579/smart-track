@@ -37,13 +37,13 @@ internal sealed class DiagnosticsView : UserControl
     private readonly DarkButton _copyCameraLines = new("Copy", ButtonKind.Neutral, 9.5f)
     {
         AutoSize = true,
-        TouchHeight = 40,
+        TouchHeight = 44,
         Enabled = false,
     };
     private readonly DarkButton _clearCameraLines = new("Clear", ButtonKind.Neutral, 9.5f)
     {
         AutoSize = true,
-        TouchHeight = 40,
+        TouchHeight = 44,
         Enabled = false,
     };
     private const string CameraLinesMemoryNote = "";
@@ -193,6 +193,8 @@ internal sealed class DiagnosticsView : UserControl
         PageKit.Darken(_cameraLines);
         _cameraLines.AccessibleName = "Current-session camera input lines";
         _cameraLines.Height = 220;
+        _cameraLines.HandleCreated += (_, _) => ScaleCameraLineColumns();
+        _cameraLines.DpiChangedAfterParent += (_, _) => ScaleCameraLineColumns();
 
         var left = new PageColumn();
         var export = left.Add(new Section("Support diagnostics"));
@@ -243,6 +245,19 @@ internal sealed class DiagnosticsView : UserControl
                 AutoSize = true, UseMnemonic = false,
                 Text = "",
             }));
+    }
+
+    private void ScaleCameraLineColumns()
+    {
+        if (_cameraLines.Columns.Count < 3)
+        {
+            return;
+        }
+
+        _cameraLines.Columns[0].Width = PageKit.Px(_cameraLines, 150);
+        _cameraLines.Columns[1].Width = PageKit.Px(_cameraLines, 420);
+        _cameraLines.Columns[2].Width = PageKit.Px(_cameraLines, 150);
+        PageKit.FillLastColumn(_cameraLines);
     }
 
     private void UpdateCameraLinesTimer()

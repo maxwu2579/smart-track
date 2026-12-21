@@ -14,9 +14,11 @@ internal sealed class FolderPreviewPanel : UserControl
     {
         Dock = DockStyle.Bottom,
         AutoSize = false,
-        Height = 30,
         ForeColor = Theme.Ink2,
         Font = Theme.Body(9.5f),
+        TextAlign = ContentAlignment.MiddleLeft,
+        AutoEllipsis = true,
+        Padding = new Padding(4, 0, 4, 0),
         UseMnemonic = false,
     };
     private readonly System.Windows.Forms.Timer _refresh = new() { Interval = 100 };
@@ -62,6 +64,7 @@ internal sealed class FolderPreviewPanel : UserControl
         BackColor = Color.FromArgb(12, 22, 36);
         Controls.Add(_picture);
         Controls.Add(_status);
+        ApplyStatusHeight();
         _message = $"Waiting for images in {folder}...";
         _status.Text = _message;
         _ = Task.Run(DecodeLoopAsync);
@@ -70,6 +73,28 @@ internal sealed class FolderPreviewPanel : UserControl
         _refresh.Start();
         _picture.Cursor = Cursors.Hand;
         _picture.Click += (_, _) => ShowLarge();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyStatusHeight();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        ApplyStatusHeight();
+    }
+
+    private void ApplyStatusHeight()
+    {
+        var textHeight = TextRenderer.MeasureText("Ag", _status.Font).Height;
+        var wanted = Math.Max(PageKit.Px(this, 26), textHeight + PageKit.Px(this, 8));
+        if (_status.Height != wanted)
+        {
+            _status.Height = wanted;
+        }
     }
 
     // Full screen, on a copy: the preview may replace and dispose its image while the viewer is open.
