@@ -56,7 +56,8 @@ def test_qr_mode_sends_the_qr_code_as_the_barcode_without_a_layout():
     reader = LabelReader("qr")
     report = reader.read(_qr_scene(), {"Img": "7"})
     fields = _fields(format_line(report.result))
-    assert fields == {"OCR": URL, "Score": "100", "Count": str(len(URL)), "Img": "7"}
+    assert fields == {"OCR": URL, "Score": "100", "Count": str(len(URL)), "Img": "7",
+                      "QR.Grade": "4", "QR.Info": f"len {len(URL)}, 6.5 px/module, 0 deg"}  # the code's quality
 
 
 def test_qr_mode_with_a_parameter_also_sends_the_whole_content():

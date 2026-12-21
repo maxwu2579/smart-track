@@ -137,17 +137,75 @@ public sealed class VisionReaderTests : IDisposable
         var withDigits = VisionReaderHost.Arguments(both, Camera(), Machine(counter: ""), layoutExists: true, out _)!;
         Assert.DoesNotContain("--code-type", withDigits);
         Assert.Equal(["--dn", "S###########"], withDigits.SkipWhile(a => a != "--dn").Take(2));
-        Assert.Equal("digits + codes, DN", VisionReaderHost.ReadText(both));
+        Assert.Equal("text row + codes, DN", VisionReaderHost.ReadText(both));
     }
 
     [Theory]
     [InlineData("nope", "", false, VisionReadMode.Qr, "type of code")]
-    [InlineData("qr", "S#;#", false, VisionReadMode.Qr, "DN pattern")]
+    [InlineData("qr", "S#;#", false, VisionReadMode.Qr, "pattern may use")]
     [InlineData("qr", "S###", false, VisionReadMode.Ocr, "looked for in the codes")]
     [InlineData("qr", "", true, VisionReadMode.Qr, "DN pattern before")]
     public void Bad_code_and_dn_settings_are_not_saved(string codeType, string dnMask, bool dnText, VisionReadMode read, string problem)
     {
         var settings = new VisionReaderSettings(false, 0, @"C:\labels\layout.json", 0, Read: read, CodeType: codeType, DnMask: dnMask, DnText: dnText);
+        Assert.Contains(problem, settings.Problem());
+    }
+
+    [Fact]
+    public void Decoder_checks_and_text_options_are_passed_only_when_set()
+    {
+        var code = new VisionReaderSettings(true, 0, "", 0, VisionCameraSource.Cognex, "192.168.3.100", VisionReadMode.Qr, "",
+            CodeType: "code128", Decoder: "aggressive", TimeoutMilliseconds: 300, ExpectCodes: 2, CodeFormat: "####################",
+            MinGrade: 2, RejectOnCheckFail: true, DotPrint: true, TextFields: "Batch=#######; Date=##.##.####");
+        Assert.Null(code.Problem());
+        var arguments = VisionReaderHost.Arguments(code, Camera(), Machine(counter: ""), layoutExists: false, out _)!;
+        Assert.Equal(
+            ["--decoder", "aggressive", "--timeout-ms", "300", "--expect-codes", "2", "--min-grade", "2",
+             "--code-format", "####################", "--dot-print", "--text-field", "Batch=#######",
+             "--text-field", "Date=##.##.####", "--on-fail", "reject"],
+            arguments.SkipWhile(a => a != "--decoder").TakeWhile(a => a != "--host"));
+        Assert.Equal("Code 128, checks (reject)", VisionReaderHost.ReadText(code));
+
+        var row = new VisionReaderSettings(true, 0, @"C:\labels\layout.json", 0, Read: VisionReadMode.Ocr,
+            OcrChars: "custom", OcrCustom: "THA0123456789", OcrFormat: "THA#######");
+        var rowArguments = VisionReaderHost.Arguments(row, Camera(), Machine(), layoutExists: true, out _)!;
+        Assert.Equal(["--ocr-chars", "custom", "--ocr-custom", "THA0123456789", "--ocr-format", "THA#######"],
+            rowArguments.SkipWhile(a => a != "--ocr-chars").Take(6));
+        Assert.DoesNotContain("--decoder", rowArguments);
+        Assert.DoesNotContain("--on-fail", rowArguments); // record only is the reader's default
+        Assert.Equal("text row, checks", VisionReaderHost.ReadText(row));
+
+        var plain = VisionReaderHost.Arguments(code with
+        {
+            Decoder = "balanced", TimeoutMilliseconds = 0, ExpectCodes = 0, CodeFormat = "", MinGrade = 0, DotPrint = false, TextFields = "",
+        }, Camera(), Machine(counter: ""), layoutExists: false, out _)!;
+        Assert.DoesNotContain(plain, a => a is "--decoder" or "--timeout-ms" or "--expect-codes" or "--min-grade" or "--code-format"
+            or "--dot-print" or "--text-field" or "--on-fail");
+    }
+
+    [Theory]
+    [InlineData(VisionReadMode.Ocr, "ExpectCodes", "need the codes")]
+    [InlineData(VisionReadMode.Both, "CodeFormat", "choose Read: Code")]
+    [InlineData(VisionReadMode.Qr, "OcrFormat", "checks the text row")]
+    [InlineData(VisionReadMode.Qr, "Decoder", "decoder mode")]
+    [InlineData(VisionReadMode.Qr, "Custom", "Custom needs")]
+    [InlineData(VisionReadMode.Qr, "TextFields", "Not usable")]
+    [InlineData(VisionReadMode.Qr, "TwiceNamed", "given twice")]
+    [InlineData(VisionReadMode.Qr, "Reserved", "Not usable")]
+    public void Check_and_text_settings_that_do_not_fit_are_not_saved(VisionReadMode read, string what, string problem)
+    {
+        var settings = new VisionReaderSettings(false, 0, @"C:\labels\layout.json", 0, Read: read);
+        settings = what switch
+        {
+            "ExpectCodes" => settings with { ExpectCodes = 1 },
+            "CodeFormat" => settings with { CodeFormat = "#" },
+            "OcrFormat" => settings with { OcrFormat = "#" },
+            "Decoder" => settings with { Decoder = "max" },
+            "Custom" => settings with { OcrChars = "custom", OcrCustom = "" },
+            "TextFields" => settings with { TextFields = "Batch" },
+            "TwiceNamed" => settings with { TextFields = "Batch=#; batch=##" },
+            _ => settings with { TextFields = "Check=#" },
+        };
         Assert.Contains(problem, settings.Problem());
     }
 

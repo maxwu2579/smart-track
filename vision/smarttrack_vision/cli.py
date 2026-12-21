@@ -27,7 +27,8 @@ import numpy as np
 
 from .codes import CODE_TYPES
 from .locate import LabelLayout, extract_digits, fixed_layout, teach
-from .reader import READ_MODES, DigitReader, LabelReader
+from .codes import DECODER_MODES
+from .reader import CHAR_SETS, CHECK_ACTIONS, READ_MODES, DigitReader, LabelReader, ReaderOptions
 from .result_line import format_line
 from .server import ResultServer
 from .sources import folder_frames, read_image, webcam_frames
@@ -54,8 +55,12 @@ def _teach(args: argparse.Namespace) -> int:
 def _make_reader(args: argparse.Namespace) -> LabelReader:
     """The reader of the chosen mode. The digit row needs a layout (layout.json in the working folder by default)."""
     layout = args.layout or (None if args.read == "qr" else "layout.json")
-    return LabelReader(args.read, LabelLayout.load(Path(layout)) if layout else None, args.qr_key,
-                       args.code_type, args.dn, args.dn_text)
+    options = ReaderOptions(
+        qr_key=args.qr_key, code_type=args.code_type, dn_mask=args.dn, dn_text=args.dn_text, decoder=args.decoder,
+        timeout_ms=args.timeout_ms, expect_codes=args.expect_codes, code_format=args.code_format,
+        min_grade=args.min_grade, on_fail=args.on_fail, ocr_chars=args.ocr_chars, ocr_custom=args.ocr_custom,
+        dot_print=args.dot_print, ocr_format=args.ocr_format, text_fields=tuple(args.text_field or ()))
+    return LabelReader(args.read, LabelLayout.load(Path(layout)) if layout else None, options=options)
 
 
 def _bench(args: argparse.Namespace) -> int:
@@ -259,6 +264,27 @@ def _read_options(p: argparse.ArgumentParser) -> None:
                         " (# digit, @ letter, * any character); sent as the fields LabelDN and LabelDNFrom")
     p.add_argument("--dn-text", action="store_true",
                    help="also look for the DN in the printed text when no code holds it (0.2 to 0.4 s a picture)")
+    p.add_argument("--decoder", choices=DECODER_MODES, default="balanced",
+                   help="fast: one pass; balanced: also at twice the size; aggressive: also with contrast, sharpening,"
+                        " denoising and other thresholds (codes found only so are graded 2 at most)")
+    p.add_argument("--timeout-ms", type=int, default=0,
+                   help="stop trying more decoding passes after this long (0 = no limit; the first pass always runs)")
+    p.add_argument("--expect-codes", type=int, default=0, help="check: at least this many codes (0 = no check)")
+    p.add_argument("--code-format", default="", metavar="MASK",
+                   help="check (--read qr): the barcode is of this form, e.g. #################### (20 digits)")
+    p.add_argument("--min-grade", type=int, default=0,
+                   help="check: print quality grade (0-4, an estimate) at least this (0 = no check)")
+    p.add_argument("--on-fail", choices=CHECK_ACTIONS, default="record",
+                   help="a failed check: record (the field Check says why) or reject (also a no-read)")
+    p.add_argument("--ocr-chars", choices=[*CHAR_SETS, "custom"], default="digits",
+                   help="the characters the text row may hold")
+    p.add_argument("--ocr-custom", default="", metavar="CHARS", help="with --ocr-chars custom: these characters")
+    p.add_argument("--dot-print", action="store_true", help="the text is dot printed (ink jet): join the dots first")
+    p.add_argument("--ocr-format", default="", metavar="MASK",
+                   help="check (--read ocr or both): the text row is of this form, e.g. THA#######")
+    p.add_argument("--text-field", action="append", metavar="NAME=MASK",
+                   help="find this in the printed text of the whole picture and send it as a field, e.g."
+                        " Batch=####### (4 at most; 0.2 to 0.4 s a picture; a text field not found fails the check)")
 
 
 def main(argv: list[str] | None = None) -> int:

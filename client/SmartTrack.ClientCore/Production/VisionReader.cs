@@ -51,12 +51,68 @@ public sealed record VisionReaderSettings(
     string QrKey = "",
     string CodeType = "qr",
     string DnMask = "",
-    bool DnText = false)
+    bool DnText = false,
+    string Decoder = "balanced",
+    int TimeoutMilliseconds = 0,
+    int ExpectCodes = 0,
+    string CodeFormat = "",
+    int MinGrade = 0,
+    bool RejectOnCheckFail = false,
+    string OcrChars = "digits",
+    string OcrCustom = "",
+    bool DotPrint = false,
+    string OcrFormat = "",
+    string TextFields = "")
 {
     public const int MaxCamera = 9;
     public const int MaxLatencyMilliseconds = 1000;
     public const int MaxQrKeyLength = 32;
     public const int MaxDnMaskLength = 64;
+    public const int MaxTimeoutMilliseconds = 5000;
+    public const int MaxExpectCodes = 6;
+    public const int MaxTextFields = 4;
+    public const int MaxOcrCustomLength = 64;
+
+    /// <summary>How hard the reader tries to decode (the reader's --decoder), as the SICK Nova code tools.</summary>
+    public static IReadOnlyList<(string Key, string Name)> Decoders { get; } =
+        [("fast", "Fast"), ("balanced", "Balanced"), ("aggressive", "Aggressive")];
+
+    /// <summary>The characters the text row may hold (the reader's --ocr-chars).</summary>
+    public static IReadOnlyList<(string Key, string Name)> OcrCharSets { get; } =
+        [("digits", "Digits"), ("letters", "Letters"), ("alnum", "Letters and digits"), ("custom", "Custom")];
+
+    private static readonly HashSet<string> ReservedFieldNames =
+        new(["ocr", "score", "count", "img", "check", "barcode", "labeldn", "labeldnfrom"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A check is set: the reader sends the field Check (OK, or FAIL and why).</summary>
+    public bool HasChecks => ExpectCodes > 0 || MinGrade > 0 || (CodeFormat ?? "").Length > 0 || (OcrFormat ?? "").Length > 0
+        || (TextFields ?? "").Trim().Length > 0;
+
+    /// <summary>"Batch=#######; Date=##.##.####" as name and mask pairs, or why it cannot be used.</summary>
+    public static (IReadOnlyList<(string Name, string Mask)> Fields, string? Problem) ParseTextFields(string? text)
+    {
+        var fields = new List<(string, string)>();
+        foreach (var part in (text ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var at = part.IndexOf('=');
+            var name = at < 0 ? "" : part[..at].Trim();
+            var mask = at < 0 ? "" : part[(at + 1)..].Trim();
+            if (name.Length is < 1 or > 32 || !char.IsAsciiLetter(name[0]) || name.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '_' or '-'))
+                || ReservedFieldNames.Contains(name) || mask.Length == 0 || !IsValidMask(mask))
+            {
+                return ([], $"Text fields are NAME=PATTERN separated by ';', for example Batch=#######; Date=##.##.####. Not usable: {part}");
+            }
+
+            if (fields.Any(f => string.Equals(f.Item1, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                return ([], $"Each text field needs its own name: {name} is given twice.");
+            }
+
+            fields.Add((name, mask));
+        }
+
+        return fields.Count > MaxTextFields ? ([], $"{MaxTextFields} text fields at most.") : (fields, null);
+    }
 
     /// <summary>The code types that can be the barcode (the reader's --code-type), with their names.</summary>
     public static IReadOnlyList<(string Key, string Name)> CodeTypes { get; } =
@@ -70,9 +126,10 @@ public sealed record VisionReaderSettings(
     public static string CodeTypeName(string key) =>
         CodeTypes.FirstOrDefault(t => string.Equals(t.Key, key, StringComparison.Ordinal)).Name ?? key;
 
-    /// <summary>The DN mask: letters, digits, '#' (a digit), '@' (a letter), '*' (any one character), '_', '.', '/', '-'.</summary>
-    public static bool IsValidDnMask(string mask) =>
-        mask.Length <= MaxDnMaskLength && mask.All(c => char.IsAsciiLetterOrDigit(c) || c is '#' or '@' or '*' or '_' or '.' or '/' or '-');
+    /// <summary>A pattern (DN, barcode or text format): letters, digits, '#' (a digit), '@' (a letter), '*' (any one
+    /// character), '_', '.', '/', ':', '-'.</summary>
+    public static bool IsValidMask(string mask) =>
+        mask.Length <= MaxDnMaskLength && mask.All(c => char.IsAsciiLetterOrDigit(c) || c is '#' or '@' or '*' or '_' or '.' or '/' or ':' or '-');
 
     public static VisionReaderSettings Off { get; } = new(false, 0, "", 0);
 
@@ -114,9 +171,9 @@ public sealed record VisionReaderSettings(
             return "Choose the type of code used as the barcode.";
         }
 
-        if (!IsValidDnMask(DnMask ?? ""))
+        if (!IsValidMask(DnMask ?? "") || !IsValidMask(CodeFormat ?? "") || !IsValidMask(OcrFormat ?? ""))
         {
-            return $"The DN pattern may use letters, digits and # (a digit), @ (a letter), * (any one character), _ . / -, {MaxDnMaskLength} at most. Example: S###########.";
+            return $"A pattern may use letters, digits and # (a digit), @ (a letter), * (any one character), _ . / : -, {MaxDnMaskLength} at most. Example: S###########.";
         }
 
         if ((DnMask ?? "").Length > 0 && Read == VisionReadMode.Ocr)
@@ -127,6 +184,43 @@ public sealed record VisionReaderSettings(
         if (DnText && (DnMask ?? "").Length == 0)
         {
             return "Type the DN pattern before choosing to look for it in the printed text.";
+        }
+
+        if (!Decoders.Any(d => d.Key == Decoder) || TimeoutMilliseconds is < 0 or > MaxTimeoutMilliseconds)
+        {
+            return $"Choose the decoder mode; the timeout is 0 to {MaxTimeoutMilliseconds} ms (0 = no limit).";
+        }
+
+        if (ExpectCodes is < 0 or > MaxExpectCodes || MinGrade is < 0 or > 4)
+        {
+            return $"Expected codes is 0 to {MaxExpectCodes} (0 = no check); the minimum grade is Off or 1 to 4.";
+        }
+
+        if (Read == VisionReadMode.Ocr && (ExpectCodes > 0 || MinGrade > 0 || (CodeFormat ?? "").Length > 0))
+        {
+            return "The code checks need the codes: choose Read: Code, or Text row + codes.";
+        }
+
+        if ((CodeFormat ?? "").Length > 0 && Read != VisionReadMode.Qr)
+        {
+            return "The barcode format checks the code that is the barcode: choose Read: Code.";
+        }
+
+        if (!OcrCharSets.Any(c => c.Key == OcrChars)
+            || (OcrChars == "custom" && ((OcrCustom ?? "").Length is 0 or > MaxOcrCustomLength
+                || (OcrCustom ?? "").Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '.' or '/' or ':' or '_' or '+' or '#')))))
+        {
+            return $"Choose the text characters; Custom needs the characters themselves (letters, digits, - . / : _ + #, {MaxOcrCustomLength} at most).";
+        }
+
+        if ((OcrFormat ?? "").Length > 0 && Read == VisionReadMode.Qr)
+        {
+            return "The text format checks the text row: choose Read: Text row, or Text row + codes.";
+        }
+
+        if (ParseTextFields(TextFields).Problem is { } fields)
+        {
+            return fields;
         }
 
         if (Enabled && NeedsLayout && (string.IsNullOrWhiteSpace(LayoutFile) || !Path.IsPathFullyQualified(LayoutFile)))
@@ -156,6 +250,9 @@ public sealed class VisionReaderStore(string directory)
             {
                 LayoutFile = stored.LayoutFile ?? "", CognexAddress = stored.CognexAddress ?? "", QrKey = stored.QrKey ?? "",
                 CodeType = string.IsNullOrEmpty(stored.CodeType) ? "qr" : stored.CodeType, DnMask = stored.DnMask ?? "",
+                Decoder = string.IsNullOrEmpty(stored.Decoder) ? "balanced" : stored.Decoder, CodeFormat = stored.CodeFormat ?? "",
+                OcrChars = string.IsNullOrEmpty(stored.OcrChars) ? "digits" : stored.OcrChars, OcrCustom = stored.OcrCustom ?? "",
+                OcrFormat = stored.OcrFormat ?? "", TextFields = stored.TextFields ?? "",
             };
             return stored is not null && stored.Problem() is null ? stored : VisionReaderSettings.Off;
         }
@@ -321,6 +418,67 @@ public sealed class VisionReaderHost : IAsyncDisposable, IDisposable
             }
         }
 
+        // Only what differs from the reader's defaults: a reader made before these options starts as before.
+        if (settings.Read != VisionReadMode.Ocr)
+        {
+            if (settings.Decoder != "balanced")
+            {
+                arguments.AddRange(["--decoder", settings.Decoder]);
+            }
+
+            if (settings.TimeoutMilliseconds > 0)
+            {
+                arguments.AddRange(["--timeout-ms", settings.TimeoutMilliseconds.ToString(CultureInfo.InvariantCulture)]);
+            }
+
+            if (settings.ExpectCodes > 0)
+            {
+                arguments.AddRange(["--expect-codes", settings.ExpectCodes.ToString(CultureInfo.InvariantCulture)]);
+            }
+
+            if (settings.MinGrade > 0)
+            {
+                arguments.AddRange(["--min-grade", settings.MinGrade.ToString(CultureInfo.InvariantCulture)]);
+            }
+        }
+
+        if (settings.Read == VisionReadMode.Qr && settings.CodeFormat.Length > 0)
+        {
+            arguments.AddRange(["--code-format", settings.CodeFormat]);
+        }
+
+        if (settings.Read != VisionReadMode.Qr)
+        {
+            if (settings.OcrChars != "digits")
+            {
+                arguments.AddRange(["--ocr-chars", settings.OcrChars]);
+                if (settings.OcrChars == "custom")
+                {
+                    arguments.AddRange(["--ocr-custom", settings.OcrCustom]);
+                }
+            }
+
+            if (settings.OcrFormat.Length > 0)
+            {
+                arguments.AddRange(["--ocr-format", settings.OcrFormat]);
+            }
+        }
+
+        if (settings.DotPrint)
+        {
+            arguments.Add("--dot-print");
+        }
+
+        foreach (var (name, mask) in VisionReaderSettings.ParseTextFields(settings.TextFields).Fields)
+        {
+            arguments.AddRange(["--text-field", $"{name}={mask}"]);
+        }
+
+        if (settings.HasChecks && settings.RejectOnCheckFail)
+        {
+            arguments.AddRange(["--on-fail", "reject"]);
+        }
+
         arguments.AddRange(["--host", "127.0.0.1", "--port", camera.Port.ToString(CultureInfo.InvariantCulture)]);
         arguments.AddRange(triggered
             ? ["--trigger", "command", "--latency-ms", settings.LatencyMilliseconds.ToString(CultureInfo.InvariantCulture)]
@@ -335,13 +493,16 @@ public sealed class VisionReaderHost : IAsyncDisposable, IDisposable
         return arguments;
     }
 
-    /// <summary>"digits", "QR code", "Code 128 (t)" or "digits + codes", and ", DN" when the DN is looked for.</summary>
+    /// <summary>"text row", "QR code", "Code 128 (t)" or "text row + codes", then ", DN" and ", checks" when set.</summary>
     public static string ReadText(VisionReaderSettings settings) => settings.Read switch
     {
-        VisionReadMode.Qr => (settings.QrKey.Length > 0 ? $"{CodeName(settings.CodeType)} ({settings.QrKey})" : CodeName(settings.CodeType)) + Dn(settings),
-        VisionReadMode.Both => "digits + codes" + Dn(settings),
-        _ => "digits",
+        VisionReadMode.Qr => (settings.QrKey.Length > 0 ? $"{CodeName(settings.CodeType)} ({settings.QrKey})" : CodeName(settings.CodeType)) + Dn(settings) + Checks(settings),
+        VisionReadMode.Both => "text row + codes" + Dn(settings) + Checks(settings),
+        _ => "text row" + Checks(settings),
     };
+
+    private static string Checks(VisionReaderSettings settings) =>
+        !settings.HasChecks ? "" : settings.RejectOnCheckFail ? ", checks (reject)" : ", checks";
 
     private static string CodeName(string key) => key == "any" ? "any code" : VisionReaderSettings.CodeTypeName(key);
 

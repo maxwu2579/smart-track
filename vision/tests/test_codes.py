@@ -113,3 +113,110 @@ def test_bad_settings_are_refused():
         LabelReader("qr", dn_mask="S#;#")
     with pytest.raises(ValueError):
         LabelReader("qr", dn_text=True)
+
+
+# --- quality, decoder modes, checks (as the SICK Nova code tools) ----------------------------------------
+
+from smarttrack_vision.codes import decode_all  # noqa: E402
+from smarttrack_vision.reader import DigitReader, ReaderOptions, join_dots, parse_text_field  # noqa: E402
+
+
+def _faint(text: str = "LOT-77-ABC", lo: int = 125, hi: int = 145, blur: float = 1.5) -> np.ndarray:
+    """A low-contrast, blurred Data Matrix: graded low, and read only by the aggressive decoder."""
+    code = lo + _code(text, F.DataMatrix, 4).astype(np.float32) / 255 * (hi - lo)
+    code = cv2.GaussianBlur(code, (0, 0), blur) if blur else code
+    scene = np.full((480, 640), 135, np.float32)
+    h, w = code.shape
+    scene[100:100 + h, 100:100 + w] = code
+    return cv2.cvtColor(np.clip(scene, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
+
+
+def _read(mode="qr", layout=None, **options):
+    return LabelReader(mode, layout, options=ReaderOptions(**options))
+
+
+def test_each_code_gets_a_grade_its_module_size_and_angle():
+    fields = _fields(_read(code_type="code128").read(_scene((URL, F.QRCode), (DN, F.Code128))))
+    assert fields["QR.Grade"] == "4" and fields["Code128.Grade"] == "4"
+    assert fields["QR.Info"] == f"len {len(URL)}, 2.0 px/module, 0 deg"   # the QR code is drawn 2 px a module
+    assert fields["Code128.Info"].startswith("len 12, 3.") and fields["Code128.Info"].endswith(" deg")
+
+
+def test_a_faint_code_is_graded_low_and_the_minimum_grade_check_says_so():
+    report = _read(decoder="aggressive", min_grade=2).read(_faint(lo=120, hi=150, blur=0), {})
+    fields = _fields(report)
+    assert report.result.extra["DataMatrix.Grade"] in ("0", "1")
+    assert fields["Check"].startswith("FAIL: DataMatrix grade")
+
+
+def test_the_aggressive_decoder_reads_what_the_balanced_one_cannot():
+    wanted = bool
+    assert decode_all(_faint(), "balanced", wanted) == []
+    found = decode_all(_faint(), "aggressive", wanted)
+    assert [c.text for c in found] == ["LOT-77-ABC"] and found[0].grade <= 2
+    assert decode_all(_faint(), "aggressive", wanted, timeout_ms=1) == []  # the timeout stops after the first pass
+
+
+def test_the_code_count_and_the_barcode_format_are_checked():
+    scene = _scene((DN, F.Code128))
+    ok = _fields(_read(code_type="code128", expect_codes=1, code_format="S###########").read(scene))
+    assert ok["Check"] == "OK" and ok["OCR"] == DN
+    bad = _fields(_read(code_type="code128", expect_codes=2, code_format="####################").read(scene))
+    assert bad["Check"] == "FAIL: 1 of 2 codes, barcode format" and bad["OCR"] == DN  # recorded, not rejected
+
+
+def test_a_failed_check_can_reject_the_bottle():
+    report = _read(code_type="code128", expect_codes=2, on_fail="reject").read(_scene((DN, F.Code128)))
+    assert report.result.is_no_read and report.reason == "check_failed"
+    assert report.result.extra["Check"] == "FAIL: 1 of 2 codes" and report.result.extra["Barcode"] == DN
+
+
+def test_no_check_set_sends_no_check_field():
+    assert "Check" not in _fields(_read().read(_scene((URL, F.QRCode))))
+
+
+def test_the_text_row_characters_and_format(taught):  # noqa: F811
+    scene, layout, _ = taught
+    assert _fields(_read("ocr", layout, ocr_format="##########").read(scene))["Check"] == "OK"
+    assert _fields(_read("ocr", layout, ocr_format="THA#######").read(scene))["Check"] == "FAIL: text format"
+    assert _read("ocr", layout, ocr_chars="letters").read(scene).reason == "bad_character"  # digits are not letters
+    assert _read("ocr", layout, ocr_chars="custom", ocr_custom="0123456789").read(scene).result.text == DIGITS
+
+
+def test_text_fields_are_found_in_the_printed_text_of_the_whole_picture():
+    scene = _scene((URL, F.QRCode))
+    cv2.putText(scene, "Batch Number 1113906", (20, 380), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (0, 0, 0), 2, cv2.LINE_AA)
+    cv2.putText(scene, "31.07.2026", (20, 440), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (0, 0, 0), 2, cv2.LINE_AA)
+    reader = _read(text_fields=("Batch=#######", "Date=##.##.####", "Lot=L#####"))
+    fields = _fields(reader.read(scene))
+    assert fields["Batch"] == "1113906" and fields["Date"] == "31.07.2026" and "Lot" not in fields
+    assert fields["Check"] == "FAIL: Lot not found"
+
+
+def test_dot_printed_digits_read_once_their_dots_are_joined():
+    row = np.full((80, 420), 255, np.uint8)
+    cv2.putText(row, "1113906", (10, 62), cv2.FONT_HERSHEY_SIMPLEX, 2.0, 0, 7)
+    grid = np.zeros_like(row)
+    grid[::6, ::6] = 1
+    grid = cv2.dilate(grid, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    dotted = np.where((row < 128) & (grid > 0), 0, 255).astype(np.uint8)
+    dotted = cv2.resize(dotted, None, fx=0.6, fy=0.6, interpolation=cv2.INTER_CUBIC)  # 48 px, as the row is read
+    reader = DigitReader.__new__(DigitReader)
+    from rapidocr_onnxruntime import RapidOCR
+    reader._ocr = RapidOCR()
+    assert reader.recognise(join_dots(dotted))[0] == "1113906"
+
+
+@pytest.mark.parametrize("spec", ["Batch", "=###", "1x=###", "OCR=###", "Check=#", "Batch=#;#", "B" * 33 + "=#"])
+def test_a_text_field_needs_a_good_name_and_mask(spec):
+    with pytest.raises(ValueError):
+        parse_text_field(spec)
+
+
+def test_settings_that_do_not_fit_the_read_mode_are_refused(taught):  # noqa: F811
+    _, layout, _ = taught
+    for mode, options in (("ocr", {"expect_codes": 1}), ("both", {"code_format": "#"}), ("qr", {"ocr_format": "#"}),
+                          ("qr", {"decoder": "max"}), ("qr", {"min_grade": 5}), ("qr", {"ocr_chars": "custom"}),
+                          ("qr", {"text_fields": ("A=#", "a=#")}), ("qr", {"on_fail": "stop"})):
+        with pytest.raises(ValueError):
+            _read(mode, layout, **options)

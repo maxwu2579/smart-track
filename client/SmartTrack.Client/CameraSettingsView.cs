@@ -59,10 +59,25 @@ public sealed class CameraSettingsView : OperatorView
     private readonly TextBox _readerQrKey = Box();
     private readonly ComboBox _readerCodeType = NewCombo();
     private readonly TextBox _readerDnMask = Box();
+    private readonly ComboBox _readerDecoder = NewCombo();
+    private readonly TextBox _readerTimeout = Box();
+    private readonly ComboBox _readerOcrChars = NewCombo();
+    private readonly TextBox _readerOcrCustom = Box();
+    private readonly TextBox _readerExpectCodes = Box();
+    private readonly ComboBox _readerMinGrade = NewCombo();
+    private readonly TextBox _readerCodeFormat = Box();
+    private readonly TextBox _readerOcrFormat = Box();
+    private readonly TextBox _readerTextFields = Box();
+    private readonly ComboBox _readerOnFail = NewCombo();
+    private readonly CheckBox _readerDotPrint = new()
+    {
+        AutoSize = true, ForeColor = Theme.Ink, Font = Theme.Body(10f), Margin = new Padding(0, 4, 0, 2),
+        Text = "Dot printed text (ink jet): join the dots before reading", UseMnemonic = false,
+    };
     private readonly CheckBox _readerDnText = new()
     {
         AutoSize = true, ForeColor = Theme.Ink, Font = Theme.Body(10f), Margin = new Padding(0, 4, 0, 2),
-        Text = "Also look for the DN in the printed text when no code holds it (slower: 0.2 to 0.4 s a bottle)",
+        Text = "No DN in the codes: look in the printed text (+0.2 to 0.4 s)",
         UseMnemonic = false,
     };
     private readonly TextBox _readerLayout = Box();
@@ -126,7 +141,7 @@ public sealed class CameraSettingsView : OperatorView
             _readerSource.SelectedIndex = saved.Source == VisionCameraSource.Cognex ? 1 : 0;
             _readerCognex.Text = saved.CognexAddress;
             _readerCognex.MaxLength = 15;
-            _readerRead.Items.AddRange(["Digits (OCR)", "Code (QR, Data Matrix, barcode)", "Digits + codes"]);
+            _readerRead.Items.AddRange(["Text row (OCR)", "Code (QR, Data Matrix, barcode)", "Text row + codes"]);
             _readerRead.SelectedIndex = (int)saved.Read;
             _readerQrKey.Text = saved.QrKey;
             _readerQrKey.MaxLength = VisionReaderSettings.MaxQrKeyLength;
@@ -136,6 +151,30 @@ public sealed class CameraSettingsView : OperatorView
             _readerDnMask.MaxLength = VisionReaderSettings.MaxDnMaskLength;
             _readerDnMask.Font = Theme.Mono(10.5f);
             _readerDnText.Checked = saved.DnText;
+            _readerDecoder.Items.AddRange([.. VisionReaderSettings.Decoders.Select(d => (object)d.Name)]);
+            _readerDecoder.SelectedIndex = Math.Max(0, VisionReaderSettings.Decoders.ToList().FindIndex(d => d.Key == saved.Decoder));
+            _readerTimeout.Text = saved.TimeoutMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            _readerOcrChars.Items.AddRange([.. VisionReaderSettings.OcrCharSets.Select(c => (object)c.Name)]);
+            _readerOcrChars.SelectedIndex = Math.Max(0, VisionReaderSettings.OcrCharSets.ToList().FindIndex(c => c.Key == saved.OcrChars));
+            _readerOcrCustom.Text = saved.OcrCustom;
+            _readerOcrCustom.MaxLength = VisionReaderSettings.MaxOcrCustomLength;
+            _readerDotPrint.Checked = saved.DotPrint;
+            _readerExpectCodes.Text = saved.ExpectCodes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            _readerMinGrade.Items.AddRange(["Off", "1 or better", "2 or better", "3 or better", "4 only"]);
+            _readerMinGrade.SelectedIndex = Math.Clamp(saved.MinGrade, 0, 4);
+            _readerCodeFormat.Text = saved.CodeFormat;
+            _readerOcrFormat.Text = saved.OcrFormat;
+            _readerTextFields.Text = saved.TextFields;
+            foreach (var box in new[] { _readerCodeFormat, _readerOcrFormat, _readerTextFields })
+            {
+                box.Font = Theme.Mono(10.5f);
+            }
+
+            _readerCodeFormat.MaxLength = _readerOcrFormat.MaxLength = VisionReaderSettings.MaxDnMaskLength;
+            _readerTextFields.MaxLength = 300;
+            _readerOnFail.Items.AddRange(["Record only (field Check)", "Reject the bottle"]);
+            _readerOnFail.SelectedIndex = saved.RejectOnCheckFail ? 1 : 0;
+            _readerOcrChars.SelectedIndexChanged += (_, _) => ShowReaderChoices();
             _readerDnMask.TextChanged += (_, _) => ShowReaderChoices();
             _readerSource.SelectedIndexChanged += (_, _) => ShowReaderChoices();
             _readerRead.SelectedIndexChanged += (_, _) => ShowReaderChoices();
@@ -176,6 +215,12 @@ public sealed class CameraSettingsView : OperatorView
         _readerQrKey.Enabled = _readerCodeType.Enabled = _readerRead.SelectedIndex == 1;
         _readerDnMask.Enabled = _readerRead.SelectedIndex != 0;
         _readerDnText.Enabled = _readerDnMask.Enabled && _readerDnMask.Text.Trim().Length > 0;
+        var codes = _readerRead.SelectedIndex != 0;
+        var textRow = _readerRead.SelectedIndex != 1;
+        _readerDecoder.Enabled = _readerTimeout.Enabled = _readerExpectCodes.Enabled = _readerMinGrade.Enabled = codes;
+        _readerCodeFormat.Enabled = _readerRead.SelectedIndex == 1;
+        _readerOcrChars.Enabled = _readerOcrFormat.Enabled = textRow;
+        _readerOcrCustom.Enabled = textRow && _readerOcrChars.SelectedIndex == 3;
     }
 
     private void Reader_StatusChanged(object? sender, VisionReaderStatus status) => OnUi(() => _readerStatus.Text = status.Text);
@@ -207,10 +252,13 @@ public sealed class CameraSettingsView : OperatorView
 
         var style = System.Globalization.NumberStyles.None;
         var culture = System.Globalization.CultureInfo.InvariantCulture;
+        static string Number(TextBox box) => box.Text.Trim().Length == 0 ? "0" : box.Text.Trim();
         if (!int.TryParse(_readerCamera.Text.Trim(), style, culture, out var camera)
-            || !int.TryParse(_readerLatency.Text.Trim(), style, culture, out var latency))
+            || !int.TryParse(_readerLatency.Text.Trim(), style, culture, out var latency)
+            || !int.TryParse(Number(_readerTimeout), style, culture, out var timeout)
+            || !int.TryParse(Number(_readerExpectCodes), style, culture, out var expectCodes))
         {
-            _readerResult.Text = "Camera number and camera delay are whole numbers.";
+            _readerResult.Text = "Camera number, camera delay, timeout and expected codes are whole numbers.";
             return;
         }
 
@@ -222,7 +270,18 @@ public sealed class CameraSettingsView : OperatorView
             _readerQrKey.Text.Trim(),
             VisionReaderSettings.CodeTypes[Math.Max(0, _readerCodeType.SelectedIndex)].Key,
             _readerRead.SelectedIndex == 0 ? "" : _readerDnMask.Text.Trim(),
-            _readerRead.SelectedIndex != 0 && _readerDnMask.Text.Trim().Length > 0 && _readerDnText.Checked);
+            _readerRead.SelectedIndex != 0 && _readerDnMask.Text.Trim().Length > 0 && _readerDnText.Checked,
+            VisionReaderSettings.Decoders[Math.Max(0, _readerDecoder.SelectedIndex)].Key,
+            _readerRead.SelectedIndex == 0 ? 0 : timeout,
+            _readerRead.SelectedIndex == 0 ? 0 : expectCodes,
+            _readerRead.SelectedIndex == 1 ? _readerCodeFormat.Text.Trim() : "",
+            _readerRead.SelectedIndex == 0 ? 0 : Math.Max(0, _readerMinGrade.SelectedIndex),
+            _readerOnFail.SelectedIndex == 1,
+            VisionReaderSettings.OcrCharSets[Math.Max(0, _readerOcrChars.SelectedIndex)].Key,
+            _readerOcrCustom.Text.Trim(),
+            _readerDotPrint.Checked,
+            _readerRead.SelectedIndex == 1 ? "" : _readerOcrFormat.Text.Trim(),
+            _readerTextFields.Text.Trim());
         if (_reader.Store.Save(settings) is { } problem)
         {
             _readerResult.Text = "Not saved: " + problem;
@@ -477,7 +536,29 @@ public sealed class CameraSettingsView : OperatorView
                                     + "key such as t to use only what follows t=. Label DN pattern: # a digit, @ a letter, * any "
                                     + "one character, e.g. S###########; the DN found is recorded as LabelDN (only recorded, it "
                                     + "changes no result). Blank = no DN."));
-            reader.Add(PageKit.Field("Label layout file (for digits)", _readerLayout));
+            reader.Add(PageKit.Field("Label layout file (for the text row)", _readerLayout));
+
+            reader.Add(PageKit.Caption("Codes"));
+            reader.Add(PageKit.Pair(PageKit.Field("Decoder", _readerDecoder), PageKit.Field("Timeout (ms, 0 = none)", _readerTimeout)));
+            reader.Add(PageKit.Note("Fast: one pass. Balanced: also at twice the size (small codes). Aggressive: also with more "
+                                    + "contrast, sharpening and other thresholds, for faint or damaged codes; slower when a code is "
+                                    + "missing. Each code is recorded with a print quality grade 0-4 (4 best; an estimate, not an ISO "
+                                    + "verification), its pixels per module and angle."));
+
+            reader.Add(PageKit.Caption("Text (OCR)"));
+            reader.Add(PageKit.Pair(PageKit.Field("Text row characters", _readerOcrChars), PageKit.Field("Custom characters", _readerOcrCustom)));
+            reader.Add(_readerDotPrint);
+            reader.Add(PageKit.Field("Text fields found anywhere in the picture (NAME=PATTERN; ...)", _readerTextFields));
+            reader.Add(PageKit.Note("For example Batch=#######; Date=##.##.####. Each one found is recorded as a field of that name. "
+                                    + "Reading the printed text of the whole picture adds 0.2 to 0.4 s a bottle. 4 at most."));
+
+            reader.Add(PageKit.Caption("Checks"));
+            reader.Add(PageKit.Pair(PageKit.Field("Expected codes (0 = no check)", _readerExpectCodes), PageKit.Field("Minimum grade", _readerMinGrade)));
+            reader.Add(PageKit.Pair(PageKit.Field("Barcode pattern (Read: Code)", _readerCodeFormat), PageKit.Field("Text row pattern", _readerOcrFormat)));
+            reader.Add(PageKit.Field("When a check fails", _readerOnFail));
+            reader.Add(PageKit.Note("A text field that is not found also fails. Record only: the field Check says OK, or FAIL and why. "
+                                    + "Reject the bottle: a failed check is sent as a no-read (NO_READ, rejected) and what was read is "
+                                    + "kept in the field Barcode."));
             reader.Add(PageKit.Buttons(_readerBrowse, _readerSave));
             reader.Add(_readerStatus);
             reader.Add(PageKit.HideWhenEmpty(_readerResult));
