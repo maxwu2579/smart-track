@@ -2004,9 +2004,7 @@ public sealed class ProductionConsoleView : OperatorView
     {
         var count = _resultsList.Items.Count;
         var rows = $"{count} row{(count == 1 ? "" : "s")}";
-        _resultsInfo.Text = _resultsCleared is { } at
-            ? $"{rows} · cleared at {at:HH:mm}; earlier results are in History"
-            : rows;
+        _resultsInfo.Text = _resultsCleared is { } at ? $"{rows} · cleared {at:HH:mm}, see History" : rows;
         _clearResultsButton.Enabled = count > 0;
         _resultsTip.SetToolTip(_resultsInfo, _resultsInfo.Text);
     }
@@ -2526,21 +2524,17 @@ public sealed class ProductionConsoleView : OperatorView
         _warningsPanel.Controls.Add(bar);
         FitWidth(_warningsPanel, _warningsLabel);
 
-        var resultsBar = new TableLayoutPanel
+        // Like the Reject warnings bar (Refresh): one row, the button first, the row count beside it, centred on it.
+        var resultsBar = new FlowLayoutPanel
         {
-            Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 1, BackColor = Theme.Panel, Padding = new Padding(8, 6, 8, 6),
+            Dock = DockStyle.Top, AutoSize = true, WrapContents = true, BackColor = Theme.Panel, Padding = new Padding(8, 6, 8, 6),
         };
-        resultsBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        resultsBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        _resultsInfo.AutoSize = false;
-        _resultsInfo.Dock = DockStyle.Fill;
-        _resultsInfo.TextAlign = ContentAlignment.MiddleLeft;
-        _resultsInfo.AutoEllipsis = true; // the column is narrow: the whole text is in the tooltip
         _clearResultsButton.AutoSize = true;
         _clearResultsButton.Enabled = false;
-        _clearResultsButton.Margin = new Padding(8, 0, 0, 0);
-        resultsBar.Controls.Add(_resultsInfo, 0, 0);
-        resultsBar.Controls.Add(_clearResultsButton, 1, 0);
+        _resultsInfo.Anchor = AnchorStyles.Left; // no Top: centred on the button
+        _resultsInfo.Margin = new Padding(10, 0, 0, 0);
+        resultsBar.Controls.Add(_clearResultsButton);
+        resultsBar.Controls.Add(_resultsInfo);
         _resultsPanel.Controls.Add(_resultsList);
         _resultsPanel.Controls.Add(resultsBar);
 
