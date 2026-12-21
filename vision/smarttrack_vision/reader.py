@@ -90,7 +90,7 @@ def _ms(start: float) -> float:
     return (time.perf_counter() - start) * 1000
 
 
-READ_MODES = ("ocr", "qr", "both")
+READ_MODES = ("ocr", "qr", "both", "tools")
 CHECK_ACTIONS = ("record", "reject")
 
 
@@ -125,6 +125,7 @@ class ReaderOptions:
     dot_print: bool = False
     ocr_format: str = ""
     text_fields: tuple[str, ...] = field(default_factory=tuple)
+    tools_file: str = ""
 
 
 class LabelReader:
@@ -159,8 +160,14 @@ class LabelReader:
         o = options or ReaderOptions(qr_key=qr_key, code_type=code_type, dn_mask=dn_mask, dn_text=dn_text)
         if mode not in READ_MODES:
             raise ValueError(f"read mode must be one of {', '.join(READ_MODES)}")
-        if mode != "qr" and layout is None:
+        if mode in ("ocr", "both") and layout is None:
             raise ValueError("reading the text row needs a taught layout (--layout)")
+        if (mode == "tools") != bool(o.tools_file):
+            raise ValueError("--read tools goes with --tools FILE (the reading tools drawn in Smart Track)")
+        if mode == "tools" and (o.dn_mask or o.expect_codes or o.code_format or o.ocr_format or o.text_fields
+                                or o.qr_key or o.code_type != "qr"):
+            raise ValueError("with --read tools each tool says what it reads and checks: only --decoder, --timeout-ms,"
+                             " --min-grade and --on-fail apply")
         if not valid_key_name(o.qr_key):
             raise ValueError("the QR parameter name may use letters, digits, '_', '.' and '-' (32 at most)")
         if o.code_type not in CODE_TYPES:
@@ -183,7 +190,7 @@ class LabelReader:
             raise ValueError("looking for the DN in the text needs its mask (--dn)")
         if o.ocr_chars not in (*CHAR_SETS, "custom") or (o.ocr_chars == "custom" and not o.ocr_custom.strip()):
             raise ValueError("the text characters are digits, letters, alnum, or custom with the characters given")
-        if o.ocr_format and mode == "qr":
+        if o.ocr_format and mode in ("qr", "tools"):
             raise ValueError("the text format checks the text row: read ocr or both")
         if len(o.text_fields) > MAX_TEXT_FIELDS:
             raise ValueError(f"{MAX_TEXT_FIELDS} text fields at most")
@@ -197,9 +204,16 @@ class LabelReader:
         self._field_patterns = [(name, mask_pattern(mask)) for name, mask in self._fields]
         self._checks = bool(o.expect_codes or o.code_format or o.min_grade or o.ocr_format or self._fields)
         allowed = o.ocr_custom.replace(" ", "") if o.ocr_chars == "custom" else CHAR_SETS[o.ocr_chars]
-        self._digits = DigitReader(layout, allowed, o.dot_print) if mode != "qr" else None
+        self._digits = DigitReader(layout, allowed, o.dot_print) if mode in ("ocr", "both") else None
         self._text_ocr = None
-        if self._fields or o.dn_text:
+        self.tools = None
+        if mode == "tools":
+            from pathlib import Path
+
+            from .tools import load_tools
+
+            self.tools = load_tools(Path(o.tools_file))
+        if self._fields or o.dn_text or (self.tools and any(t.kind == "text" for t in self.tools.tools)):
             # Loaded now, not at the first bottle (loading and a first run take seconds).
             self._text_lines(np.full((64, 160, 3), 255, np.uint8))
 
@@ -210,6 +224,8 @@ class LabelReader:
         o = self._o
         start = time.perf_counter()
         extra = dict(extra or {})
+        if self.mode == "tools":
+            return self._read_tools(image, extra, start)
         lines: list[str] | None = None
 
         def text_lines() -> list[str]:
@@ -288,13 +304,45 @@ class LabelReader:
             report = ReadReport(result, report.raw_text, report.reason, 0)
         return ReadReport(report.result, report.raw_text, report.reason, _ms(start))
 
+    def try_tools(self, image: np.ndarray) -> tuple[list, float]:
+        """Each tool's result on this picture (the Reading tools editor's Try)."""
+        from .tools import read_tools
+
+        return read_tools(image, self.tools, self._ocr_engine(), self._o.decoder, self._o.timeout_ms, self._o.min_grade)
+
+    def _read_tools(self, image: np.ndarray, extra: dict[str, str], start: float) -> ReadReport:
+        from .qr import line_value
+        from .tools import check_text
+
+        results, _ = self.try_tools(image)
+        for r in results:
+            if r.value:
+                extra[r.tool.name] = line_value(r.value)
+            if r.grade is not None:
+                extra[f"{r.tool.name}.Grade"] = str(r.grade)
+                extra[f"{r.tool.name}.Info"] = r.info
+        check = check_text(results)
+        extra[CHECK_FIELD] = line_value(check)
+        barcode = next(r for r in results if r.tool.barcode)
+        value = line_value(barcode.value)
+        if not value:
+            return ReadReport(ReadResult.no_read(extra), "", "barcode_tool_not_read", _ms(start))
+        if check != "OK" and self._o.on_fail == "reject":
+            return ReadReport(ReadResult.no_read({**extra, "Barcode": value}), barcode.value, "check_failed", _ms(start))
+        return ReadReport(ReadResult(value, barcode.score, extra), barcode.value, "ok", _ms(start))
+
+    def _ocr_engine(self):
+        if self._digits is not None:
+            return self._digits._ocr
+        if self._text_ocr is None:
+            from rapidocr_onnxruntime import RapidOCR  # slow import: only when text is read
+
+            self._text_ocr = RapidOCR()
+        return self._text_ocr
+
     def _text_lines(self, image: np.ndarray) -> list[str]:
         """Every line of printed text in the picture (0.2 to 0.4 s): the DN and the text fields."""
         if self._digits is not None:
             return self._digits.text_lines(image)
-        if self._text_ocr is None:
-            from rapidocr_onnxruntime import RapidOCR  # slow import: only when text is looked for
-
-            self._text_ocr = RapidOCR()
-        found, _ = self._text_ocr(join_dots(image) if self._o.dot_print else image)
+        found, _ = self._ocr_engine()(join_dots(image) if self._o.dot_print else image)
         return [line[1] for line in (found or []) if line[1]]

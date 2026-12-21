@@ -54,12 +54,13 @@ def _teach(args: argparse.Namespace) -> int:
 
 def _make_reader(args: argparse.Namespace) -> LabelReader:
     """The reader of the chosen mode. The digit row needs a layout (layout.json in the working folder by default)."""
-    layout = args.layout or (None if args.read == "qr" else "layout.json")
+    layout = args.layout or (None if args.read in ("qr", "tools") else "layout.json")
     options = ReaderOptions(
         qr_key=args.qr_key, code_type=args.code_type, dn_mask=args.dn, dn_text=args.dn_text, decoder=args.decoder,
         timeout_ms=args.timeout_ms, expect_codes=args.expect_codes, code_format=args.code_format,
         min_grade=args.min_grade, on_fail=args.on_fail, ocr_chars=args.ocr_chars, ocr_custom=args.ocr_custom,
-        dot_print=args.dot_print, ocr_format=args.ocr_format, text_fields=tuple(args.text_field or ()))
+        dot_print=args.dot_print, ocr_format=args.ocr_format, text_fields=tuple(args.text_field or ()),
+        tools_file=args.tools or "")
     return LabelReader(args.read, LabelLayout.load(Path(layout)) if layout else None, options=options)
 
 
@@ -250,6 +251,32 @@ def _selfcheck(args: argparse.Namespace) -> int:
     return 0
 
 
+def _try(args: argparse.Namespace) -> int:
+    """The reading tools on one picture, as JSON on stdout (Smart Track's Reading tools editor: Try)."""
+    import json
+
+    def say(answer: dict) -> None:
+        sys.stdout.write(json.dumps(answer, ensure_ascii=False) + "\n")
+
+    try:
+        reader = LabelReader("tools", options=ReaderOptions(tools_file=args.tools, decoder=args.decoder,
+                                                            timeout_ms=args.timeout_ms, min_grade=args.min_grade))
+        image = read_image(Path(args.image))
+        if image is None:
+            raise ValueError(f"the picture cannot be read: {args.image}")
+        results, milliseconds = reader.try_tools(image)
+    except (ValueError, OSError) as error:
+        say({"ok": False, "error": str(error)})
+        return 2
+    from .tools import check_text
+
+    say({"ok": True, "check": check_text(results), "milliseconds": round(milliseconds, 1),
+         "picture": {"width": int(image.shape[1]), "height": int(image.shape[0])},
+         "tools": [{"name": r.tool.name, "value": r.value, "passed": r.ok, "problem": r.problem, "grade": r.grade,
+                    "info": r.info, "barcode": r.tool.barcode} for r in results]})
+    return 0
+
+
 def _read_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--read", choices=READ_MODES, default="ocr",
                    help="ocr: the digit row is the barcode; qr: a code (--code-type) is the barcode; both: the digit"
@@ -264,6 +291,8 @@ def _read_options(p: argparse.ArgumentParser) -> None:
                         " (# digit, @ letter, * any character); sent as the fields LabelDN and LabelDNFrom")
     p.add_argument("--dn-text", action="store_true",
                    help="also look for the DN in the printed text when no code holds it (0.2 to 0.4 s a picture)")
+    p.add_argument("--tools", metavar="FILE",
+                   help="with --read tools: the reading tools file (boxes drawn on a picture in Smart Track)")
     p.add_argument("--decoder", choices=DECODER_MODES, default="balanced",
                    help="fast: one pass; balanced: also at twice the size; aggressive: also with contrast, sharpening,"
                         " denoising and other thresholds (codes found only so are graded 2 at most)")
@@ -340,6 +369,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--layout", help="with a taught layout: also read labels held in front of the camera")
     p.add_argument("--seconds", type=float, default=10.0)
     p.set_defaults(run=_check)
+
+    p = sub.add_parser("try", help="the reading tools on one picture, as JSON (Smart Track's Reading tools editor)")
+    p.add_argument("image")
+    p.add_argument("--tools", required=True, metavar="FILE")
+    p.add_argument("--decoder", choices=DECODER_MODES, default="balanced")
+    p.add_argument("--timeout-ms", type=int, default=0)
+    p.add_argument("--min-grade", type=int, default=0)
+    p.set_defaults(run=_try)
 
     p = sub.add_parser("selfcheck", help="load the OCR engine once (checks a packaged reader)")
     p.set_defaults(run=_selfcheck)
