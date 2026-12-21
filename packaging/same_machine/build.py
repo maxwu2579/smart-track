@@ -27,7 +27,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 LAUNCHER = REPO / "deploy" / "same-machine"
-VERSION = "0.12.0-nl"  # nl: the no-login edition; 0.12: USB camera reader, trigger mode, NO_READ rejected
+VERSION = "0.12.3-nl"  # nl: the no-login edition; 0.12: USB camera reader, trigger mode, NO_READ rejected; 0.12.1: image archive; 0.12.2: Cognex camera, QR code; 0.12.3: CLEAR live results
 
 # Alembic reads compiled migrations only (no migration source in the package).
 ALEMBIC_INI = """[alembic]
