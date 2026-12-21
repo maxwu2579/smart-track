@@ -1,5 +1,6 @@
 using SmartTrack.Client.Ui;
 using SmartTrack.ClientCore.Configuration;
+using SmartTrack.ClientCore.Production;
 using SmartTrack.ClientCore.Scanning;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -51,6 +52,11 @@ internal sealed class FolderPreviewPanel : UserControl
     private int _writing;
     private int _sequence;
     private sealed record DecodeJob(PreviewImage Image, long Revision, string Message);
+    private ReadingToolSet? _tools;
+    private (DateTime Tools, DateTime Settings) _toolsStamp;
+    private readonly Dictionary<string, string> _toolValues = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyDictionary<string, string> _toolsFailed = new Dictionary<string, string>();
+    private bool _toolsRead;
 
     public string Folder { get; }
     public string NumberField { get; }
@@ -86,6 +92,7 @@ internal sealed class FolderPreviewPanel : UserControl
         _refresh.Start();
         _picture.Cursor = Cursors.Hand;
         _picture.Click += (_, _) => ShowLarge();
+        _picture.Paint += (_, e) => DrawTools(e.Graphics);
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -185,6 +192,7 @@ internal sealed class FolderPreviewPanel : UserControl
     // Called only for a newly emitted scan in this window, not when selecting old rows.
     public void ShowResult(IReadOnlyList<CameraField> fields, string barcode, DateTimeOffset at)
     {
+        ShowToolResult(fields);
         if (_matcher is null)
         {
             return;
@@ -204,6 +212,72 @@ internal sealed class FolderPreviewPanel : UserControl
             var old = _picture.Image;
             _picture.Image = null;
             old?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// The reading tools (Read: Reading tools) are drawn on the picture: green when the last result read them, red when its
+    /// Check names them, grey when an optional tool found nothing. Read again when the tools or reader settings change.
+    /// </summary>
+    private void ShowToolResult(IReadOnlyList<CameraField> fields)
+    {
+        try
+        {
+            var toolsStore = new ReadingToolsStore(_state);
+            var readerStore = new VisionReaderStore(_state);
+            var stamp = (File.Exists(toolsStore.FilePath) ? File.GetLastWriteTimeUtc(toolsStore.FilePath) : DateTime.MinValue,
+                File.Exists(readerStore.FilePath) ? File.GetLastWriteTimeUtc(readerStore.FilePath) : DateTime.MinValue);
+            if (stamp != _toolsStamp)
+            {
+                _toolsStamp = stamp;
+                var reader = readerStore.Load();
+                _tools = reader.Enabled && reader.Read == VisionReadMode.Tools ? toolsStore.Load() : null;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _tools = null;
+        }
+
+        _toolValues.Clear();
+        foreach (var field in fields)
+        {
+            _toolValues[field.Name] = field.Value;
+        }
+
+        _toolsFailed = ReadingToolCheck.Failed(fields.FirstOrDefault(f => f.Name == "Check")?.Value);
+        _toolsRead = true;
+        _picture.Invalidate();
+    }
+
+    private void DrawTools(Graphics g)
+    {
+        if (_tools is not { } tools || !_toolsRead || _picture.Image is not { } image || image.Width == 0 || image.Height == 0)
+        {
+            return;
+        }
+
+        // Where PictureBoxSizeMode.Zoom put the picture, then the boxes scaled from the picture they were drawn on.
+        var scale = Math.Min(_picture.ClientSize.Width / (float)image.Width, _picture.ClientSize.Height / (float)image.Height);
+        var left = (_picture.ClientSize.Width - image.Width * scale) / 2;
+        var top = (_picture.ClientSize.Height - image.Height * scale) / 2;
+        float sx = image.Width / (float)tools.Width * scale, sy = image.Height / (float)tools.Height * scale;
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        foreach (var tool in tools.Tools)
+        {
+            var box = Rectangle.Round(new RectangleF(left + tool.X * sx, top + tool.Y * sy, tool.Width * sx, tool.Height * sy));
+            var failed = _toolsFailed.TryGetValue(tool.Name, out var problem);
+            var value = _toolValues.TryGetValue(tool.Name, out var read) ? read : tool.Barcode && _toolValues.TryGetValue("Barcode", out var kept) ? kept : "";
+            var trial = new ReadingToolTrial(tool.Name, value, !failed, failed ? problem! : value.Length == 0 ? "not read" : "", null, "", tool.Barcode);
+            if (!failed && value.Length == 0)
+            {
+                using var pen = new Pen(Theme.Unconfirmed, PageKit.Px(this, 2)) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dash };
+                g.DrawRectangle(pen, box);
+                ReadingToolOverlay.DrawTab(g, box, tool.Name, Theme.Unconfirmed, Theme.Body(8.5f, FontStyle.Bold));
+                continue;
+            }
+
+            ReadingToolOverlay.DrawBox(this, g, box, tool, trial, selected: false);
         }
     }
 

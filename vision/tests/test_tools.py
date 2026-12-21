@@ -124,3 +124,11 @@ def test_try_prints_each_tools_result_as_json(tmp_path, capsys):
 
     assert cli.main(["try", str(tmp_path / "none.png"), "--tools", str(tools)]) == 2
     assert json.loads(capsys.readouterr().out)["ok"] is False
+
+
+def test_a_box_with_several_lines_still_finds_the_text_of_its_pattern(tmp_path):
+    label = _label()
+    cv2.putText(label, "BATCH NO.", (35, 210), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 0), 2, cv2.LINE_AA)
+    tools = _tools(Batch={"box": [20, 175, 260, 115]})
+    fields = _fields(_reader(tmp_path, tools).read(label))
+    assert fields["Batch"] == "1113906" and fields["Check"] == "OK"

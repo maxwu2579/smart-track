@@ -123,7 +123,7 @@ def _tool(item: dict, width: int, height: int) -> Tool:
         raise ValueError(f"{name}: unknown code type {code_type!r}")
     if chars not in TEXT_CHARS or not isinstance(custom, str) or (chars == "custom" and not custom.strip()):
         raise ValueError(f"{name}: the text characters are any, digits, letters, alnum, or custom with the characters")
-    if not isinstance(pattern, str) or not valid_mask(pattern):
+    if not isinstance(pattern, str) or (pattern and not valid_mask(pattern)):
         raise ValueError(f"{name}: the pattern may use letters, digits, '#', '@', '*', '_', '.', '/', ':' and '-'")
     dot_print, required, barcode = (item.get(key, default) for key, default in
                                     (("dot_print", False), ("required", True), ("barcode", False)))
@@ -165,27 +165,49 @@ def read_tool(image: np.ndarray, tool: Tool, tools: ToolSet, ocr, decoder: str =
             else f"grade {code.grade}" if min_grade and code.grade < min_grade else ""
         return ToolResult(tool, code.text, 100.0, code.grade, code.info, problem)
 
-    found, _ = ocr(join_dots(part) if tool.dot_print else part)
-    lines = [(line[1], float(line[2])) for line in (found or []) if line[1]]
+    image = join_dots(part) if tool.dot_print else part
+    # A box is usually drawn around one line: recognising it alone takes ~50 ms. Finding the lines first (~0.7 s) only
+    # when that gives nothing of the pattern (or nothing sure without one): a box with several lines.
+    value, confidence, problem = _text_value(tool, _single_line(ocr, image))
+    if problem or (not tool.pattern and confidence < SURE):
+        found = _text_value(tool, _lines(ocr, image))
+        if not found[2] or problem == "not read":
+            value, confidence, problem = found
+    if problem:
+        return ToolResult(tool, value if problem == "bad characters" else "", 0.0, None, "",
+                          problem if tool.required or problem == "bad characters" else "")
+    return ToolResult(tool, value, round(max(0.0, min(1.0, confidence)) * 100, 2), None, "", "")
+
+
+SURE = 0.8
+
+
+def _single_line(ocr, image: np.ndarray) -> list[tuple[str, float]]:
+    found, _ = ocr(image, use_det=False, use_cls=False)
+    return [(str(line[0]), float(line[1])) for line in (found or []) if line[0]]
+
+
+def _lines(ocr, image: np.ndarray) -> list[tuple[str, float]]:
+    found, _ = ocr(image)
+    return [(str(line[1]), float(line[2])) for line in (found or []) if line[1]]
+
+
+def _text_value(tool: Tool, lines: list[tuple[str, float]]) -> tuple[str, float, str]:
+    """The value of a text tool from the lines read in its box, its confidence, and why it does not pass ("" when it does)."""
     allowed = _allowed(tool)
-    value, confidence = "", 0.0
     if tool.pattern:
         pattern = mask_pattern(tool.pattern)
         for text, score in lines:
             match = pattern.search(text) or pattern.search(text.replace(" ", ""))
             if match:
-                value, confidence = match.group(0), score
-                break
-        if not value:
-            return ToolResult(tool, "", 0.0, None, "", ("format" if lines else "not read") if tool.required else "")
-    elif lines:
-        value = " ".join(text for text, _ in lines) if allowed is None else "".join(t.replace(" ", "") for t, _ in lines)
-        confidence = min(score for _, score in lines)
-    if not value:
-        return ToolResult(tool, "", 0.0, None, "", "not read" if tool.required else "")
+                return match.group(0), score, ""
+        return "", 0.0, "format" if lines else "not read"
+    if not lines:
+        return "", 0.0, "not read"
+    value = " ".join(t for t, _ in lines) if allowed is None else "".join(t.replace(" ", "") for t, _ in lines)
     if allowed is not None and any(c not in allowed for c in value):
-        return ToolResult(tool, value, 0.0, None, "", "bad characters")
-    return ToolResult(tool, value, round(max(0.0, min(1.0, confidence)) * 100, 2), None, "", "")
+        return value, 0.0, "bad characters"
+    return value, min(score for _, score in lines), ""
 
 
 def read_tools(image: np.ndarray, tools: ToolSet, ocr, decoder: str = "balanced", timeout_ms: int = 0,

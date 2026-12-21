@@ -1,6 +1,9 @@
 using Microsoft.Extensions.Options;
 using SmartTrack.Client.Ui;
+using Microsoft.Extensions.Logging;
+using SmartTrack.ClientCore.Api;
 using SmartTrack.ClientCore.Configuration;
+using SmartTrack.ClientCore.Machine;
 using SmartTrack.ClientCore.Production;
 using SmartTrack.ClientCore.Scanning;
 
@@ -47,6 +50,10 @@ public sealed class CameraSettingsView : OperatorView
 
     // The USB camera reader on this PC (vision): started with Smart Track when switched on.
     private readonly VisionReaderHost? _reader;
+    private readonly MachineAccess? _access;
+    private readonly AuditReporter? _audit;
+    private readonly string _previewFolder;
+    private readonly ILogger<CameraSettingsView>? _logger;
     private readonly CheckBox _readerOn = new()
     {
         AutoSize = true, ForeColor = Theme.Ink, Font = Theme.Body(10.5f, FontStyle.Bold), Margin = new Padding(0, 6, 0, 2),
@@ -84,6 +91,7 @@ public sealed class CameraSettingsView : OperatorView
     private readonly TextBox _readerLatency = Box();
     private readonly Button _readerBrowse = Command("Choose layout file", 200);
     private readonly Button _readerSave = Command("Save and restart reader", 200);
+    private readonly Button _readerTools = Command("Edit reading tools...", 200);
     private readonly Label _readerStatus = Line("", bold: true);
     private readonly Label _readerResult = Line("");
     private bool _rendering;
@@ -93,10 +101,15 @@ public sealed class CameraSettingsView : OperatorView
 
     public CameraSettingsView(CameraFeed feed, ProductionConsole console, IOptions<CameraOptions>? cameraOptions = null,
         IOptions<ClientOptions>? clientOptions = null, Microsoft.Extensions.Logging.ILogger<CameraSettingsView>? logger = null,
-        CameraConnectionTester? connectionTester = null, VisionReaderHost? reader = null)
+        CameraConnectionTester? connectionTester = null, VisionReaderHost? reader = null, MachineAccess? access = null,
+        AuditReporter? audit = null)
     {
         _feed = feed;
         _reader = reader;
+        _access = access;
+        _audit = audit;
+        _previewFolder = cameraOptions?.Value.ImagePreview.Folder ?? "";
+        _logger = logger;
         _connectionTester = connectionTester;
         _console = console;
         var liveState = clientOptions?.Value.StateDirectory;
@@ -141,7 +154,7 @@ public sealed class CameraSettingsView : OperatorView
             _readerSource.SelectedIndex = saved.Source == VisionCameraSource.Cognex ? 1 : 0;
             _readerCognex.Text = saved.CognexAddress;
             _readerCognex.MaxLength = 15;
-            _readerRead.Items.AddRange(["Text row (OCR)", "Code (QR, Data Matrix, barcode)", "Text row + codes"]);
+            _readerRead.Items.AddRange(["Text row (OCR)", "Code (QR, Data Matrix, barcode)", "Text row + codes", "Reading tools (boxes on a picture)"]);
             _readerRead.SelectedIndex = (int)saved.Read;
             _readerQrKey.Text = saved.QrKey;
             _readerQrKey.MaxLength = VisionReaderSettings.MaxQrKeyLength;
@@ -185,6 +198,7 @@ public sealed class CameraSettingsView : OperatorView
             _reader.StatusChanged += Reader_StatusChanged;
             _readerBrowse.Click += (_, _) => ChooseLayout();
             _readerSave.Click += async (_, _) => await SaveReaderAsync();
+            _readerTools.Click += async (_, _) => await EditReadingToolsAsync();
         }
 
         _feed.StatusChanged += Feed_StatusChanged;
@@ -211,16 +225,19 @@ public sealed class CameraSettingsView : OperatorView
         var cognex = _readerSource.SelectedIndex == 1;
         _readerCamera.Enabled = !cognex;
         _readerCognex.Enabled = cognex;
-        _readerLayout.Enabled = _readerBrowse.Enabled = _readerRead.SelectedIndex != 1;
+        var tools = _readerRead.SelectedIndex == 3;
+        _readerLayout.Enabled = _readerBrowse.Enabled = _readerRead.SelectedIndex is 0 or 2;
         _readerQrKey.Enabled = _readerCodeType.Enabled = _readerRead.SelectedIndex == 1;
-        _readerDnMask.Enabled = _readerRead.SelectedIndex != 0;
+        _readerDnMask.Enabled = _readerRead.SelectedIndex is 1 or 2;
         _readerDnText.Enabled = _readerDnMask.Enabled && _readerDnMask.Text.Trim().Length > 0;
         var codes = _readerRead.SelectedIndex != 0;
-        var textRow = _readerRead.SelectedIndex != 1;
-        _readerDecoder.Enabled = _readerTimeout.Enabled = _readerExpectCodes.Enabled = _readerMinGrade.Enabled = codes;
+        var textRow = _readerRead.SelectedIndex is 0 or 2;
+        _readerDecoder.Enabled = _readerTimeout.Enabled = _readerMinGrade.Enabled = codes;
+        _readerExpectCodes.Enabled = codes && !tools;
         _readerCodeFormat.Enabled = _readerRead.SelectedIndex == 1;
-        _readerOcrChars.Enabled = _readerOcrFormat.Enabled = textRow;
+        _readerOcrChars.Enabled = _readerOcrFormat.Enabled = _readerDotPrint.Enabled = textRow;
         _readerOcrCustom.Enabled = textRow && _readerOcrChars.SelectedIndex == 3;
+        _readerTextFields.Enabled = !tools;
     }
 
     private void Reader_StatusChanged(object? sender, VisionReaderStatus status) => OnUi(() => _readerStatus.Text = status.Text);
@@ -266,22 +283,22 @@ public sealed class CameraSettingsView : OperatorView
             _readerOn.Checked, camera, _readerLayout.Text.Trim(), latency,
             _readerSource.SelectedIndex == 1 ? VisionCameraSource.Cognex : VisionCameraSource.Usb,
             _readerCognex.Text.Trim(),
-            _readerRead.SelectedIndex switch { 1 => VisionReadMode.Qr, 2 => VisionReadMode.Both, _ => VisionReadMode.Ocr },
-            _readerQrKey.Text.Trim(),
-            VisionReaderSettings.CodeTypes[Math.Max(0, _readerCodeType.SelectedIndex)].Key,
-            _readerRead.SelectedIndex == 0 ? "" : _readerDnMask.Text.Trim(),
-            _readerRead.SelectedIndex != 0 && _readerDnMask.Text.Trim().Length > 0 && _readerDnText.Checked,
+            _readerRead.SelectedIndex switch { 1 => VisionReadMode.Qr, 2 => VisionReadMode.Both, 3 => VisionReadMode.Tools, _ => VisionReadMode.Ocr },
+            _readerRead.SelectedIndex == 1 ? _readerQrKey.Text.Trim() : "",
+            _readerRead.SelectedIndex == 1 ? VisionReaderSettings.CodeTypes[Math.Max(0, _readerCodeType.SelectedIndex)].Key : "qr",
+            _readerRead.SelectedIndex is 1 or 2 ? _readerDnMask.Text.Trim() : "",
+            _readerRead.SelectedIndex is 1 or 2 && _readerDnMask.Text.Trim().Length > 0 && _readerDnText.Checked,
             VisionReaderSettings.Decoders[Math.Max(0, _readerDecoder.SelectedIndex)].Key,
             _readerRead.SelectedIndex == 0 ? 0 : timeout,
-            _readerRead.SelectedIndex == 0 ? 0 : expectCodes,
+            _readerRead.SelectedIndex is 1 or 2 ? expectCodes : 0,
             _readerRead.SelectedIndex == 1 ? _readerCodeFormat.Text.Trim() : "",
             _readerRead.SelectedIndex == 0 ? 0 : Math.Max(0, _readerMinGrade.SelectedIndex),
             _readerOnFail.SelectedIndex == 1,
             VisionReaderSettings.OcrCharSets[Math.Max(0, _readerOcrChars.SelectedIndex)].Key,
             _readerOcrCustom.Text.Trim(),
-            _readerDotPrint.Checked,
-            _readerRead.SelectedIndex == 1 ? "" : _readerOcrFormat.Text.Trim(),
-            _readerTextFields.Text.Trim());
+            _readerRead.SelectedIndex != 3 && _readerDotPrint.Checked,
+            _readerRead.SelectedIndex is 0 or 2 ? _readerOcrFormat.Text.Trim() : "",
+            _readerRead.SelectedIndex == 3 ? "" : _readerTextFields.Text.Trim());
         if (_reader.Store.Save(settings) is { } problem)
         {
             _readerResult.Text = "Not saved: " + problem;
@@ -298,6 +315,51 @@ public sealed class CameraSettingsView : OperatorView
         finally
         {
             _readerSave.Enabled = true;
+        }
+    }
+
+    /// <summary>
+    /// Reading tools: the highest level (SYSADMIN, as on the HMI) may change them. Saved tools restart the reader when it
+    /// reads with them; each save is logged and kept in the history.
+    /// </summary>
+    private async Task EditReadingToolsAsync()
+    {
+        if (_reader is null)
+        {
+            return;
+        }
+
+        if (_access is not null && !MachineAccessPrompt.RequireSettings(this, _access, "Changing the reading tools", _console, _audit))
+        {
+            return;
+        }
+
+        var store = new ReadingToolsStore(Path.GetDirectoryName(_reader.Store.FilePath)!);
+        IReadOnlyList<string> changes = [];
+        using (var dialog = new ReadingToolsDialog(store, _reader.Store.Load(), _previewFolder, saved => changes = saved))
+        {
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+            {
+                return;
+            }
+        }
+
+        if (_console.Factory is { } factory)
+        {
+            _audit?.ReportSettingsChanged(factory.Id, "camera", ["ReadingTools"]);
+        }
+
+        _logger?.LogInformation("Reading tools saved: {Changes}", string.Join(" ", changes));
+        var settings = _reader.Store.Load();
+        if (settings.Enabled && settings.Read == VisionReadMode.Tools)
+        {
+            _readerResult.Text = "Reading tools saved. Restarting the reader...";
+            await _reader.ApplyAsync();
+            _readerResult.Text = "Reading tools saved. The reader uses them now.";
+        }
+        else
+        {
+            _readerResult.Text = "Reading tools saved. They are used when Read is Reading tools (Save and restart reader).";
         }
     }
 
@@ -559,6 +621,12 @@ public sealed class CameraSettingsView : OperatorView
             reader.Add(PageKit.Note("A text field that is not found also fails. Record only: the field Check says OK, or FAIL and why. "
                                     + "Reject the bottle: a failed check is sent as a no-read (NO_READ, rejected) and what was read is "
                                     + "kept in the field Barcode."));
+            reader.Add(PageKit.Caption("Reading tools"));
+            reader.Add(PageKit.Note("Read: Reading tools draws boxes on a picture of the label (as SICK Nova): each box is a code or "
+                                    + "a text, recorded as a field of its name, with its own pattern; one of them is the barcode, and "
+                                    + "the field Check says which did not pass. The label must be in the same place in every picture. "
+                                    + "Changing them needs SYSADMIN."));
+            reader.Add(PageKit.Buttons(_readerTools));
             reader.Add(PageKit.Buttons(_readerBrowse, _readerSave));
             reader.Add(_readerStatus);
             reader.Add(PageKit.HideWhenEmpty(_readerResult));

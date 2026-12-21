@@ -32,6 +32,10 @@ public enum VisionReadMode
 
     /// <summary>The digit row; every code is also recorded, as a Camera field named by its type (QR, DataMatrix...).</summary>
     Both,
+
+    /// <summary>The reading tools drawn in Settings › Camera › Reading tools: boxes in a fixed place, each a code or a
+    /// text, each its own Camera field; one of them is the barcode, and Check says which did not pass.</summary>
+    Tools,
 }
 
 /// <summary>
@@ -85,7 +89,7 @@ public sealed record VisionReaderSettings(
         new(["ocr", "score", "count", "img", "check", "barcode", "labeldn", "labeldnfrom"], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>A check is set: the reader sends the field Check (OK, or FAIL and why).</summary>
-    public bool HasChecks => ExpectCodes > 0 || MinGrade > 0 || (CodeFormat ?? "").Length > 0 || (OcrFormat ?? "").Length > 0
+    public bool HasChecks => Read == VisionReadMode.Tools || ExpectCodes > 0 || MinGrade > 0 || (CodeFormat ?? "").Length > 0 || (OcrFormat ?? "").Length > 0
         || (TextFields ?? "").Trim().Length > 0;
 
     /// <summary>"Batch=#######; Date=##.##.####" as name and mask pairs, or why it cannot be used.</summary>
@@ -134,7 +138,7 @@ public sealed record VisionReaderSettings(
     public static VisionReaderSettings Off { get; } = new(false, 0, "", 0);
 
     /// <summary>The digit row needs the taught label layout; the QR code alone does not.</summary>
-    public bool NeedsLayout => Read != VisionReadMode.Qr;
+    public bool NeedsLayout => Read is VisionReadMode.Ocr or VisionReadMode.Both;
 
     /// <summary>Why these values cannot be saved, or null. A layout file is required only when the reader is on and reads digits.</summary>
     public string? Problem()
@@ -184,6 +188,12 @@ public sealed record VisionReaderSettings(
         if (DnText && (DnMask ?? "").Length == 0)
         {
             return "Type the DN pattern before choosing to look for it in the printed text.";
+        }
+
+        if (Read == VisionReadMode.Tools && ((DnMask ?? "").Length > 0 || ExpectCodes > 0 || (CodeFormat ?? "").Length > 0
+            || (OcrFormat ?? "").Length > 0 || (TextFields ?? "").Trim().Length > 0 || (QrKey ?? "").Length > 0))
+        {
+            return "With Read: Reading tools, each tool says what it reads and checks: leave the DN, the code and text checks and the text fields empty.";
         }
 
         if (!Decoders.Any(d => d.Key == Decoder) || TimeoutMilliseconds is < 0 or > MaxTimeoutMilliseconds)
@@ -366,13 +376,16 @@ public sealed class VisionReaderHost : IAsyncDisposable, IDisposable
     /// The reader's command line, or null with why it cannot run. Pure: the caller supplies everything it looks at.
     /// </summary>
     public static IReadOnlyList<string>? Arguments(
-        VisionReaderSettings settings, CameraOptions camera, MachineOptions machine, bool layoutExists, out string? problem)
+        VisionReaderSettings settings, CameraOptions camera, MachineOptions machine, bool layoutExists, out string? problem,
+        string? toolsFile = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(camera);
         ArgumentNullException.ThrowIfNull(machine);
         problem = settings.Problem()
             ?? (settings.NeedsLayout && !layoutExists ? $"the label layout file {settings.LayoutFile} does not exist." : null)
+            ?? (settings.Read == VisionReadMode.Tools && toolsFile is null
+                ? "no reading tools are saved yet: draw them in Settings › Camera › Reading tools." : null)
             ?? (!string.Equals(camera.Mode, CameraOptions.SickTcpMode, StringComparison.Ordinal)
                 ? "the Camera is not set to the real camera connection (SICK TCP)." : null)
             ?? (!IsThisPc(camera.Host)
@@ -399,6 +412,11 @@ public sealed class VisionReaderHost : IAsyncDisposable, IDisposable
         }
 
         arguments.AddRange(["--read", settings.Read.ToString().ToLowerInvariant()]);
+        if (settings.Read == VisionReadMode.Tools)
+        {
+            arguments.AddRange(["--tools", toolsFile!]);
+        }
+
         if (settings.Read == VisionReadMode.Qr && settings.CodeType != "qr")
         {
             arguments.AddRange(["--code-type", settings.CodeType]);
@@ -447,7 +465,7 @@ public sealed class VisionReaderHost : IAsyncDisposable, IDisposable
             arguments.AddRange(["--code-format", settings.CodeFormat]);
         }
 
-        if (settings.Read != VisionReadMode.Qr)
+        if (settings.Read is VisionReadMode.Ocr or VisionReadMode.Both)
         {
             if (settings.OcrChars != "digits")
             {
@@ -464,7 +482,7 @@ public sealed class VisionReaderHost : IAsyncDisposable, IDisposable
             }
         }
 
-        if (settings.DotPrint)
+        if (settings.DotPrint && settings.Read != VisionReadMode.Tools)
         {
             arguments.Add("--dot-print");
         }
@@ -498,6 +516,7 @@ public sealed class VisionReaderHost : IAsyncDisposable, IDisposable
     {
         VisionReadMode.Qr => (settings.QrKey.Length > 0 ? $"{CodeName(settings.CodeType)} ({settings.QrKey})" : CodeName(settings.CodeType)) + Dn(settings) + Checks(settings),
         VisionReadMode.Both => "text row + codes" + Dn(settings) + Checks(settings),
+        VisionReadMode.Tools => "reading tools" + (settings.RejectOnCheckFail ? " (reject)" : ""),
         _ => "text row" + Checks(settings),
     };
 
@@ -538,7 +557,9 @@ public sealed class VisionReaderHost : IAsyncDisposable, IDisposable
                 return;
             }
 
-            if (Arguments(settings, _camera(), _machine(), File.Exists(settings.LayoutFile), out var problem) is not { } arguments)
+            var tools = Path.Combine(Path.GetDirectoryName(_store.FilePath)!, ReadingToolsStore.FileName);
+            if (Arguments(settings, _camera(), _machine(), File.Exists(settings.LayoutFile), out var problem,
+                    File.Exists(tools) ? tools : null) is not { } arguments)
             {
                 SetStatus(VisionReaderState.Problem, $"{settings.Name}: NOT STARTED - {problem}");
                 return;
