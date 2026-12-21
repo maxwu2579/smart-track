@@ -1706,7 +1706,8 @@ public sealed class ProductionConsoleView : OperatorView
             _ => "",
         };
         var badge = shown.Outcome is { } outcome ? BadgeOf(outcome.Dispatch) : DispatchBadge.None;
-        item.SubItems.AddRange([barcode, row.StatusText, badge.Label]);
+        // The narrow list writes SIMULATED as SIM (still marked); the full word is in Latest result and Scan details.
+        item.SubItems.AddRange([barcode, row.StatusText, badge.Label.Replace(" · SIMULATED", " · SIM", StringComparison.Ordinal)]);
         // The status is always written out; the colour only repeats it.
         item.Tag = new RowLook(Theme.Accent(row.Status), Dimmed: shown.FromEarlierSession)
         {
@@ -2629,10 +2630,12 @@ public sealed class ProductionConsoleView : OperatorView
         _valueTiles.Controls.Add(Tile(_scoreCaption, _scoreValue), 0, 0);
         _valueTiles.Controls.Add(Tile(_countCaption, _countValue), 1, 0);
 
+        // The reason (why RED / NO_READ / FAULT) right under the barcode, so it is seen without scrolling; the
+        // Score / Count tiles and the context follow.
         _resultBody.Controls.Add(_resultBarcode);
-        _resultBody.Controls.Add(_resultContext);
-        _resultBody.Controls.Add(_valueTiles);
         _resultBody.Controls.Add(_resultLines);
+        _resultBody.Controls.Add(_valueTiles);
+        _resultBody.Controls.Add(_resultContext);
         _resultBody.Controls.Add(_historyLine);
         Finish(_resultBody);
         FitWidth(_resultBody, _resultBarcode, _resultContext, _historyLine);
