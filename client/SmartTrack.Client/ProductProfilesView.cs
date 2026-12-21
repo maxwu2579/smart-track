@@ -3,6 +3,7 @@ using System.Globalization;
 using Microsoft.Extensions.Options;
 using SmartTrack.ClientCore.Api;
 using SmartTrack.ClientCore.Configuration;
+using SmartTrack.ClientCore.Machine;
 using SmartTrack.ClientCore.Production;
 
 namespace SmartTrack.Client;
@@ -55,6 +56,11 @@ public sealed class ProductProfilesView : OperatorView
     private readonly Label _readOnlyLabel = NewText("", 900, bold: true);
     private readonly ListView _productsList;
     private readonly Button _refreshButton = NewButton("Refresh list", 110);
+    private readonly DarkButton _editButton = new("EDIT", ButtonKind.Primary) { AutoSize = true, TouchHeight = 44 };
+    private readonly MachineAccess? _access;
+    private readonly AuditReporter? _audit;
+    /// <summary>The password level that may save Product changes, when a password is set for it or a higher level.</summary>
+    private const int EditLevel = 4; // ENGINEER
     private readonly TextBox _factoryCodeBox = NewBox();
     private readonly TextBox _factoryNameBox = NewBox();
     private readonly Button _createFactoryButton = NewButton("Create Factory", 130);
@@ -72,8 +78,10 @@ public sealed class ProductProfilesView : OperatorView
 
     public ProductProfilesView(
         FakeScanApiClient api, ProductionConsole console, ConfigurationEditor editor, ProfileSaveGuard saveGuard, FixedFieldEditor fixedFields,
-        IOptions<ClientOptions> options)
+        IOptions<ClientOptions> options, MachineAccess? access = null, AuditReporter? audit = null)
     {
+        _access = access;
+        _audit = audit;
         _api = api;
         _console = console;
         _editor = editor;
@@ -152,6 +160,9 @@ public sealed class ProductProfilesView : OperatorView
             },
             null);
         _productsList.SelectedIndexChanged += async (_, _) => await SelectionChangedAsync();
+        // Double-click, Enter or EDIT opens the Product's editor (values, barcode, limits, change history).
+        _productsList.ItemActivate += async (_, _) => await EditProductAsync();
+        _editButton.Click += async (_, _) => await EditProductAsync();
         _console.Changed += Console_Changed;
         _fixedFields.Changed += FixedFields_Changed;
         Render();
@@ -194,7 +205,7 @@ public sealed class ProductProfilesView : OperatorView
         _lastNormalizedBarcode = normalized;
     }
 
-    private static bool IsValidBarcode(string barcode)
+    internal static bool IsValidBarcode(string barcode)
     {
         return barcode.Length is >= 4 and <= 64 && barcode.All(character =>
         {
@@ -281,6 +292,7 @@ public sealed class ProductProfilesView : OperatorView
         {
             box.Enabled = _saveDetailsButton.Enabled;
         }
+        _editButton.Enabled = _saveDetailsButton.Enabled;
         var canEditTitles = editable && factory is not null && _fixedFields.Confirmed && _fixedFields.FactoryId == factory.Id;
         _addTitleButton.Enabled = canEditTitles;
         _renameTitleButton.Enabled = _removeTitleButton.Enabled = canEditTitles && _titles.Count > 0;
@@ -727,6 +739,131 @@ public sealed class ProductProfilesView : OperatorView
         }, null);
     }
 
+    /// <summary>
+    /// Opens the editor of the selected Product. It saves nothing itself: what it hands back is saved here by the same
+    /// code as before (SaveDetailsAsync, SaveLimitsAsync), with the same checks. Afterwards the hidden boxes are set
+    /// back to what the backend holds, so no unsaved draft is left behind.
+    /// </summary>
+    private async Task EditProductAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        if (!_editButton.Enabled || PickedProduct is not { } id || _console.Products.FirstOrDefault(p => p.Id == id) is not { } product)
+        {
+            if (PickedProduct is not null && _readOnlyLabel.Text.Length > 0)
+            {
+                MessageBox.Show(this, _readOnlyLabel.Text, "Edit product", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+
+            return;
+        }
+
+        // Read this Product's limits again (a double-click can come before the selection's read has finished), so the
+        // editor never shows another Product's or an old version.
+        await ProductPickedAsync();
+        if (IsDisposed || PickedProduct != id || !_editButton.Enabled)
+        {
+            return;
+        }
+
+        SetDetails(id);
+        using (var dialog = new EditProductDialog(
+                   product.Code, product.Name, [.. _titles], [.. _detailsBaseline],
+                   _minimumScoreBox.Text, _expectedCountBox.Text, _selectedProductLabel.Text, _saveLimitsButton.Enabled,
+                   CanSaveChanges, token => LoadChangesAsync(id, token)))
+        {
+            if (dialog.ShowDialog(this) != DialogResult.OK || IsDisposed)
+            {
+                return;
+            }
+
+            var messages = new List<string>();
+            var failed = false;
+            if (dialog.DetailsChanged)
+            {
+                var values = dialog.Values;
+                for (var i = 0; i < _detailsBoxes.Length && i < values.Length; i++)
+                {
+                    _detailsBoxes[i].Text = values[i];
+                }
+
+                _feedbackLabel.Text = "";
+                await SaveDetailsAsync();
+                messages.Add(_feedbackLabel.Text.Length > 0 ? _feedbackLabel.Text : "Product details were not saved.");
+                failed |= _feedbackLabel.Text.Length == 0 || _feedbackLabel.ForeColor != Theme.GoodText;
+            }
+
+            if (dialog.LimitsChanged && !IsDisposed)
+            {
+                (_minimumScoreBox.Text, _expectedCountBox.Text) = (dialog.MinimumScore, dialog.ExpectedCount);
+                _feedbackLabel.Text = "";
+                await SaveLimitsAsync();
+                messages.Add(_feedbackLabel.Text.Length > 0 ? _feedbackLabel.Text : "The limits were not saved.");
+                failed |= _feedbackLabel.Text.Length == 0 || _feedbackLabel.ForeColor != Theme.GoodText;
+            }
+
+            if (IsDisposed)
+            {
+                return;
+            }
+
+            if (PickedProduct is { } still)
+            {
+                SetDetails(still);
+            }
+
+            var text = string.Join(" ", messages.Where(m => m.Length > 0));
+            _feedbackLabel.Text = text;
+            _feedbackLabel.ForeColor = failed ? Theme.BadText : Theme.GoodText;
+            if (failed)
+            {
+                MessageBox.Show(this, text, "Edit product: not all saved", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Product changes need ENGINEER (or higher) once a password is set for ENGINEER or ADMIN; with none set they are
+    /// open, as before. Each unlock is recorded in the Audit log by the prompt (the level only).
+    /// </summary>
+    private bool CanSaveChanges()
+    {
+        if (_access is null || !_access.Passwords.Levels().Any(level => level >= EditLevel && level <= MachineLevels.Changeable))
+        {
+            return true;
+        }
+
+        return MachineAccessPrompt.Require(this, _access, EditLevel, "Saving Product changes", _console, _audit);
+    }
+
+    /// <summary>The change history of one Product from the stored versions of its fields and its limits (read only).</summary>
+    private async Task<(IReadOnlyList<ProductChange>? Changes, string Message)> LoadChangesAsync(Guid productId, CancellationToken token)
+    {
+        var fields = _fixedFields.Fields.Where(field => field.Scope == "PRODUCT" && field.TargetId == productId).ToList();
+        var histories = new List<IReadOnlyList<CustomFieldVersionResponse>>();
+        foreach (var field in fields)
+        {
+            var versions = await _api.GetCustomFieldVersionsAsync(field.Id, token);
+            if (!versions.IsConfirmed)
+            {
+                return (null, "The change history could not be read: " + versions.Message);
+            }
+
+            histories.Add(versions.Value!.Items);
+        }
+
+        var limits = await _api.GetProfileVersionsAsync(productId, token);
+        if (!limits.IsConfirmed)
+        {
+            return (null, "The change history of the limits could not be read: " + limits.Message);
+        }
+
+        return (ProductChangeLog.Build(histories, limits.Value!.Items), "");
+    }
+
     private async Task ProductPickedAsync()
     {
         var load = ++_historyLoad;
@@ -795,18 +932,18 @@ public sealed class ProductProfilesView : OperatorView
         left.Controls.Add(versions, 0, 1);
 
         var right = new PageColumn();
-        var details = right.Add(new Section("Product details"));
-        details.Add(PageKit.Buttons(_addTitleButton, _renameTitleButton, _removeTitleButton));
-        details.Add(_detailsFields);
+        // Editing one Product happens in its editor (double-click, Enter or EDIT). The boxes behind it
+        // (_detailsBoxes, the limit boxes) are not shown; the editor fills them and the same save code runs.
+        var edit = right.Add(new Section("Edit product"));
+        edit.Add(_selectedProductLabel);
+        edit.Add(PageKit.Note("Double-click a Product (or select it and press EDIT) to change its values, barcode and "
+            + "limits. Every change is kept in its change history."));
+        edit.Add(PageKit.Buttons(_editButton, _readBackButton));
+        edit.Add(PageKit.HideWhenEmpty(_saveStateLabel));
         RebuildDetailsFields();
-        ((DarkButton)_saveDetailsButton).Kind = ButtonKind.Primary;
-        details.Add(PageKit.Buttons(_saveDetailsButton));
-        var limits = right.Add(new Section("Limits"));
-        limits.Add(_selectedProductLabel);
-        limits.Add(PageKit.Pair(PageKit.Field("Minimum Score", _minimumScoreBox), PageKit.Field("Expected Count", _expectedCountBox)));
-        ((DarkButton)_saveLimitsButton).Kind = ButtonKind.Primary;
-        limits.Add(PageKit.Buttons(_saveLimitsButton, _readBackButton));
-        limits.Add(PageKit.HideWhenEmpty(_saveStateLabel));
+        var titles = right.Add(new Section("Titles (shared by every Product)"));
+        titles.Add(PageKit.Note("A title is a column for every Product; fill in each Product's value in its editor."));
+        titles.Add(PageKit.Buttons(_addTitleButton, _renameTitleButton, _removeTitleButton));
         var product = right.Add(new Section("Create Product"));
         product.Add(PageKit.Field("Product code (scan the product barcode here)", _productCodeBox));
         product.Add(PageKit.Field("Product name", _productNameBox));

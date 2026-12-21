@@ -127,6 +127,17 @@ public sealed record FixedFieldView
 }
 
 /// <summary>An operator fixed field and its current state (Phase 1.1G-M2).</summary>
+/// <summary>One stored state of a fixed field (written once, never changed): the change history of a title.</summary>
+public sealed record CustomFieldVersionResponse
+{
+    public required Guid CustomFieldId { get; init; }
+    public required int VersionNumber { get; init; }
+    public required string Name { get; init; }
+    public required string Value { get; init; }
+    public required bool Enabled { get; init; }
+    public required DateTimeOffset CreatedAt { get; init; }
+}
+
 public sealed record CustomFieldResponse
 {
     public required Guid Id { get; init; }

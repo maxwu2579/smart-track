@@ -258,6 +258,11 @@ public sealed class FakeScanApiClient(
             $"api/v1/custom-fields/{fieldId}/versions",
             new CustomFieldChangeBody(expectedVersion, name, value, enabled), cancellationToken);
 
+    /// <summary>Every stored version of a fixed field, oldest first (read only).</summary>
+    public Task<ApiResult<ItemList<CustomFieldVersionResponse>>> GetCustomFieldVersionsAsync(
+        Guid fieldId, CancellationToken cancellationToken) =>
+        SendListAsync<CustomFieldVersionResponse>($"api/v1/custom-fields/{fieldId}/versions", cancellationToken);
+
     public Task<ApiResult<ItemList<EffectiveFieldResponse>>> GetEffectiveFieldsAsync(
         Guid productId, Guid? batchId, CancellationToken cancellationToken) =>
         SendListAsync<EffectiveFieldResponse>(
