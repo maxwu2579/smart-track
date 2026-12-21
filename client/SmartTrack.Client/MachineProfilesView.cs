@@ -74,13 +74,12 @@ public sealed class MachineProfilesView : OperatorView
 
         _rename = Action("Rename…", () => { Rename(); return Task.CompletedTask; });
         _delete = Action("Delete", () => { Delete(); return Task.CompletedTask; });
-        // One row that does not wrap: a wrapping row is measured narrow by the section and leaves empty space below.
         pick.Add(PageKit.Buttons(
             Action("New…", () => { New(); return Task.CompletedTask; }),
             Action("Copy…", () => { Copy(); return Task.CompletedTask; }),
             _rename, _delete,
             Action("Import from Excel…", () => { Import(); return Task.CompletedTask; }),
-            Action("Export to Excel…", () => { Export(); return Task.CompletedTask; }))).WrapContents = false;
+            Action("Export to Excel…", () => { Export(); return Task.CompletedTask; })));
         pick.Add(_state);
 
         var rows = column.Add(new Section("Rows"));
@@ -90,7 +89,7 @@ public sealed class MachineProfilesView : OperatorView
         var remove = Action("Delete row", () => { RemoveRow(); return Task.CompletedTask; });
         var undo = Action("Undo changes", () => { Undo(); return Task.CompletedTask; });
         _editing.AddRange([moveUp, moveDown, remove, undo, _save]);
-        rows.Add(PageKit.Buttons(moveUp, moveDown, remove, undo, _save)).WrapContents = false;
+        rows.Add(PageKit.Buttons(moveUp, moveDown, remove, undo, _save));
         rows.Add(_message);
         column.Finish();
         Controls.Add(column);

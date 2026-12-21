@@ -538,7 +538,8 @@ internal sealed class SystemPlcView : UserControl
         var field = left.Add(new Section("Production reject output"));
         field.Add(_fieldMode);
         field.Add(_fieldSaved);
-        field.Add(PageKit.Pair(PageKit.Field("Logical station", _fieldStation), PageKit.Field("Reject address (M, Y or D)", _fieldDevice)));
+        field.Add(PageKit.Pair(PageKit.Field("Logical station", _fieldStation), PageKit.Field("Reject address", _fieldDevice)));
+        field.Add(PageKit.Note("Address format: M, Y or D register (e.g. M100)."));
         field.Add(PageKit.Caption("Reject signal"));
         field.Add(PageKit.Buttons(_signalOn, _signalPulse));
         field.Add(PageKit.Field("Pulse time for 10 (ms, 20-5000)", _fieldPulse));
@@ -547,8 +548,8 @@ internal sealed class SystemPlcView : UserControl
         field.Add(_fieldLock);
 
         var test = left.Add(new Section("PLC Test"));
-        test.Add(PageKit.Note("1 = write 1 · 0 = write 0 · 10 = write 1, then 0."));
-        test.Add(PageKit.Pair(PageKit.Field("Test address (M, Y or D)", _testDevice), PageKit.Field("Pulse time for 10 (ms)", _testPulse)));
+        test.Add(PageKit.Note("1 = write 1 · 0 = write 0 · 10 = write 1, then 0. Address: M, Y or D register."));
+        test.Add(PageKit.Pair(PageKit.Field("Test address", _testDevice), PageKit.Field("Pulse time (ms)", _testPulse)));
         test.Add(PageKit.Buttons(_testOn, _testOff, _testPulseButton));
         test.Add(_testAvailability);
         test.Add(PageKit.HideWhenEmpty(_testResult));

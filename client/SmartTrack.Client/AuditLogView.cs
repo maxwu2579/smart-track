@@ -60,7 +60,6 @@ public sealed class AuditLogView : OperatorView
         _toEnabled.CheckedChanged += (_, _) => RenderNow();
         _list = NewList(($"Time ({SiteTime.Label})", 185), ("Action", 200), ("Details", 665));
         _list.Dock = DockStyle.None;
-        _list.Width = 1050;
         _list.Height = 400;
         var left = new PageColumn();
         var filters = left.Add(new Section("Filters"));
@@ -72,9 +71,9 @@ public sealed class AuditLogView : OperatorView
         records.Add(_list);
         records.Add(_more);
         left.Finish();
-        var right = new PageColumn();
-        right.Finish();
-        Controls.Add(new PageSplit(left, right, rightLogical: 1));
+        var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16, 4, 12, 12), BackColor = Theme.Bg };
+        host.Controls.Add(left);
+        Controls.Add(host);
         Controls.Add(new PageHeader("Audit log", PageKit.Note("")));
         _search.Click += async (_, _) => await GuardedAsync(SearchAsync);
         _refresh.Click += async (_, _) => await GuardedAsync(RefreshAsync);

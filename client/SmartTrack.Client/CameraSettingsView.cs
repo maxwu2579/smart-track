@@ -447,10 +447,10 @@ public sealed class CameraSettingsView : OperatorView
                                     + "(Settings › Machine link). A Cognex camera triggers itself (sensor on its trigger input, or "
                                     + "In-Sight's Trigger button) unless the bottle counter is set; then Smart Track triggers it."));
             reader.Add(_readerOn);
-            reader.Add(PageKit.Pair(PageKit.Field("Camera", _readerSource), PageKit.Field("Cognex camera IP address", _readerCognex)));
-            reader.Add(PageKit.Pair(PageKit.Field("USB camera number (0 = first)", _readerCamera), PageKit.Field("Camera delay (ms)", _readerLatency)));
-            reader.Add(PageKit.Pair(PageKit.Field("Read", _readerRead), PageKit.Field("QR code part (empty = all)", _readerQrKey)));
-            reader.Add(PageKit.Note("QR code part: the name of a parameter of the web address in the QR code, for example t "
+            reader.Add(PageKit.Pair(PageKit.Field("Camera", _readerSource), PageKit.Field("Cognex IP address", _readerCognex)));
+            reader.Add(PageKit.Pair(PageKit.Field("USB camera index", _readerCamera), PageKit.Field("Camera delay (ms)", _readerLatency)));
+            reader.Add(PageKit.Pair(PageKit.Field("Read", _readerRead), PageKit.Field("QR code parameter", _readerQrKey)));
+            reader.Add(PageKit.Note("USB index: 0 = first camera. QR code parameter: blank = full code, or a URL query key such as t "
                                     + "to use only what follows t=. The whole QR code is still recorded (field QR)."));
             reader.Add(PageKit.Field("Label layout file (for digits)", _readerLayout));
             reader.Add(PageKit.Buttons(_readerBrowse, _readerSave));

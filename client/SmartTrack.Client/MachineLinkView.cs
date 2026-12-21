@@ -95,31 +95,32 @@ public sealed class MachineLinkView : OperatorView
         var left = new PageColumn();
         var link = left.Add(new Section("Connection"));
         link.Add(_current);
-        link.Add(PageKit.Field("Source", _source));
-        link.Add(PageKit.Field("MX Component logical station", _station));
+        link.Add(PageKit.Pair(PageKit.Field("Source", _source), PageKit.Field("MX logical station", _station)));
         link.Add(_mxStatus);
         link.Add(PageKit.Field("Machine profile", _profile));
         link.Add(_control);
-        link.Add(_recipeFollows);
-        link.Add(PageKit.Field("Recipe number detail", _recipeDetail));
-        link.Add(PageKit.Field("Bottle counter for the camera (D register, empty = off)", _bottleCounter));
-        link.Add(PageKit.Field("Camera answer time (ms)", _cameraAnswer));
-        link.Add(PageKit.Field("Bottle number for the Reject (D register, empty = off)", _bottleNumber));
-        link.Add(PageKit.Note("With a bottle counter, the camera takes one picture for each bottle the PLC counts. "
-                              + "A bottle without an answer in time is a NO_READ and is rejected. With a bottle number "
-                              + "register, each Reject first writes the bottle's counter value there, so the PLC knows which bottle to reject."));
-        link.Add(PageKit.Buttons(_test, _save)).WrapContents = false;
-        link.Add(_result);
+
+        var recipe = left.Add(new Section("Machine recipe"));
+        recipe.Add(_recipeFollows);
+        recipe.Add(PageKit.Field("Recipe number detail", _recipeDetail));
+
+        var trigger = left.Add(new Section("Bottle trigger & reject"));
+        trigger.Add(PageKit.Pair(PageKit.Field("Bottle counter (D reg)", _bottleCounter), PageKit.Field("Camera answer (ms)", _cameraAnswer)));
+        trigger.Add(PageKit.Field("Bottle number for Reject (D register, empty = off)", _bottleNumber));
+        trigger.Add(PageKit.Note("Leave Bottle counter empty to disable. With a bottle counter, the camera takes one picture for each bottle the PLC counts. "
+                                 + "A bottle without an answer in time is a NO_READ and is rejected. With a bottle number "
+                                 + "register, each Reject first writes the bottle's counter value there, so the PLC knows which bottle to reject."));
+        trigger.Add(PageKit.Buttons(_test, _save));
+        trigger.Add(_result);
 
         // The page's layout is changed here, not on the MACHINE page itself: that page is the one customers see.
         var page = left.Add(new Section("MACHINE page layout"));
-        page.Add(PageKit.Buttons(_editPage)).WrapContents = false;
+        page.Add(PageKit.Buttons(_editPage));
         _editPage.Click += (_, _) => EditPageRequested?.Invoke(this, EventArgs.Empty);
 
         var probe = left.Add(new Section("Read / write test"));
-        probe.Add(PageKit.Field("Address (D100, D100.3, M12, X10)", _address));
-        probe.Add(PageKit.Field("Value", _value));
-        probe.Add(PageKit.Buttons(_read, _write, _press)).WrapContents = false;
+        probe.Add(PageKit.Pair(PageKit.Field("Address (D100, M12, X10)", _address), PageKit.Field("Value", _value)));
+        probe.Add(PageKit.Buttons(_read, _write, _press));
         probe.Add(_testResult);
         left.Finish();
 
@@ -130,7 +131,7 @@ public sealed class MachineLinkView : OperatorView
             licence.Add(_lockState);
             licence.Add(_lockDetail);
             licence.Add(PageKit.Note($"Machine ID: {lockWatch.MachineId ?? "(not available)"}"));
-            licence.Add(PageKit.Buttons(_licence)).WrapContents = false;
+            licence.Add(PageKit.Buttons(_licence));
             _licence.Click += (_, _) => MachineLockDialog.Open(FindForm() ?? (IWin32Window)this, lockWatch);
             lockWatch.Changed += LockChanged;
             ShowLock();
@@ -152,7 +153,7 @@ public sealed class MachineLinkView : OperatorView
             passwords.Add(PageKit.Field("Level", _passwordLevel));
             passwords.Add(PageKit.Field("New password", _password));
             passwords.Add(PageKit.Field("New password again", _passwordAgain));
-            passwords.Add(PageKit.Buttons(_setPassword, _removePassword, _lock)).WrapContents = false;
+            passwords.Add(PageKit.Buttons(_setPassword, _removePassword, _lock));
             passwords.Add(_passwordResult);
             _setPassword.Click += (_, _) => SetPassword(remove: false);
             _removePassword.Click += (_, _) => SetPassword(remove: true);

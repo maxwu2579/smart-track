@@ -127,7 +127,8 @@ internal static class PageKit
         };
         pair.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         pair.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        left.Anchor = right.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        // Bottom-align paired fields so input boxes stay level even when one caption wraps.
+        left.Anchor = right.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
         left.Margin = new Padding(0, 0, 10, left.Margin.Bottom);
         right.Margin = new Padding(0, 0, 0, right.Margin.Bottom);
         pair.Controls.Add(left, 0, 0);
@@ -437,6 +438,20 @@ internal sealed class Section : TableLayoutPanel
             {
                 label.ForeColor = Theme.Ink;
             }
+        }
+        else if (control is FlowLayoutPanel { WrapContents: true } flow)
+        {
+            flow.AutoSize = false;
+            flow.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            void FitFlow()
+            {
+                if (flow.Width <= 0) return;
+                var h = flow.GetPreferredSize(new Size(flow.Width, 0)).Height;
+                if (flow.Height != h) flow.Height = h;
+            }
+            flow.SizeChanged += (_, _) => FitFlow();
+            flow.ControlAdded += (_, _) => FitFlow();
+            flow.Layout += (_, _) => FitFlow();
         }
         else if (control is not FlowLayoutPanel and not ButtonBase)
         {

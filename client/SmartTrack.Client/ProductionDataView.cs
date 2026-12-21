@@ -38,9 +38,9 @@ public sealed class ProductionDataView : OperatorView
         what.Add(PageKit.Buttons(_refresh, _clear));
         what.Add(_message);
         left.Finish();
-        var right = new PageColumn();
-        right.Finish();
-        Controls.Add(new PageSplit(left, right, rightLogical: 1));
+        var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16, 4, 12, 12), BackColor = Theme.Bg };
+        host.Controls.Add(left);
+        Controls.Add(host);
         Controls.Add(new PageHeader("Production data", PageKit.Note("")));
         _refresh.Click += async (_, _) => await GuardedAsync(async token => await SummaryAsync(token));
         _clear.Click += async (_, _) => await GuardedAsync(ClearAsync);
