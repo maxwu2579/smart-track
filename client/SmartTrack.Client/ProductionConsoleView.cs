@@ -103,7 +103,6 @@ public sealed class ProductionConsoleView : OperatorView
     private readonly NoteLabel _plcPreparationLabel = new() { Visible = false };
 
     // --- centre ---------------------------------------------------------------------------------
-    private readonly Panel _centerHost = new() { Dock = DockStyle.Fill, Margin = new Padding(0), BackColor = Theme.Bg };
     private readonly Panel _alertBar = new() { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 8), Visible = false };
     private readonly Chip _alertCountChip = new(9f);
     private readonly Label _alertSummaryText = new()
@@ -112,7 +111,9 @@ public sealed class ProductionConsoleView : OperatorView
         Font = Theme.Head(10f, FontStyle.Bold), Margin = new Padding(6, 0, 8, 0), UseMnemonic = false,
     };
     private readonly DarkButton _alertDetailsButton = new("Details (0)", ButtonKind.Warn, 9.5f) { AutoSize = true, TouchHeight = 44 };
-    private readonly Panel _alertOverlay = new() { Visible = false, BackColor = Theme.Panel, Padding = new Padding(1) };
+    private readonly Panel _stageHost = new() { Dock = DockStyle.Fill, Margin = new Padding(0), BackColor = Theme.Bg };
+    private Control? _stageContent;
+    private readonly Panel _alertOverlay = new() { Dock = DockStyle.Fill, Visible = false, BackColor = Theme.Panel, Padding = new Padding(1) };
     private readonly Panel _alertOverlayScroll = new() { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Panel, Padding = new Padding(10, 10, 10, 4) };
     private readonly FlowLayoutPanel _alerts = new()
     {
@@ -1745,6 +1746,7 @@ public sealed class ProductionConsoleView : OperatorView
                 _resultWord.ForeColor = Theme.Ink3;
                 _headlinePoints = _tight ? 18f : 22f;
                 _resultBarcode.Text = "";
+                _resultBarcode.Visible = false;
                 _resultContext.Text = "";
                 _dispatchRow.Visible = false;
                 _historyLine.Text = "";
@@ -1755,6 +1757,8 @@ public sealed class ProductionConsoleView : OperatorView
                 FitHeadline();
                 return;
             }
+
+            _resultBarcode.Visible = true;
 
             var row = shown.Row;
             var outcome = shown.Outcome;
@@ -2186,6 +2190,8 @@ public sealed class ProductionConsoleView : OperatorView
             _center.RowStyles[2].Height = strip;
             _stripCard.Margin = new Padding(0, shortWindow ? 0 : PageKit.Px(this, 10), 0, 0);
         }
+
+        ApplyAlertBarHeight();
     }
 
     // Smaller type and lower (never below 44 px touch height) buttons when the window is small in logical pixels.
@@ -2375,10 +2381,10 @@ public sealed class ProductionConsoleView : OperatorView
         _center.RowStyles.Add(new RowStyle(SizeType.Absolute, 70));
         _center.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
 
-        // Single-line consolidated Alert Summary Bar (always visible when alerts exist; Resume stays exposed here).
+        // Single-line consolidated Alert Summary Bar (exact compact height; Resume stays exposed here).
         var barRow = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Fill,
             ColumnCount = 4, RowCount = 1, BackColor = Color.Transparent,
             Padding = new Padding(10, 4, 6, 4), Margin = new Padding(0),
         };
@@ -2386,7 +2392,7 @@ public sealed class ProductionConsoleView : OperatorView
         barRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         barRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         barRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        barRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        barRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _alertCountChip.Anchor = AnchorStyles.Left;
         _alertCountChip.Margin = new Padding(0, 0, 8, 0);
         _resumeButton.Anchor = AnchorStyles.Right;
@@ -2397,9 +2403,9 @@ public sealed class ProductionConsoleView : OperatorView
         barRow.Controls.Add(_alertSummaryText, 1, 0);
         barRow.Controls.Add(_resumeButton, 2, 0);
         barRow.Controls.Add(_alertDetailsButton, 3, 0);
-        _alertBar.AutoSize = true;
-        _alertBar.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        _alertBar.AutoSize = false;
         _alertBar.Controls.Add(barRow);
+        ApplyAlertBarHeight();
         _alertBar.Paint += (_, e) =>
         {
             var (_, _, border) = Theme.Tone(_alertBarTone);
@@ -2410,7 +2416,7 @@ public sealed class ProductionConsoleView : OperatorView
         };
         _center.Controls.Add(_alertBar, 0, 0);
 
-        // Non-pushing Details overlay (inside _centerHost below _alertBar; never auto-opens, never covers START/STOP).
+        // Non-pushing Details panel (replaces the stage slot inside _center Row 1 when opened; never auto-opens, never covers START/STOP).
         foreach (var alert in AllAlerts())
         {
             _alerts.Controls.Add(alert);
@@ -2451,7 +2457,7 @@ public sealed class ProductionConsoleView : OperatorView
             stage.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             stage.Controls.Add(BuildResult(), 0, 0);
             stage.Controls.Add(BuildCamera(), 1, 0);
-            _center.Controls.Add(stage, 0, 1);
+            _stageContent = stage;
         }
         else
         {
@@ -2463,8 +2469,13 @@ public sealed class ProductionConsoleView : OperatorView
             result.Margin = new Padding(0);
             stage.Controls.Add(result, 0, 0);
             stage.Controls.Add(BuildCompactCameraStrip(), 0, 1);
-            _center.Controls.Add(stage, 0, 1);
+            _stageContent = stage;
         }
+
+        _stageHost.Controls.Add(_stageContent);
+        _stageHost.Controls.Add(_alertOverlay);
+        _stageHost.Resize += (_, _) => LayoutAlertOverlay();
+        _center.Controls.Add(_stageHost, 0, 1);
 
         _stripCard.Dock = DockStyle.Fill;
         _stripCard.Margin = new Padding(0, 10, 0, 0);
@@ -2486,13 +2497,16 @@ public sealed class ProductionConsoleView : OperatorView
         }
 
         _center.Controls.Add(counters, 0, 3);
+        return _center;
+    }
 
-        _centerHost.Controls.Add(_center);
-        _centerHost.Controls.Add(_alertOverlay);
-        _alertOverlay.BringToFront();
-        _centerHost.Resize += (_, _) => LayoutAlertOverlay();
-        _alertBar.SizeChanged += (_, _) => LayoutAlertOverlay();
-        return _centerHost;
+    private void ApplyAlertBarHeight()
+    {
+        var height = Math.Max(Theme.Touch(this, 54), _alertDetailsButton.Height + PageKit.Px(this, 10));
+        if (_alertBar.Height != height)
+        {
+            _alertBar.Height = height;
+        }
     }
 
     private Alert[] AllAlerts() =>
@@ -2531,6 +2545,7 @@ public sealed class ProductionConsoleView : OperatorView
         _resumeButton.Visible = _interlockAlert.IsActive;
         _alertDetailsButton.Text = _alertOverlayOpen ? $"Hide ({active.Count})" : $"Details ({active.Count})";
         _alertDetailsButton.Kind = _alertBarTone == Tone.Bad ? ButtonKind.Stop : ButtonKind.Warn;
+        ApplyAlertBarHeight();
         _alertBar.Visible = true;
         _alertBar.Invalidate();
         if (_alertOverlayOpen)
@@ -2543,6 +2558,11 @@ public sealed class ProductionConsoleView : OperatorView
     {
         var activeCount = AllAlerts().Count(a => a.IsActive);
         _alertOverlayOpen = open && activeCount > 0;
+        if (_stageContent is not null)
+        {
+            _stageContent.Visible = !_alertOverlayOpen;
+        }
+
         _alertOverlay.Visible = _alertOverlayOpen;
         if (activeCount > 0)
         {
@@ -2551,22 +2571,18 @@ public sealed class ProductionConsoleView : OperatorView
 
         if (_alertOverlayOpen)
         {
-            _alertOverlay.BringToFront();
             LayoutAlertOverlay();
         }
     }
 
     private void LayoutAlertOverlay()
     {
-        if (!_alertOverlayOpen || !_alertBar.Visible || _centerHost.ClientSize.Width <= 0)
+        if (!_alertOverlayOpen || _stageHost.ClientSize.Width <= 0)
         {
             return;
         }
 
-        var top = _alertBar.Bottom;
-        var width = _centerHost.ClientSize.Width;
-        var maxHeight = Math.Max(Theme.Touch(this, 120), _centerHost.ClientSize.Height - top);
-        var innerWidth = Math.Max(120, width - _alertOverlay.Padding.Horizontal - _alertOverlayScroll.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 4);
+        var innerWidth = Math.Max(120, _alertOverlayScroll.ClientSize.Width - _alertOverlayScroll.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 4);
         _alerts.MinimumSize = new Size(innerWidth, 0);
         foreach (Control alert in _alerts.Controls)
         {
@@ -2576,11 +2592,6 @@ public sealed class ProductionConsoleView : OperatorView
         }
 
         _alerts.PerformLayout();
-        var footHeight = _alertOverlayClose.Height + PageKit.Px(this, 14);
-        var wanted = _alerts.GetPreferredSize(new Size(innerWidth, 0)).Height + _alertOverlayScroll.Padding.Vertical + footHeight + PageKit.Px(this, 10);
-        var height = Math.Min(maxHeight, Math.Max(Theme.Touch(this, 120), wanted));
-        _alertOverlay.SetBounds(0, top, width, height);
-        _alertOverlay.BringToFront();
         _alertOverlay.Invalidate();
     }
 
@@ -3028,9 +3039,9 @@ public sealed class ProductionConsoleView : OperatorView
             return;
         }
 
-        var w0 = (int)(width * 0.18);
-        var w1 = (int)(width * 0.31);
-        var w2 = (int)(width * 0.21);
+        var w0 = (int)(width * 0.21);
+        var w1 = (int)(width * 0.29);
+        var w2 = (int)(width * 0.19);
         var w3 = Math.Max(40, width - w0 - w1 - w2);
         _resultsList.Columns[0].Width = w0;
         _resultsList.Columns[1].Width = w1;

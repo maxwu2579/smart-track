@@ -75,6 +75,7 @@ internal sealed class FolderPreviewPanel : UserControl
         Controls.Add(_picture);
         Controls.Add(_emptyState);
         Controls.Add(_status);
+        _status.Visible = false;
         ApplyStatusHeight();
         _message = $"Waiting for images in {folder}...";
         _status.Text = _message;
@@ -387,6 +388,7 @@ internal sealed class FolderPreviewPanel : UserControl
             _status.Text = statusText;
             var hasImage = _picture.Image is not null;
             _picture.Visible = hasImage;
+            _status.Visible = hasImage;
             _emptyState.Visible = !hasImage;
             if (!hasImage)
             {
