@@ -181,7 +181,8 @@ public sealed class ProductionConsoleView : OperatorView
     // Live results: the list, with its row count and CLEAR above it (the list only; History, the counters and the
     // Reject warnings are never cleared from here).
     private readonly Panel _resultsPanel = new() { Dock = DockStyle.Fill, BackColor = Theme.Panel };
-    private readonly Label _resultsInfo = Lbl(9f, Theme.Ink2, body: true, text: "0 rows");
+    private readonly Label _resultsInfo = Lbl(9f, Theme.Ink2, body: true, text: "0 rows · UTC");
+    private readonly DarkButton _detailsButton = new("DETAILS", ButtonKind.Primary, 9f) { AutoSize = true, TouchHeight = 44, Enabled = false };
     private readonly DarkButton _clearResultsButton = new("CLEAR", ButtonKind.Neutral, 9f);
     private readonly DarkList _warningsList = new() { Dock = DockStyle.Fill };
     private readonly Label _warningsLabel = Lbl(9f, Theme.Ink2, body: true);
@@ -259,16 +260,14 @@ public sealed class ProductionConsoleView : OperatorView
         BackColor = Theme.Bg;
         ForeColor = Theme.Ink;
 
-        // The first four columns always fit the panel (see FitResultColumns); the rest are reached by scrolling.
-        _resultsList.Columns.Add("Time (UTC)", 76);
-        _resultsList.Columns.Add("Barcode", 150);
-        _resultsList.Columns.Add("Status", 112);
-        _resultsList.Columns.Add("Reject request", 150);
-        _resultsList.Columns.Add("RED reasons", 220);
-        _resultsList.Columns.Add("Product / Batch", 180);
-        _resultsList.Columns.Add("Detail", 520);
+        // Four columns fitted to the panel width (zero horizontal scrolling); full record opens in Scan details (Q3: 1).
+        _resultsList.Columns.Add("Time", 76);
+        _resultsList.Columns.Add("Barcode", 136);
+        _resultsList.Columns.Add("Status", 88);
+        _resultsList.Columns.Add("Reject", 120);
         _resultsList.Resize += (_, _) => FitResultColumns();
-        ScaleColumnsOf(_resultsList);
+        _resultsList.ClientSizeChanged += (_, _) => FitResultColumns();
+        _resultsList.HandleCreated += (_, _) => FitResultColumns();
         Theme.DarkScrollBars(_resultsList);
         _warningsList.Columns.Add("Created (UTC)", 150);
         _warningsList.Columns.Add("Barcode", 150);
@@ -320,6 +319,8 @@ public sealed class ProductionConsoleView : OperatorView
         _liveTab.Click += (_, _) => ShowTab(warnings: false);
         _warningsTab.Click += (_, _) => ShowTab(warnings: true);
         _resultsList.ItemActivate += (_, _) => ShowDetails();
+        _resultsList.SelectedIndexChanged += (_, _) => UpdateDetailsButton();
+        _detailsButton.Click += (_, _) => ShowDetails();
         _clearResultsButton.Click += (_, _) => ClearResults();
         _resumeButton.Click += (_, _) => ResumeRejectOutput();
         _alertDetailsButton.Click += (_, _) => SetAlertOverlayOpen(!_alertOverlayOpen);
@@ -1704,12 +1705,11 @@ public sealed class ProductionConsoleView : OperatorView
             _ => "",
         };
         var badge = shown.Outcome is { } outcome ? BadgeOf(outcome.Dispatch) : DispatchBadge.None;
-        item.SubItems.AddRange([barcode, row.StatusText, badge.Label, row.Reasons, context, row.Detail]);
+        item.SubItems.AddRange([barcode, row.StatusText, badge.Label]);
         // The status is always written out; the colour only repeats it.
         item.Tag = new RowLook(Theme.Accent(row.Status), Dimmed: shown.FromEarlierSession)
         {
             Badges = new() { [2] = Theme.Badge(row.Status), [3] = Theme.Badge(badge.Kind) },
-            Colours = new() { [4] = Theme.Hex(0xFFB4B4) },
             Mono = [1],
             Payload = shown with { Row = row, Context = context },
         };
@@ -2080,11 +2080,21 @@ public sealed class ProductionConsoleView : OperatorView
     private void ShowResultsCount()
     {
         var count = _resultsList.Items.Count;
-        var rows = $"{count} row{(count == 1 ? "" : "s")}";
+        var rows = $"{count} row{(count == 1 ? "" : "s")} · UTC";
         _resultsInfo.Text = _resultsCleared is { } at ? $"{rows} · cleared {at:HH:mm}, see History" : rows;
         _clearResultsButton.Enabled = count > 0;
         _resultsTip.SetToolTip(_resultsInfo, _resultsInfo.Text);
         _resultsTip.SetToolTip(_clearResultsButton, count > 0 ? "Clear live results list on screen (History is kept)" : "No live results to clear.");
+        UpdateDetailsButton();
+    }
+
+    private void UpdateDetailsButton()
+    {
+        var selected = _resultsList.SelectedItems.Count > 0;
+        _detailsButton.Enabled = selected;
+        _resultsTip.SetToolTip(_detailsButton, selected
+            ? "Open Scan details and image for the selected row (or double-click / Enter)"
+            : "Select a row first to view Scan details.");
     }
 
     private readonly ToolTip _resultsTip = new();
@@ -2156,7 +2166,8 @@ public sealed class ProductionConsoleView : OperatorView
         // Logical size: the window in 96-dpi pixels. 1920 x 1080 at 150 % is about 1280 x 720 of them.
         var wide = Width / k >= 1500;
         _tight = Width / k < 1400 || Height / k < 700;
-        var right = (int)((wide ? 460 : _tight ? 320 : 380) * k);
+        var wantedRight = (int)((wide ? 480 : 420) * k);
+        var right = Math.Min(wantedRight, Math.Max((int)(320 * k), (int)(Width * 0.36f)));
         ApplyDensity(k);
         if ((int)_root.ColumnStyles[1].Width != right)
         {
@@ -2777,15 +2788,20 @@ public sealed class ProductionConsoleView : OperatorView
         _warningsPanel.Controls.Add(bar);
         FitWidth(_warningsPanel, _warningsLabel);
 
-        // Like the Reject warnings bar (Refresh): one row, the button first, the row count beside it, centred on it.
+        // Touch-friendly DETAILS button + CLEAR + row count / UTC note.
         var resultsBar = new FlowLayoutPanel
         {
             Dock = DockStyle.Top, AutoSize = true, WrapContents = true, BackColor = Theme.Panel, Padding = new Padding(8, 6, 8, 6),
         };
+        _detailsButton.AutoSize = true;
+        _detailsButton.Enabled = false;
+        _detailsButton.Margin = new Padding(0, 0, 6, 0);
         _clearResultsButton.AutoSize = true;
         _clearResultsButton.Enabled = false;
-        _resultsInfo.Anchor = AnchorStyles.Left; // no Top: centred on the button
+        _clearResultsButton.Margin = new Padding(0);
+        _resultsInfo.Anchor = AnchorStyles.Left; // no Top: centred on the buttons
         _resultsInfo.Margin = new Padding(10, 0, 0, 0);
+        resultsBar.Controls.Add(_detailsButton);
         resultsBar.Controls.Add(_clearResultsButton);
         resultsBar.Controls.Add(_resultsInfo);
         _resultsPanel.Controls.Add(_resultsList);
@@ -3003,20 +3019,23 @@ public sealed class ProductionConsoleView : OperatorView
         column.Controls.Add(new Panel { Height = 0, Width = 0, Margin = new Padding(0), BackColor = column.BackColor }, 0, rows);
     }
 
-    // Time, Barcode, Status and Reject request share the visible width of the results list.
+    // Time, Barcode, Status and Reject fit cleanly inside the visible width with zero horizontal scrolling.
     private void FitResultColumns()
     {
-        var width = _resultsList.ClientSize.Width;
+        var width = _resultsList.ClientSize.Width - 2;
         if (width < 100 || _resultsList.Columns.Count < 4)
         {
             return;
         }
 
-        var shares = new[] { 0.19, 0.31, 0.24, 0.26 };
-        for (var i = 0; i < shares.Length; i++)
-        {
-            _resultsList.Columns[i].Width = (int)(width * shares[i]) - 1;
-        }
+        var w0 = (int)(width * 0.18);
+        var w1 = (int)(width * 0.31);
+        var w2 = (int)(width * 0.21);
+        var w3 = Math.Max(40, width - w0 - w1 - w2);
+        _resultsList.Columns[0].Width = w0;
+        _resultsList.Columns[1].Width = w1;
+        _resultsList.Columns[2].Width = w2;
+        _resultsList.Columns[3].Width = w3;
     }
 
     private static Label Caption(string text) => new()
