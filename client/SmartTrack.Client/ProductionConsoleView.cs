@@ -189,6 +189,7 @@ public sealed class ProductionConsoleView : OperatorView
     private readonly Label _warningsLabel = Lbl(9f, Theme.Ink2, body: true);
     private readonly DarkButton _refreshButton = new("Refresh", ButtonKind.Neutral, 9f);
     private readonly DarkButton _loadMoreButton = new("Load More", ButtonKind.Neutral, 9f);
+    private readonly DarkButton _warningDetailsButton = new("DETAILS", ButtonKind.Primary, 9f) { AutoSize = true, TouchHeight = 44, Enabled = false };
 
     // --- Test Bench (FakeCamera / FakePLC; hosted on its own page) --------------------------------
     private readonly TextBox _barcodeBox = Input("SYN-0001", mono: true);
@@ -270,13 +271,16 @@ public sealed class ProductionConsoleView : OperatorView
         _resultsList.ClientSizeChanged += (_, _) => FitResultColumns();
         _resultsList.HandleCreated += (_, _) => FitResultColumns();
         Theme.DarkScrollBars(_resultsList);
-        _warningsList.Columns.Add("Created (UTC)", 150);
-        _warningsList.Columns.Add("Barcode", 150);
-        _warningsList.Columns.Add("RED reasons", 190);
-        _warningsList.Columns.Add("State", 140);
-        _warningsList.Columns.Add("Warning", 160);
-        _warningsList.Columns.Add("Source event ID", 270);
+        // Four columns fitted to the panel (no horizontal scrolling); the state, the dispatch times and the source
+        // event ID are in the details (double-click, Enter or DETAILS).
+        _warningsList.Columns.Add("Time (UTC)", 120);
+        _warningsList.Columns.Add("Barcode", 130);
+        _warningsList.Columns.Add("Reason", 130);
+        _warningsList.Columns.Add("Warning", 150);
         ScaleColumnsOf(_warningsList);
+        _warningsList.Resize += (_, _) => FitWarningColumns();
+        _warningsList.ClientSizeChanged += (_, _) => FitWarningColumns();
+        _warningsList.HandleCreated += (_, _) => FitWarningColumns();
         Theme.DarkScrollBars(_warningsList);
 
         var previewFolder = cameraOptions?.Value.ImagePreview.Folder ?? "";
@@ -321,6 +325,9 @@ public sealed class ProductionConsoleView : OperatorView
         _warningsTab.Click += (_, _) => ShowTab(warnings: true);
         _resultsList.ItemActivate += (_, _) => ShowDetails();
         _resultsList.SelectedIndexChanged += (_, _) => UpdateDetailsButton();
+        _warningsList.SelectedIndexChanged += (_, _) => _warningDetailsButton.Enabled = _warningsList.SelectedItems.Count > 0;
+        _warningsList.ItemActivate += (_, _) => ShowWarningDetails();
+        _warningDetailsButton.Click += (_, _) => ShowWarningDetails();
         _detailsButton.Click += (_, _) => ShowDetails();
         _clearResultsButton.Click += (_, _) => ClearResults();
         _resumeButton.Click += (_, _) => ResumeRejectOutput();
@@ -2010,27 +2017,29 @@ public sealed class ProductionConsoleView : OperatorView
                     RejectWarning.DispatchFailed => DispatchBadgeKind.DispatchFailed,
                     _ => DispatchBadgeKind.NotDispatched,
                 };
+                var noRead = warning.Reasons.Count == 0; // the Reject Request of a NO_READ has no RED reasons
                 var item = new ListViewItem(
                 [
-                    warning.CreatedAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture),
-                    warning.Barcode,
-                    string.Join(", ", warning.Reasons.Select(ScanRow.ReasonText)),
-                    ScanRow.StateText(warning.State),
+                    warning.CreatedAt.UtcDateTime.ToString("MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+                    warning.Barcode.Length > 0 ? warning.Barcode : "(empty OCR)",
+                    noRead ? "NO_READ" : string.Join(", ", warning.Reasons.Select(ScanRow.ReasonText)),
                     label,
-                    warning.SourceEventId.ToString(),
                 ])
                 {
-                    Tag = new RowLook(Theme.Red)
+                    Tag = new RowLook(noRead ? Theme.Accent(ScanRowStatus.NoRead) : Theme.Red)
                     {
-                        Badges = new() { [4] = Theme.Badge(kind) },
-                        Colours = new() { [2] = Theme.Hex(0xFFB4B4) },
-                        Mono = [1, 5],
+                        Badges = new() { [3] = Theme.Badge(kind) },
+                        Colours = new() { [2] = noRead ? Theme.Badge(ScanRowStatus.NoRead).Fore : Theme.Hex(0xFFB4B4) },
+                        Mono = [1],
+                        Payload = warning,
                     },
                 };
                 _warningsList.Items.Add(item);
             }
 
             _warningsList.EndUpdate();
+            _warningDetailsButton.Enabled = false;
+            FitWarningColumns();
         });
         if (!IsDisposed)
         {
@@ -2792,6 +2801,8 @@ public sealed class ProductionConsoleView : OperatorView
         _refreshButton.AutoSize = true;
         _loadMoreButton.AutoSize = true;
         _loadMoreButton.Enabled = false;
+        _warningDetailsButton.Margin = new Padding(0, 0, 6, 0);
+        bar.Controls.Add(_warningDetailsButton);
         bar.Controls.Add(_refreshButton);
         bar.Controls.Add(_loadMoreButton);
         _warningsLabel.Text = "Warnings not loaded.";
@@ -3034,6 +3045,78 @@ public sealed class ProductionConsoleView : OperatorView
     }
 
     // Time, Barcode, Status and Reject fit cleanly inside the visible width with zero horizontal scrolling.
+    private void FitWarningColumns()
+    {
+        var width = _warningsList.ClientSize.Width - 2;
+        if (width < 100 || _warningsList.Columns.Count < 4)
+        {
+            return;
+        }
+
+        var w0 = (int)(width * 0.25);
+        var w1 = (int)(width * 0.26);
+        var w2 = (int)(width * 0.22);
+        _warningsList.Columns[0].Width = w0;
+        _warningsList.Columns[1].Width = w1;
+        _warningsList.Columns[2].Width = w2;
+        _warningsList.Columns[3].Width = Math.Max(40, width - w0 - w1 - w2);
+    }
+
+    /// <summary>
+    /// The details of one Reject warning (double-click, Enter or DETAILS): what the warning is, the reject state and
+    /// times, and the camera picture from the image archive when it was saved. Changes nothing.
+    /// </summary>
+    private void ShowWarningDetails()
+    {
+        if (_warningsList.SelectedItems.Count == 0 || _warningsList.SelectedItems[0].Tag is not RowLook { Payload: RejectRequestResponse warning })
+        {
+            return;
+        }
+
+        var noRead = warning.Reasons.Count == 0;
+        var status = noRead ? ScanRowStatus.NoRead : ScanRowStatus.Red;
+        var statusText = noRead ? "NO_READ" : "RED";
+        string Time(DateTimeOffset? at) => at is { } t
+            ? $"{t.ToLocalTime():yyyy-MM-dd HH:mm:ss.fff}  ({t.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture)} UTC)"
+            : "";
+        var warningText = warning.Warning switch
+        {
+            RejectWarning.NotDispatched => "NOT_DISPATCHED: no Reject request was sent to the PLC.",
+            RejectWarning.OutcomeUncertain => "OUTCOME_UNCERTAIN: a Reject request was sent, but whether the PLC took it is not known.",
+            RejectWarning.DispatchFailed => "DISPATCH_FAILED: the Reject request to the PLC failed.",
+            _ => "",
+        };
+        var details = new ScanDetails(
+            status,
+            statusText,
+            warning.Barcode,
+            warning.CreatedAt,
+            warning.SourceEventId,
+            [
+                new DetailGroup("Reject warning", [
+                    new DetailLine("Warning", warningText),
+                    new DetailLine("Reject state", ScanRow.StateText(warning.State)),
+                    new DetailLine("Result", noRead ? "NO_READ (no barcode was read; the product is rejected)" : "RED"),
+                    new DetailLine("RED reasons", noRead ? "" : string.Join(", ", warning.Reasons.Select(ScanRow.ReasonText))),
+                ]),
+                new DetailGroup("Camera", [
+                    new DetailLine("Barcode", warning.Barcode.Length == 0 ? "(none)" : warning.Barcode, Mono: true),
+                ]),
+                new DetailGroup("Time", [
+                    new DetailLine("Created", Time(warning.CreatedAt)),
+                    new DetailLine("Dispatch started", Time(warning.DispatchStartedAt)),
+                    new DetailLine("Dispatch result", Time(warning.DispatchResultAt)),
+                ]),
+                new DetailGroup("Record", [
+                    new DetailLine("Source event ID", warning.SourceEventId.ToString(), Mono: true),
+                    new DetailLine("Dispatch attempt", warning.DispatchAttemptId?.ToString() ?? "", Mono: true),
+                    new DetailLine("Full record", "HISTORY: search by the Barcode or the time."),
+                ]),
+            ]);
+        using var dialog = new ScanDetailsDialog(details, _archive);
+        dialog.ShowDialog(this);
+    }
+
     private void FitResultColumns()
     {
         var width = _resultsList.ClientSize.Width - 2;
