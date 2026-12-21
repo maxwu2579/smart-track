@@ -26,10 +26,11 @@ public enum VisionReadMode
     /// <summary>The digit row (OCR, with the taught label layout).</summary>
     Ocr,
 
-    /// <summary>The label's QR code: its whole content, or one parameter of the web address in it (QrKey).</summary>
+    /// <summary>A code of the label, of the type CodeType (QR code by default): its whole content, or one parameter of the
+    /// web address in it (QrKey). Every other code is also recorded, as a Camera field named by its type.</summary>
     Qr,
 
-    /// <summary>The digit row; the QR code's content is also recorded, as the Camera field QR.</summary>
+    /// <summary>The digit row; every code is also recorded, as a Camera field named by its type (QR, DataMatrix...).</summary>
     Both,
 }
 
@@ -47,11 +48,31 @@ public sealed record VisionReaderSettings(
     VisionCameraSource Source = VisionCameraSource.Usb,
     string CognexAddress = "",
     VisionReadMode Read = VisionReadMode.Ocr,
-    string QrKey = "")
+    string QrKey = "",
+    string CodeType = "qr",
+    string DnMask = "",
+    bool DnText = false)
 {
     public const int MaxCamera = 9;
     public const int MaxLatencyMilliseconds = 1000;
     public const int MaxQrKeyLength = 32;
+    public const int MaxDnMaskLength = 64;
+
+    /// <summary>The code types that can be the barcode (the reader's --code-type), with their names.</summary>
+    public static IReadOnlyList<(string Key, string Name)> CodeTypes { get; } =
+    [
+        ("qr", "QR code"), ("datamatrix", "Data Matrix"), ("code128", "Code 128"), ("code39", "Code 39"),
+        ("ean13", "EAN-13"), ("ean8", "EAN-8"), ("upca", "UPC-A"), ("itf", "ITF"), ("pdf417", "PDF417"),
+        ("aztec", "Aztec"), ("any", "Any code (the first found)"),
+    ];
+
+    /// <summary>The name of a code type, e.g. "Code 128".</summary>
+    public static string CodeTypeName(string key) =>
+        CodeTypes.FirstOrDefault(t => string.Equals(t.Key, key, StringComparison.Ordinal)).Name ?? key;
+
+    /// <summary>The DN mask: letters, digits, '#' (a digit), '@' (a letter), '*' (any one character), '_', '.', '/', '-'.</summary>
+    public static bool IsValidDnMask(string mask) =>
+        mask.Length <= MaxDnMaskLength && mask.All(c => char.IsAsciiLetterOrDigit(c) || c is '#' or '@' or '*' or '_' or '.' or '/' or '-');
 
     public static VisionReaderSettings Off { get; } = new(false, 0, "", 0);
 
@@ -85,7 +106,27 @@ public sealed record VisionReaderSettings(
 
         if ((QrKey ?? "").Length > MaxQrKeyLength || (QrKey ?? "").Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-')))
         {
-            return $"The QR code part is the name of a web address parameter (for example t): letters, digits, '_', '.', '-', {MaxQrKeyLength} at most. Leave it empty to use the whole QR code.";
+            return $"The code part is the name of a web address parameter in the code (for example t): letters, digits, '_', '.', '-', {MaxQrKeyLength} at most. Leave it empty to use the whole code.";
+        }
+
+        if (!CodeTypes.Any(t => string.Equals(t.Key, CodeType, StringComparison.Ordinal)))
+        {
+            return "Choose the type of code used as the barcode.";
+        }
+
+        if (!IsValidDnMask(DnMask ?? ""))
+        {
+            return $"The DN pattern may use letters, digits and # (a digit), @ (a letter), * (any one character), _ . / -, {MaxDnMaskLength} at most. Example: S###########.";
+        }
+
+        if ((DnMask ?? "").Length > 0 && Read == VisionReadMode.Ocr)
+        {
+            return "The DN is looked for in the codes: choose Read: Code, or Digits + codes. Or leave the DN pattern empty.";
+        }
+
+        if (DnText && (DnMask ?? "").Length == 0)
+        {
+            return "Type the DN pattern before choosing to look for it in the printed text.";
         }
 
         if (Enabled && NeedsLayout && (string.IsNullOrWhiteSpace(LayoutFile) || !Path.IsPathFullyQualified(LayoutFile)))
@@ -114,6 +155,7 @@ public sealed class VisionReaderStore(string directory)
             stored = stored is null ? null : stored with
             {
                 LayoutFile = stored.LayoutFile ?? "", CognexAddress = stored.CognexAddress ?? "", QrKey = stored.QrKey ?? "",
+                CodeType = string.IsNullOrEmpty(stored.CodeType) ? "qr" : stored.CodeType, DnMask = stored.DnMask ?? "",
             };
             return stored is not null && stored.Problem() is null ? stored : VisionReaderSettings.Off;
         }
@@ -260,9 +302,23 @@ public sealed class VisionReaderHost : IAsyncDisposable, IDisposable
         }
 
         arguments.AddRange(["--read", settings.Read.ToString().ToLowerInvariant()]);
+        if (settings.Read == VisionReadMode.Qr && settings.CodeType != "qr")
+        {
+            arguments.AddRange(["--code-type", settings.CodeType]);
+        }
+
         if (settings.Read == VisionReadMode.Qr && settings.QrKey.Length > 0)
         {
             arguments.AddRange(["--qr-key", settings.QrKey]);
+        }
+
+        if (settings.Read != VisionReadMode.Ocr && settings.DnMask.Length > 0)
+        {
+            arguments.AddRange(["--dn", settings.DnMask]);
+            if (settings.DnText)
+            {
+                arguments.Add("--dn-text");
+            }
         }
 
         arguments.AddRange(["--host", "127.0.0.1", "--port", camera.Port.ToString(CultureInfo.InvariantCulture)]);
@@ -279,13 +335,17 @@ public sealed class VisionReaderHost : IAsyncDisposable, IDisposable
         return arguments;
     }
 
-    /// <summary>"digits", "QR code", "QR code (t)" or "digits + QR code".</summary>
+    /// <summary>"digits", "QR code", "Code 128 (t)" or "digits + codes", and ", DN" when the DN is looked for.</summary>
     public static string ReadText(VisionReaderSettings settings) => settings.Read switch
     {
-        VisionReadMode.Qr => settings.QrKey.Length > 0 ? $"QR code ({settings.QrKey})" : "QR code",
-        VisionReadMode.Both => "digits + QR code",
+        VisionReadMode.Qr => (settings.QrKey.Length > 0 ? $"{CodeName(settings.CodeType)} ({settings.QrKey})" : CodeName(settings.CodeType)) + Dn(settings),
+        VisionReadMode.Both => "digits + codes" + Dn(settings),
         _ => "digits",
     };
+
+    private static string CodeName(string key) => key == "any" ? "any code" : VisionReaderSettings.CodeTypeName(key);
+
+    private static string Dn(VisionReaderSettings settings) => settings.DnMask.Length > 0 ? ", DN" : "";
 
     private static bool IsThisPc(string host) =>
         string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)

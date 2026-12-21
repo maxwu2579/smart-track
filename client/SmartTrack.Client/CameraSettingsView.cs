@@ -57,6 +57,14 @@ public sealed class CameraSettingsView : OperatorView
     private readonly TextBox _readerCognex = Box();
     private readonly ComboBox _readerRead = NewCombo();
     private readonly TextBox _readerQrKey = Box();
+    private readonly ComboBox _readerCodeType = NewCombo();
+    private readonly TextBox _readerDnMask = Box();
+    private readonly CheckBox _readerDnText = new()
+    {
+        AutoSize = true, ForeColor = Theme.Ink, Font = Theme.Body(10f), Margin = new Padding(0, 4, 0, 2),
+        Text = "Also look for the DN in the printed text when no code holds it (slower: 0.2 to 0.4 s a bottle)",
+        UseMnemonic = false,
+    };
     private readonly TextBox _readerLayout = Box();
     private readonly TextBox _readerLatency = Box();
     private readonly Button _readerBrowse = Command("Choose layout file", 200);
@@ -118,10 +126,17 @@ public sealed class CameraSettingsView : OperatorView
             _readerSource.SelectedIndex = saved.Source == VisionCameraSource.Cognex ? 1 : 0;
             _readerCognex.Text = saved.CognexAddress;
             _readerCognex.MaxLength = 15;
-            _readerRead.Items.AddRange(["Digits (OCR)", "QR code", "Digits + QR code"]);
+            _readerRead.Items.AddRange(["Digits (OCR)", "Code (QR, Data Matrix, barcode)", "Digits + codes"]);
             _readerRead.SelectedIndex = (int)saved.Read;
             _readerQrKey.Text = saved.QrKey;
             _readerQrKey.MaxLength = VisionReaderSettings.MaxQrKeyLength;
+            _readerCodeType.Items.AddRange([.. VisionReaderSettings.CodeTypes.Select(t => (object)t.Name)]);
+            _readerCodeType.SelectedIndex = Math.Max(0, VisionReaderSettings.CodeTypes.ToList().FindIndex(t => t.Key == saved.CodeType));
+            _readerDnMask.Text = saved.DnMask;
+            _readerDnMask.MaxLength = VisionReaderSettings.MaxDnMaskLength;
+            _readerDnMask.Font = Theme.Mono(10.5f);
+            _readerDnText.Checked = saved.DnText;
+            _readerDnMask.TextChanged += (_, _) => ShowReaderChoices();
             _readerSource.SelectedIndexChanged += (_, _) => ShowReaderChoices();
             _readerRead.SelectedIndexChanged += (_, _) => ShowReaderChoices();
             ShowReaderChoices();
@@ -158,7 +173,9 @@ public sealed class CameraSettingsView : OperatorView
         _readerCamera.Enabled = !cognex;
         _readerCognex.Enabled = cognex;
         _readerLayout.Enabled = _readerBrowse.Enabled = _readerRead.SelectedIndex != 1;
-        _readerQrKey.Enabled = _readerRead.SelectedIndex == 1;
+        _readerQrKey.Enabled = _readerCodeType.Enabled = _readerRead.SelectedIndex == 1;
+        _readerDnMask.Enabled = _readerRead.SelectedIndex != 0;
+        _readerDnText.Enabled = _readerDnMask.Enabled && _readerDnMask.Text.Trim().Length > 0;
     }
 
     private void Reader_StatusChanged(object? sender, VisionReaderStatus status) => OnUi(() => _readerStatus.Text = status.Text);
@@ -202,7 +219,10 @@ public sealed class CameraSettingsView : OperatorView
             _readerSource.SelectedIndex == 1 ? VisionCameraSource.Cognex : VisionCameraSource.Usb,
             _readerCognex.Text.Trim(),
             _readerRead.SelectedIndex switch { 1 => VisionReadMode.Qr, 2 => VisionReadMode.Both, _ => VisionReadMode.Ocr },
-            _readerQrKey.Text.Trim());
+            _readerQrKey.Text.Trim(),
+            VisionReaderSettings.CodeTypes[Math.Max(0, _readerCodeType.SelectedIndex)].Key,
+            _readerRead.SelectedIndex == 0 ? "" : _readerDnMask.Text.Trim(),
+            _readerRead.SelectedIndex != 0 && _readerDnMask.Text.Trim().Length > 0 && _readerDnText.Checked);
         if (_reader.Store.Save(settings) is { } problem)
         {
             _readerResult.Text = "Not saved: " + problem;
@@ -449,9 +469,14 @@ public sealed class CameraSettingsView : OperatorView
             reader.Add(_readerOn);
             reader.Add(PageKit.Pair(PageKit.Field("Camera", _readerSource), PageKit.Field("Cognex IP address", _readerCognex)));
             reader.Add(PageKit.Pair(PageKit.Field("USB camera index", _readerCamera), PageKit.Field("Camera delay (ms)", _readerLatency)));
-            reader.Add(PageKit.Pair(PageKit.Field("Read", _readerRead), PageKit.Field("QR code parameter", _readerQrKey)));
-            reader.Add(PageKit.Note("USB index: 0 = first camera. QR code parameter: blank = full code, or a URL query key such as t "
-                                    + "to use only what follows t=. The whole QR code is still recorded (field QR)."));
+            reader.Add(PageKit.Pair(PageKit.Field("Read", _readerRead), PageKit.Field("Barcode is the", _readerCodeType)));
+            reader.Add(PageKit.Pair(PageKit.Field("Code parameter", _readerQrKey), PageKit.Field("Label DN pattern", _readerDnMask)));
+            reader.Add(_readerDnText);
+            reader.Add(PageKit.Note("USB index: 0 = first camera. Every code in the picture is recorded as a Camera field named by its "
+                                    + "type (QR, DataMatrix, Code128...). Code parameter: blank = the whole code, or a web address "
+                                    + "key such as t to use only what follows t=. Label DN pattern: # a digit, @ a letter, * any "
+                                    + "one character, e.g. S###########; the DN found is recorded as LabelDN (only recorded, it "
+                                    + "changes no result). Blank = no DN."));
             reader.Add(PageKit.Field("Label layout file (for digits)", _readerLayout));
             reader.Add(PageKit.Buttons(_readerBrowse, _readerSave));
             reader.Add(_readerStatus);

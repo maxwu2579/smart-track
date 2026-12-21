@@ -25,6 +25,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .codes import CODE_TYPES
 from .locate import LabelLayout, extract_digits, fixed_layout, teach
 from .reader import READ_MODES, DigitReader, LabelReader
 from .result_line import format_line
@@ -53,7 +54,8 @@ def _teach(args: argparse.Namespace) -> int:
 def _make_reader(args: argparse.Namespace) -> LabelReader:
     """The reader of the chosen mode. The digit row needs a layout (layout.json in the working folder by default)."""
     layout = args.layout or (None if args.read == "qr" else "layout.json")
-    return LabelReader(args.read, LabelLayout.load(Path(layout)) if layout else None, args.qr_key)
+    return LabelReader(args.read, LabelLayout.load(Path(layout)) if layout else None, args.qr_key,
+                       args.code_type, args.dn, args.dn_text)
 
 
 def _bench(args: argparse.Namespace) -> int:
@@ -245,11 +247,18 @@ def _selfcheck(args: argparse.Namespace) -> int:
 
 def _read_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--read", choices=READ_MODES, default="ocr",
-                   help="ocr: the digit row is the barcode; qr: the QR code is the barcode; both: the digit row, with"
-                        " the QR code's content as the field QR")
+                   help="ocr: the digit row is the barcode; qr: a code (--code-type) is the barcode; both: the digit"
+                        " row. With qr and both every code found is also sent as a field (QR, DataMatrix, Code128...)")
+    p.add_argument("--code-type", choices=CODE_TYPES, default="qr",
+                   help="with --read qr: the type of the code used as the barcode (any: the first code found)")
     p.add_argument("--qr-key", default="", metavar="NAME",
-                   help="with --read qr: use only this parameter of the web address in the QR code (e.g. t);"
+                   help="with --read qr: use only this parameter of the web address in the code (e.g. t);"
                         " default: the whole content")
+    p.add_argument("--dn", default="", metavar="MASK",
+                   help="with --read qr or both: find the label's DN number in the codes, e.g. S###########"
+                        " (# digit, @ letter, * any character); sent as the fields LabelDN and LabelDNFrom")
+    p.add_argument("--dn-text", action="store_true",
+                   help="also look for the DN in the printed text when no code holds it (0.2 to 0.4 s a picture)")
 
 
 def main(argv: list[str] | None = None) -> int:

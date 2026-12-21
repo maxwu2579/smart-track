@@ -115,6 +115,60 @@ public sealed class VisionReaderTests : IDisposable
         Assert.Null((both with { LayoutFile = "", Read = VisionReadMode.Qr }).Problem());
     }
 
+    [Fact]
+    public void The_code_type_and_the_label_dn_are_passed_only_when_set()
+    {
+        var code = new VisionReaderSettings(true, 0, "", 0, VisionCameraSource.Cognex, "192.168.3.100", VisionReadMode.Qr, "",
+            CodeType: "code128", DnMask: "S###########", DnText: true);
+        var arguments = VisionReaderHost.Arguments(code, Camera(), Machine(counter: ""), layoutExists: false, out var problem)!;
+        Assert.Null(problem);
+        Assert.Equal(["--read", "qr", "--code-type", "code128", "--dn", "S###########", "--dn-text"], arguments.Skip(3).Take(7));
+        Assert.Equal("Code 128, DN", VisionReaderHost.ReadText(code));
+
+        // A QR code, no DN: the arguments of a reader made before the other codes and the DN existed.
+        var qr = code with { CodeType = "qr", DnMask = "", DnText = false };
+        var plain = VisionReaderHost.Arguments(qr, Camera(), Machine(counter: ""), layoutExists: false, out _)!;
+        Assert.DoesNotContain("--code-type", plain);
+        Assert.DoesNotContain("--dn", plain);
+        Assert.Equal("QR code", VisionReaderHost.ReadText(qr));
+
+        // Digits + codes: the code type is not used (the digits are the barcode), the DN is.
+        var both = code with { Read = VisionReadMode.Both, LayoutFile = @"C:\labels\layout.json", DnText = false };
+        var withDigits = VisionReaderHost.Arguments(both, Camera(), Machine(counter: ""), layoutExists: true, out _)!;
+        Assert.DoesNotContain("--code-type", withDigits);
+        Assert.Equal(["--dn", "S###########"], withDigits.SkipWhile(a => a != "--dn").Take(2));
+        Assert.Equal("digits + codes, DN", VisionReaderHost.ReadText(both));
+    }
+
+    [Theory]
+    [InlineData("nope", "", false, VisionReadMode.Qr, "type of code")]
+    [InlineData("qr", "S#;#", false, VisionReadMode.Qr, "DN pattern")]
+    [InlineData("qr", "S###", false, VisionReadMode.Ocr, "looked for in the codes")]
+    [InlineData("qr", "", true, VisionReadMode.Qr, "DN pattern before")]
+    public void Bad_code_and_dn_settings_are_not_saved(string codeType, string dnMask, bool dnText, VisionReadMode read, string problem)
+    {
+        var settings = new VisionReaderSettings(false, 0, @"C:\labels\layout.json", 0, Read: read, CodeType: codeType, DnMask: dnMask, DnText: dnText);
+        Assert.Contains(problem, settings.Problem());
+    }
+
+    [Fact]
+    public void Saved_settings_from_before_the_codes_read_as_a_qr_code_without_dn()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "st-vision-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, VisionReaderStore.FileName),
+                """{"Enabled":false,"Camera":0,"LayoutFile":"","LatencyMilliseconds":0,"Source":1,"CognexAddress":"192.168.3.100","Read":1,"QrKey":"t"}""");
+            var loaded = new VisionReaderStore(folder).Load();
+            Assert.Equal(("qr", "", false, "t"), (loaded.CodeType, loaded.DnMask, loaded.DnText, loaded.QrKey));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("", "IP address")]
     [InlineData("127.0.0.1", "IP address")]
