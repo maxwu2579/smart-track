@@ -103,18 +103,32 @@ public sealed class ProductionConsoleView : OperatorView
     private readonly NoteLabel _plcPreparationLabel = new() { Visible = false };
 
     // --- centre ---------------------------------------------------------------------------------
+    private readonly Panel _centerHost = new() { Dock = DockStyle.Fill, Margin = new Padding(0), BackColor = Theme.Bg };
+    private readonly Panel _alertBar = new() { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 8), Visible = false };
+    private readonly Chip _alertCountChip = new(9f);
+    private readonly Label _alertSummaryText = new()
+    {
+        AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft,
+        Font = Theme.Head(10f, FontStyle.Bold), Margin = new Padding(6, 0, 8, 0), UseMnemonic = false,
+    };
+    private readonly DarkButton _alertDetailsButton = new("Details (0)", ButtonKind.Warn, 9.5f) { AutoSize = true, TouchHeight = 44 };
+    private readonly Panel _alertOverlay = new() { Visible = false, BackColor = Theme.Panel, Padding = new Padding(1) };
+    private readonly Panel _alertOverlayScroll = new() { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Panel, Padding = new Padding(10, 10, 10, 4) };
     private readonly FlowLayoutPanel _alerts = new()
     {
-        Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown,
-        WrapContents = false, Margin = new Padding(0), Padding = new Padding(0), BackColor = Theme.Bg,
+        Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown,
+        WrapContents = false, Margin = new Padding(0), Padding = new Padding(0), BackColor = Theme.Panel,
     };
+    private readonly DarkButton _alertOverlayClose = new("Close", ButtonKind.Primary, 9.5f) { AutoSize = true, TouchHeight = 44 };
+    private Tone _alertBarTone = Tone.Warn;
+    private bool _alertOverlayOpen;
     private readonly Alert _interlockAlert = new(Tone.Bad);
     private readonly Alert _backendAlert = new(Tone.Bad);
     private readonly Alert _cameraAlert = new(Tone.Bad);
     private readonly Alert _plcAlert = new(Tone.Warn);
     private readonly Alert _plcOpenAlert = new(Tone.Warn);
     private readonly Alert _limitsAlert = new(Tone.Warn);
-    private readonly DarkButton _resumeButton = new("Resume Reject output...", ButtonKind.Warn, 10f);
+    private readonly DarkButton _resumeButton = new("Resume Reject output...", ButtonKind.Warn, 9.5f) { AutoSize = true, TouchHeight = 44, Visible = false };
 
     private readonly Card _resultCard = new("Latest result");
     // Fixed summary (result word and dispatch state, never scrolled away) above the scrolling detail.
@@ -308,6 +322,12 @@ public sealed class ProductionConsoleView : OperatorView
         _resultsList.ItemActivate += (_, _) => ShowDetails();
         _clearResultsButton.Click += (_, _) => ClearResults();
         _resumeButton.Click += (_, _) => ResumeRejectOutput();
+        _alertDetailsButton.Click += (_, _) => SetAlertOverlayOpen(!_alertOverlayOpen);
+        _alertOverlayClose.Click += (_, _) => SetAlertOverlayOpen(false);
+        foreach (var alert in AllAlerts())
+        {
+            alert.Changed += (_, _) => UpdateAlertSummary();
+        }
         _interlockPoll.Tick += (_, _) => ShowInterlock();
         _console.Changed += Console_Changed;
         _console.BatchUnlocked += Console_BatchUnlocked;
@@ -1279,8 +1299,9 @@ public sealed class ProductionConsoleView : OperatorView
                 UpdateRunMessagesVisibility();
                 var prepared = await _rejectDriver.PrepareWithResultAsync(token);
                 if (IsDisposed) return;
-                _plcPreparationLabel.Text = prepared.Summary;
-                _plcPreparationLabel.Tone = prepared.Opened == false ? Tone.Warn : Tone.Neutral;
+                // Transient "opening" note clears once finished; failure is shown in the consolidated Alert bar and LAST FAULT.
+                _plcPreparationLabel.Text = "";
+                _plcPreparationLabel.Visible = false;
                 UpdateRunMessagesVisibility();
                 _plcOpenAlert.Set("PLC STATION NOT OPENED — REJECT OUTPUT NOT READY",
                     prepared.Opened == false ? prepared.Summary + " Check the PLC settings. Production is running, but Rejects may not be written." : null);
@@ -2311,26 +2332,70 @@ public sealed class ProductionConsoleView : OperatorView
         _center.RowStyles.Add(new RowStyle(SizeType.Absolute, 70));
         _center.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
 
-        _interlockAlert.AddAction(_resumeButton);
-        foreach (var alert in new[] { _interlockAlert, _backendAlert, _cameraAlert, _plcAlert, _plcOpenAlert, _limitsAlert })
+        // Single-line consolidated Alert Summary Bar (always visible when alerts exist; Resume stays exposed here).
+        var barRow = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 4, RowCount = 1, BackColor = Color.Transparent,
+            Padding = new Padding(10, 4, 6, 4), Margin = new Padding(0),
+        };
+        barRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        barRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        barRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        barRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        barRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _alertCountChip.Anchor = AnchorStyles.Left;
+        _alertCountChip.Margin = new Padding(0, 0, 8, 0);
+        _resumeButton.Anchor = AnchorStyles.Right;
+        _resumeButton.Margin = new Padding(6, 0, 6, 0);
+        _alertDetailsButton.Anchor = AnchorStyles.Right;
+        _alertDetailsButton.Margin = new Padding(0);
+        barRow.Controls.Add(_alertCountChip, 0, 0);
+        barRow.Controls.Add(_alertSummaryText, 1, 0);
+        barRow.Controls.Add(_resumeButton, 2, 0);
+        barRow.Controls.Add(_alertDetailsButton, 3, 0);
+        _alertBar.AutoSize = true;
+        _alertBar.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        _alertBar.Controls.Add(barRow);
+        _alertBar.Paint += (_, e) =>
+        {
+            var (_, _, border) = Theme.Tone(_alertBarTone);
+            using var pen = new Pen(border);
+            e.Graphics.DrawRectangle(pen, 0, 0, _alertBar.Width - 1, _alertBar.Height - 1);
+            using var edge = new SolidBrush(_alertBarTone == Tone.Bad ? Theme.Red : Theme.Amber);
+            e.Graphics.FillRectangle(edge, 0, 0, Math.Max(4, PageKit.Px(_alertBar, 4)), _alertBar.Height);
+        };
+        _center.Controls.Add(_alertBar, 0, 0);
+
+        // Non-pushing Details overlay (inside _centerHost below _alertBar; never auto-opens, never covers START/STOP).
+        foreach (var alert in AllAlerts())
         {
             _alerts.Controls.Add(alert);
         }
 
-        // The alerts take the centre column's width (the auto-sized alert panel cannot give its own width to its children).
-        _center.Resize += (_, _) =>
+        Theme.DarkScrollBars(_alertOverlayScroll);
+        _alertOverlayScroll.Controls.Add(_alerts);
+        var overlayFoot = new FlowLayoutPanel
         {
-            var width = _center.ClientSize.Width;
-            _alerts.MinimumSize = new Size(width, 0);
-            foreach (Control alert in _alerts.Controls)
-            {
-                // Auto-sized to its text: the minimum (and maximum) width is what an auto-sized banner keeps.
-                alert.MinimumSize = new Size(width, 0);
-                alert.MaximumSize = new Size(width, 0);
-                alert.Width = width;
-            }
+            Dock = DockStyle.Bottom, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.RightToLeft, BackColor = Theme.Top,
+            Padding = new Padding(10, 6, 10, 6), Margin = new Padding(0),
         };
-        _center.Controls.Add(_alerts, 0, 0);
+        _alertOverlayClose.Margin = new Padding(0);
+        overlayFoot.Controls.Add(_alertOverlayClose);
+        overlayFoot.Paint += (_, e) =>
+        {
+            using var pen = new Pen(Theme.Line);
+            e.Graphics.DrawLine(pen, 0, 0, overlayFoot.Width, 0);
+        };
+        _alertOverlay.Controls.Add(_alertOverlayScroll);
+        _alertOverlay.Controls.Add(overlayFoot);
+        _alertOverlay.Paint += (_, e) =>
+        {
+            var (_, _, border) = Theme.Tone(_alertBarTone);
+            using var pen = new Pen(border, Math.Max(1, PageKit.Px(_alertOverlay, 1)));
+            e.Graphics.DrawRectangle(pen, 0, 0, _alertOverlay.Width - 1, _alertOverlay.Height - 1);
+        };
 
         // The latest result, and beside it the Camera card (OCR link, the image preview area, the last OCR text).
         var stage = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0), BackColor = Theme.Bg };
@@ -2363,7 +2428,102 @@ public sealed class ProductionConsoleView : OperatorView
         }
 
         _center.Controls.Add(counters, 0, 3);
-        return _center;
+
+        _centerHost.Controls.Add(_center);
+        _centerHost.Controls.Add(_alertOverlay);
+        _alertOverlay.BringToFront();
+        _centerHost.Resize += (_, _) => LayoutAlertOverlay();
+        _alertBar.SizeChanged += (_, _) => LayoutAlertOverlay();
+        return _centerHost;
+    }
+
+    private Alert[] AllAlerts() =>
+        [_interlockAlert, _backendAlert, _cameraAlert, _plcAlert, _plcOpenAlert, _limitsAlert];
+
+    private void UpdateAlertSummary()
+    {
+        var active = AllAlerts().Where(a => a.IsActive).ToList();
+        if (active.Count == 0)
+        {
+            _alertBar.Visible = false;
+            SetAlertOverlayOpen(false);
+            return;
+        }
+
+        var bad = active.Count(a => a.Tone == Tone.Bad);
+        var warn = active.Count - bad;
+        _alertBarTone = bad > 0 ? Tone.Bad : Tone.Warn;
+        var (_, back, _) = Theme.Tone(_alertBarTone);
+        _alertBar.BackColor = back;
+
+        var badgeText = bad > 0 && warn > 0 ? $"{bad} BAD · {warn} WARN"
+            : bad > 0 ? $"{bad} BAD"
+            : $"{warn} WARN";
+        var chipColours = _alertBarTone == Tone.Bad
+            ? (Theme.Hex(0xFFC2C2), Theme.Hex(0x3A0F12), Theme.Red)
+            : (Theme.Hex(0xFBBF24), Theme.Hex(0x3F2C06), Theme.Amber);
+        _alertCountChip.Show(badgeText, chipColours);
+
+        var primary = active[0];
+        _alertSummaryText.ForeColor = _alertBarTone == Tone.Bad ? Theme.Hex(0xFFC2C2) : Theme.Hex(0xFDE3A7);
+        _alertSummaryText.Text = active.Count == 1 ? primary.Title : $"{primary.Title}   (+{active.Count - 1} more)";
+        _resultsTip.SetToolTip(_alertSummaryText, string.Join(Environment.NewLine, active.Select(a => $"{a.Title}: {a.Detail}")));
+
+        // Resume Reject output button stays directly exposed whenever interlock is latched.
+        _resumeButton.Visible = _interlockAlert.IsActive;
+        _alertDetailsButton.Text = _alertOverlayOpen ? $"Hide ({active.Count})" : $"Details ({active.Count})";
+        _alertDetailsButton.Kind = _alertBarTone == Tone.Bad ? ButtonKind.Stop : ButtonKind.Warn;
+        _alertBar.Visible = true;
+        _alertBar.Invalidate();
+        if (_alertOverlayOpen)
+        {
+            LayoutAlertOverlay();
+        }
+    }
+
+    private void SetAlertOverlayOpen(bool open)
+    {
+        var activeCount = AllAlerts().Count(a => a.IsActive);
+        _alertOverlayOpen = open && activeCount > 0;
+        _alertOverlay.Visible = _alertOverlayOpen;
+        if (activeCount > 0)
+        {
+            _alertDetailsButton.Text = _alertOverlayOpen ? $"Hide ({activeCount})" : $"Details ({activeCount})";
+        }
+
+        if (_alertOverlayOpen)
+        {
+            _alertOverlay.BringToFront();
+            LayoutAlertOverlay();
+        }
+    }
+
+    private void LayoutAlertOverlay()
+    {
+        if (!_alertOverlayOpen || !_alertBar.Visible || _centerHost.ClientSize.Width <= 0)
+        {
+            return;
+        }
+
+        var top = _alertBar.Bottom;
+        var width = _centerHost.ClientSize.Width;
+        var maxHeight = Math.Max(Theme.Touch(this, 120), _centerHost.ClientSize.Height - top);
+        var innerWidth = Math.Max(120, width - _alertOverlay.Padding.Horizontal - _alertOverlayScroll.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth - 4);
+        _alerts.MinimumSize = new Size(innerWidth, 0);
+        foreach (Control alert in _alerts.Controls)
+        {
+            alert.MinimumSize = new Size(innerWidth, 0);
+            alert.MaximumSize = new Size(innerWidth, 0);
+            alert.Width = innerWidth;
+        }
+
+        _alerts.PerformLayout();
+        var footHeight = _alertOverlayClose.Height + PageKit.Px(this, 14);
+        var wanted = _alerts.GetPreferredSize(new Size(innerWidth, 0)).Height + _alertOverlayScroll.Padding.Vertical + footHeight + PageKit.Px(this, 10);
+        var height = Math.Min(maxHeight, Math.Max(Theme.Touch(this, 120), wanted));
+        _alertOverlay.SetBounds(0, top, width, height);
+        _alertOverlay.BringToFront();
+        _alertOverlay.Invalidate();
     }
 
     private Control BuildResult()
@@ -2893,25 +3053,24 @@ public sealed class ProductionConsoleView : OperatorView
             }
         }
 
+        public string Title => _title.Text;
+
         public string Detail => _text.Text;
 
-        public void AddAction(Control action)
-        {
-            action.Anchor = AnchorStyles.Right;
-            action.AutoSize = true;
-            action.Margin = new Padding(10, 0, 0, 0);
-            Controls.Add(action, 1, 0);
-            SetRowSpan(action, 2);
-        }
+        public bool IsActive { get; private set; }
+
+        public event EventHandler? Changed;
 
         /// <summary>Shows the banner with this text, or hides it when the text is null or empty.</summary>
         public void Set(string title, string? text)
         {
             _title.Text = title;
             _text.Text = text ?? "";
-            Visible = !string.IsNullOrEmpty(text);
+            IsActive = !string.IsNullOrEmpty(text);
+            Visible = IsActive;
             AccessibleName = title;
             AccessibleDescription = text;
+            Changed?.Invoke(this, EventArgs.Empty);
         }
 
         protected override void OnPaint(PaintEventArgs e)
