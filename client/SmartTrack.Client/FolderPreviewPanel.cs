@@ -9,7 +9,17 @@ namespace SmartTrack.Client;
 /// <summary>Independent preview with a single pending decode job and bitmap mailbox.</summary>
 internal sealed class FolderPreviewPanel : UserControl
 {
-    private readonly PictureBox _picture = new() { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom };
+    private readonly PictureBox _picture = new() { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, Visible = false };
+    private readonly Label _emptyState = new()
+    {
+        Dock = DockStyle.Fill,
+        TextAlign = ContentAlignment.MiddleCenter,
+        ForeColor = Theme.Ink2,
+        BackColor = Color.FromArgb(12, 22, 36),
+        Font = Theme.Head(11f, FontStyle.Bold),
+        Padding = new Padding(16),
+        UseMnemonic = false,
+    };
     private readonly Label _status = new()
     {
         Dock = DockStyle.Bottom,
@@ -63,10 +73,12 @@ internal sealed class FolderPreviewPanel : UserControl
         Dock = DockStyle.Fill;
         BackColor = Color.FromArgb(12, 22, 36);
         Controls.Add(_picture);
+        Controls.Add(_emptyState);
         Controls.Add(_status);
         ApplyStatusHeight();
         _message = $"Waiting for images in {folder}...";
         _status.Text = _message;
+        _emptyState.Text = _message;
         _ = Task.Run(DecodeLoopAsync);
         _ = Task.Run(() => StartSource(folder, state));
         _refresh.Tick += (_, _) => RefreshImage();
@@ -371,7 +383,15 @@ internal sealed class FolderPreviewPanel : UserControl
                 old?.Dispose();
             }
 
-            _status.Text = _sourceStatus.Length == 0 ? _message : _message + " \u00b7 " + _sourceStatus;
+            var statusText = _sourceStatus.Length == 0 ? _message : _message + " \u00b7 " + _sourceStatus;
+            _status.Text = statusText;
+            var hasImage = _picture.Image is not null;
+            _picture.Visible = hasImage;
+            _emptyState.Visible = !hasImage;
+            if (!hasImage)
+            {
+                _emptyState.Text = statusText;
+            }
         }
     }
 

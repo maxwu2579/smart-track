@@ -716,6 +716,10 @@ public sealed class ProductionConsoleView : OperatorView
             _blockerLabel.Tone = _console.IsStarting ? Tone.Info : Tone.Bad;
             _contextFeedback.Visible = _contextFeedback.Text.Length > 0 && _contextFeedback.Text != _blockerLabel.Text;
             UpdateRunMessagesVisibility();
+            if (_latestShown is null)
+            {
+                ShowIdleContext();
+            }
         }
         finally
         {
@@ -1469,6 +1473,14 @@ public sealed class ProductionConsoleView : OperatorView
         };
         _ocrLinkNote.Text = $"OCR RESULT LINK (TCP): {label}";
         _ocrLinkNote.Tone = tone;
+        _cameraCard.Note = $"OCR LINK: {label}";
+        _cameraCard.NoteColor = tone switch
+        {
+            Tone.Good => Theme.GoodText,
+            Tone.Warn => Theme.WarnText,
+            Tone.Bad => Theme.BadText,
+            _ => Theme.Ink2,
+        };
         _cameraAlert.Tone = status.State == CameraFeedState.Blocked ? Tone.Warn : Tone.Bad;
         _cameraAlert.Set(
             status.State == CameraFeedState.Blocked ? "CAMERA SOURCE BLOCKED" : "CAMERA OCR LINK NOT WORKING",
@@ -1739,6 +1751,7 @@ public sealed class ProductionConsoleView : OperatorView
                 _valueTiles.Visible = false;
                 _resultCard.Note = "";
                 _ocrLast.Text = "—";
+                ShowIdleContext();
                 FitHeadline();
                 return;
             }
@@ -1755,7 +1768,7 @@ public sealed class ProductionConsoleView : OperatorView
                 ScanRowStatus.Pass => "✓ PASS",
                 ScanRowStatus.Red => "✕ RED",
                 ScanRowStatus.NoRead => "– NO READ",
-                ScanRowStatus.Fault => "⚠ FAULT",
+                ScanRowStatus.Fault => "FAULT",
                 ScanRowStatus.Unconfirmed => "? UNCONFIRMED",
                 _ => "… WAITING",
             };
@@ -1814,6 +1827,25 @@ public sealed class ProductionConsoleView : OperatorView
             _resultBody.ResumeLayout(true);
             FitSummary();
         }
+    }
+
+    private void ShowIdleContext()
+    {
+        if (_latestShown is not null)
+        {
+            return;
+        }
+
+        _resultWord.Text = _console.IsRunning ? "WAITING FOR A SCAN" : "NO RESULT YET";
+        _resultWord.AccessibleName = "Latest result: " + _resultWord.Text;
+        var factory = _console.Factory is { } f ? $"{f.Code} · {f.Name}" : "Not selected";
+        var product = _console.Product is { } p ? $"{p.Code} · {p.Name}" : "Not selected";
+        var batch = _console.Batch is { } b ? b.Code : "Not selected";
+        var limits = _console.Profile is { } prof
+            ? $"Score >= {prof.MinCameraScore.ToString(CultureInfo.InvariantCulture)} · Count >= {prof.ExpectedCameraCount.ToString(CultureInfo.InvariantCulture)} (v{prof.VersionNumber})"
+            : "Not loaded";
+        _resultContext.Text = $"Factory: {factory}{Environment.NewLine}Product: {product}{Environment.NewLine}Batch: {batch}{Environment.NewLine}Limits: {limits}";
+        _historyLine.Text = _historyRead ? HistoryText : "";
     }
 
     /// <summary>The explanation lines of a result, all from the backend's answer or ClientCore's texts.</summary>
@@ -2397,16 +2429,31 @@ public sealed class ProductionConsoleView : OperatorView
             e.Graphics.DrawRectangle(pen, 0, 0, _alertOverlay.Width - 1, _alertOverlay.Height - 1);
         };
 
-        // The latest result, and beside it the Camera card (OCR link, the image preview area, the last OCR text).
-        var stage = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0), BackColor = Theme.Bg };
-        // With a camera image preview the Camera card gets the larger share: the image is what is looked at.
+        // Stage: with an image preview folder, show Latest Result (44%) + Camera photo (56%);
+        // without a preview folder, give Latest Result 100% width with a compact OCR link bar below (Q2: 1).
         var imagePreview = _preview is FolderPreviewPanel;
-        stage.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, imagePreview ? 42 : 55));
-        stage.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, imagePreview ? 58 : 45));
-        stage.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        stage.Controls.Add(BuildResult(), 0, 0);
-        stage.Controls.Add(BuildCamera(), 1, 0);
-        _center.Controls.Add(stage, 0, 1);
+        if (imagePreview)
+        {
+            var stage = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0), BackColor = Theme.Bg };
+            stage.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 44));
+            stage.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 56));
+            stage.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            stage.Controls.Add(BuildResult(), 0, 0);
+            stage.Controls.Add(BuildCamera(), 1, 0);
+            _center.Controls.Add(stage, 0, 1);
+        }
+        else
+        {
+            var stage = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0), BackColor = Theme.Bg };
+            stage.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            stage.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            stage.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            var result = BuildResult();
+            result.Margin = new Padding(0);
+            stage.Controls.Add(result, 0, 0);
+            stage.Controls.Add(BuildCompactCameraStrip(), 0, 1);
+            _center.Controls.Add(stage, 0, 1);
+        }
 
         _stripCard.Dock = DockStyle.Fill;
         _stripCard.Margin = new Padding(0, 10, 0, 0);
@@ -2532,29 +2579,29 @@ public sealed class ProductionConsoleView : OperatorView
         _resultCard.Margin = new Padding(0, 0, 5, 0);
         _resultBody.AutoScroll = true;
         Theme.DarkScrollBars(_resultBody);
-        _resultBody.Padding = new Padding(16, 6, 16, 10);
-        _resultWord.Margin = new Padding(0, 2, 0, 0);
+        _resultBody.Padding = new Padding(12, 4, 12, 6);
+        _resultWord.Margin = new Padding(0, 1, 0, 0);
         _resultWord.UseMnemonic = false;
         _dispatchChip.Margin = new Padding(0, 2, 0, 2);
-        _dispatchText.Margin = new Padding(0, 2, 0, 0);
+        _dispatchText.Margin = new Padding(0, 1, 0, 0);
         _dispatchRow.Controls.Add(_dispatchChip);
         _dispatchRow.Controls.Add(_dispatchText);
 
         _resultSummary.Dock = DockStyle.Top;
         _resultSummary.AutoSize = true;
         _resultSummary.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        _resultSummary.Padding = new Padding(16, 6, 16, 8);
+        _resultSummary.Padding = new Padding(12, 4, 12, 6);
         _resultSummary.Controls.Add(_resultWord);
         _resultSummary.Controls.Add(_dispatchRow);
         Finish(_resultSummary);
         FitWidth(_resultSummary, _dispatchChip, _dispatchText);
         _resultSummary.Resize += (_, _) => FitHeadline();
-        _historyLine.Margin = new Padding(0, 8, 0, 0);
+        _historyLine.Margin = new Padding(0, 6, 0, 0);
 
         _valueTiles.AutoSize = true;
         _valueTiles.ColumnCount = 2;
         _valueTiles.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-        _valueTiles.Margin = new Padding(0, 10, 0, 0);
+        _valueTiles.Margin = new Padding(0, 6, 0, 4);
         _valueTiles.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         _valueTiles.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         _valueTiles.Controls.Add(Tile(_scoreCaption, _scoreValue), 0, 0);
@@ -2562,9 +2609,9 @@ public sealed class ProductionConsoleView : OperatorView
 
         _resultBody.Controls.Add(_resultBarcode);
         _resultBody.Controls.Add(_resultContext);
+        _resultBody.Controls.Add(_valueTiles);
         _resultBody.Controls.Add(_resultLines);
         _resultBody.Controls.Add(_historyLine);
-        _resultBody.Controls.Add(_valueTiles);
         Finish(_resultBody);
         FitWidth(_resultBody, _resultBarcode, _resultContext, _historyLine);
         _resultBody.Resize += (_, _) => FitLines();
@@ -2662,14 +2709,44 @@ public sealed class ProductionConsoleView : OperatorView
         FitWidth(body, _cameraLabel, _ocrLast);
         if (_preview is FolderPreviewPanel)
         {
-            // The image takes the height: the link line above says CONNECTED, the result card shows the OCR text.
+            // OCR link status sits cleanly in the Camera card header Note, giving maximum height to the photo.
+            _ocrLinkNote.Visible = false;
             _cameraLabel.Visible = false;
             ocrCaption.Visible = false;
             _ocrLast.Visible = false;
-            body.Padding = new Padding(8, 6, 8, 6);
+            body.Padding = new Padding(6, 6, 6, 6);
         }
         _cameraCard.SetBody(body);
         return _cameraCard;
+    }
+
+    /// <summary>Compact single-row Camera OCR status strip used when no image preview folder is configured.</summary>
+    private Control BuildCompactCameraStrip()
+    {
+        var strip = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2, RowCount = 1, BackColor = Theme.Panel,
+            Padding = new Padding(8, 5, 10, 5), Margin = new Padding(0, 6, 0, 0),
+        };
+        strip.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        strip.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        strip.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _ocrLinkNote.Margin = new Padding(0, 0, 12, 0);
+        _ocrLinkNote.Anchor = AnchorStyles.Left;
+        _ocrLast.AutoSize = false;
+        _ocrLast.Dock = DockStyle.Fill;
+        _ocrLast.AutoEllipsis = true;
+        _ocrLast.TextAlign = ContentAlignment.MiddleRight;
+        _ocrLast.Margin = new Padding(0);
+        strip.Controls.Add(_ocrLinkNote, 0, 0);
+        strip.Controls.Add(_ocrLast, 1, 0);
+        strip.Paint += (_, e) =>
+        {
+            using var pen = new Pen(Theme.Line);
+            e.Graphics.DrawRectangle(pen, 0, 0, strip.Width - 1, strip.Height - 1);
+        };
+        return strip;
     }
 
     private Control BuildFeed()
