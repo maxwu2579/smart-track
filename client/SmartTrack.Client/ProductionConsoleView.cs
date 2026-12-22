@@ -95,7 +95,7 @@ public sealed class ProductionConsoleView : OperatorView
     private readonly NoteLabel _limitsMessage = new();
     private readonly TableLayoutPanel _limitTiles = new();
     private readonly DarkButton _refreshLimitsButton = new("Refresh", ButtonKind.Neutral, 9f);
-    private readonly DarkButton _lockButton = new("LOCK", ButtonKind.Neutral, 11f);
+    private readonly DarkButton _lockButton = new("LOCK BATCH", ButtonKind.Neutral, 11f);
     private readonly DarkButton _startButton = new("START", ButtonKind.Start, 15f);
     private readonly DarkButton _stopButton = new("STOP", ButtonKind.Stop, 15f);
     private readonly NoteLabel _blockerLabel = new();
@@ -729,8 +729,8 @@ public sealed class ProductionConsoleView : OperatorView
 
             var locked = _console.IsBatchLocked;
             _lockButton.Text = locked
-                ? (_console.CanUnlockBatch ? $"LOCKED · {_console.Batch?.Code}{Environment.NewLine}Unlock..." : $"LOCKED · {_console.Batch?.Code}")
-                : "LOCK";
+                ? (_console.CanUnlockBatch ? $"LOCKED · {_console.Batch?.Code}{Environment.NewLine}UNLOCK BATCH" : $"LOCKED · {_console.Batch?.Code}")
+                : "LOCK BATCH";
             _lockButton.Kind = locked ? ButtonKind.Primary : ButtonKind.Neutral;
             _lockButton.Enabled = _enabled && (locked ? _console.CanUnlockBatch : _console.CanLockBatch);
             _lockButton.AccessibleDescription = locked ? "The Batch selection is locked in this window only." : "Start never locks the Batch.";
@@ -739,9 +739,9 @@ public sealed class ProductionConsoleView : OperatorView
                 : (locked ? "Stop production before unlocking the Batch." : "Select a Product and Batch first."));
 
             var running = _console.IsRunning;
-            _runState.Text = running ? "● PRODUCTION RUNNING" : _console.IsStarting ? "● STARTING..." : "● NOT RUNNING";
+            _runState.Text = running ? "● PRODUCTION RUNNING" : _console.IsStarting ? "● STARTING..." : "● IDLE";
             _runState.ForeColor = running ? Theme.Pass : _console.IsStarting ? Theme.Amber : Theme.Ink3;
-            _runSession.Text = _console.Session == 0 ? "No session yet" : $"Session {_console.Session}{(running ? "" : " · stopped")}";
+            _runSession.Text = _console.Session == 0 ? "No active session" : $"Session {_console.Session}{(running ? "" : " · stopped")}";
             // The Camera source can block Start too (SICK TCP selected without approval, unreadable settings).
             var blocker = _console.StartBlocker ?? (running || _console.IsStarting ? null : _feed.StartBlocker);
             _startButton.Enabled = _enabled && blocker is null;
@@ -789,14 +789,18 @@ public sealed class ProductionConsoleView : OperatorView
             _stripCard.Note = counters.Total == 0 ? "no results in this session"
                 : $"{counters.Total} · session {_console.Session}{(running ? "" : " (stopped)")}";
             _limitsAlert.Set("LIMITS DIFFER FROM THOSE SHOWN", _console.LimitsNotice);
-            // Show Start blocker on screen when Start is unavailable (touchscreens have no hover);
-            // when Ready or Running, give the space back to the stage.
-            var showBlocker = !running && (_console.IsStarting || blocker is not null);
-            _blockerLabel.Visible = showBlocker;
-            _blockerLabel.Text = !showBlocker ? ""
+            _blockerLabel.Visible = true;
+            _blockerLabel.Text = running ? "Production running."
                 : _console.IsStarting ? "Verifying the context with the backend..."
-                : $"Start is unavailable: {blocker}";
-            _blockerLabel.Tone = _console.IsStarting ? Tone.Info : Tone.Bad;
+                : blocker switch
+                {
+                    "Select a Product." => "Select a product.",
+                    "Select a Batch." => "Select a batch.",
+                    "Lock Batch first. Start never locks the Batch." => "Tap LOCK BATCH to continue.",
+                    null => "Ready to start.",
+                    _ => blocker,
+                };
+            _blockerLabel.Tone = running || _console.IsStarting || blocker is null ? Tone.Info : Tone.Bad;
             _contextFeedback.Visible = _contextFeedback.Text.Length > 0 && _contextFeedback.Text != _blockerLabel.Text;
             UpdateRunMessagesVisibility();
             if (_latestShown is null)
@@ -2300,16 +2304,14 @@ public sealed class ProductionConsoleView : OperatorView
 
     private Control BuildRunBar()
     {
-        // One compact row: run state · Product · limits · Batch · Lock · Start/Stop.
-        // Blocker reason, action feedback and transient PLC station status share a collapsible second row.
+        // Main actions first. The second row holds guidance and read-only limits.
         var bar = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 6, RowCount = 2,
+            Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 5, RowCount = 2,
             BackColor = Theme.Panel, Padding = new Padding(12, 6, 12, 6), Margin = new Padding(0, 0, 0, 8),
         };
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
-        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -2363,17 +2365,20 @@ public sealed class ProductionConsoleView : OperatorView
         limitsRow.Controls.Add(_limitTiles);
         limitsRow.Controls.Add(_limitsMessage);
         limitsRow.Controls.Add(_refreshLimitsButton);
-        var limits = Group(null, limitsHead, limitsRow);
-        limits.Anchor = AnchorStyles.Left | AnchorStyles.Top;
-        bar.Controls.Add(limits, 2, 0);
+        limitsRow.Controls.Add(limitsHead);
+        limitsRow.Controls.SetChildIndex(limitsHead, 0);
+        limitsHead.Anchor = AnchorStyles.Left;
+        limitsRow.Anchor = AnchorStyles.Right;
+        bar.Controls.Add(limitsRow, 2, 1);
+        bar.SetColumnSpan(limitsRow, 3);
         _batchGroup = Group("BATCH", _batchBox);
-        bar.Controls.Add(_batchGroup, 3, 0);
+        bar.Controls.Add(_batchGroup, 2, 0);
 
         _lockButton.AutoSize = true;
         _lockButton.TouchHeight = 52;
         _lockButton.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
         _lockButton.Margin = new Padding(0, 0, 10, 0);
-        bar.Controls.Add(_lockButton, 4, 0);
+        bar.Controls.Add(_lockButton, 3, 0);
 
         _startButton.TouchHeight = 56;
         _stopButton.TouchHeight = 56;
@@ -2390,9 +2395,9 @@ public sealed class ProductionConsoleView : OperatorView
         };
         run.Controls.Add(_startButton);
         run.Controls.Add(_stopButton);
-        bar.Controls.Add(run, 5, 0);
+        bar.Controls.Add(run, 4, 0);
 
-        // Collapsible message row: visible only when a blocker, action feedback, export warning or PLC open note is shown.
+        // Keep the next step visible alongside any feedback.
         var messages = Column();
         _runMessages = messages;
         messages.AutoSize = true;
@@ -2408,7 +2413,7 @@ public sealed class ProductionConsoleView : OperatorView
         Finish(messages);
         FitWidth(messages, _blockerLabel, _contextFeedback, _exportWarning, _plcPreparationLabel);
         bar.Controls.Add(messages, 0, 1);
-        bar.SetColumnSpan(messages, 6);
+        bar.SetColumnSpan(messages, 2);
         return bar;
     }
 
