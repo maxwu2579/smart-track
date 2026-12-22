@@ -43,7 +43,7 @@ public class RejectWarningsAndRestartTests
         await station.Warnings.RefreshAsync(CancellationToken.None);
 
         Assert.Equal((263, 50, true), (station.Warnings.TotalCount, station.Warnings.Items.Count, station.Warnings.HasMore));
-        Assert.Equal("Reject warnings: 263 total, 50 loaded. MORE WARNINGS EXIST - use Load More.", station.Warnings.Summary);
+        Assert.Equal("50 shown · 263 total More available: tap Load more.", station.Warnings.Summary);
         Assert.Equal(backend.Ids.Take(50), station.Warnings.Items.Select(item => item.SourceEventId));
     }
 
@@ -60,9 +60,9 @@ public class RejectWarningsAndRestartTests
         await warnings.LoadMoreAsync(CancellationToken.None);
         await warnings.LoadMoreAsync(CancellationToken.None);
 
-        Assert.Equal((100, true, "Reject warnings: 120 total, 100 loaded. MORE WARNINGS EXIST - use Load More."), afterSecond);
+        Assert.Equal((100, true, "100 shown · 120 total More available: tap Load more."), afterSecond);
         Assert.Equal(backend.Ids, warnings.Items.Select(item => item.SourceEventId));
-        Assert.Equal("Reject warnings: 120 total, 120 loaded. All loaded.", warnings.Summary);
+        Assert.Equal("120 shown · 120 total", warnings.Summary);
         // The last call had nothing to read and sent nothing.
         Assert.Equal(
             ["limit=50", "limit=50&cursor=50", "limit=50&cursor=100"],
@@ -94,8 +94,8 @@ public class RejectWarningsAndRestartTests
         await none.RefreshAsync(CancellationToken.None);
         await full.RefreshAsync(CancellationToken.None);
 
-        Assert.Equal("Reject warnings: 0 total, 0 loaded. All loaded.", none.Summary);
-        Assert.Equal("Reject warnings: 50 total, 50 loaded. All loaded.", full.Summary);
+        Assert.Equal("0 shown · 0 total", none.Summary);
+        Assert.Equal("50 shown · 50 total", full.Summary);
     }
 
     [Fact]
@@ -130,14 +130,14 @@ public class RejectWarningsAndRestartTests
         var afterFailedRefresh = station.Warnings.Summary;
         await station.Warnings.LoadMoreAsync(CancellationToken.None);
 
-        Assert.Equal("Warnings NOT loaded. Backend is not reachable.", before.Summary);
+        Assert.Equal("Refresh failed. Warnings not loaded. Backend is not reachable.", before.Summary);
         Assert.Null(before.TotalCount);
         Assert.Equal(
-            "Reject warnings: 60 total, 50 loaded. MORE WARNINGS EXIST - use Load More."
-            + " LAST READ FAILED (showing older data): Backend is not reachable.",
+            "50 shown · 60 total More available: tap Load more."
+            + " Refresh failed. Showing older warnings. Backend is not reachable.",
             afterFailedRefresh);
         Assert.Equal(50, station.Warnings.Items.Count);
-        Assert.Contains("LAST READ FAILED", station.Warnings.Summary);
+        Assert.Contains("Refresh failed.", station.Warnings.Summary);
     }
 
     [Fact]

@@ -182,19 +182,19 @@ public sealed class ProductionConsoleView : OperatorView
     // --- right: live results and Reject warnings -----------------------------------------------
     private readonly DarkButton _liveTab = new("LIVE RESULTS", ButtonKind.Nav, 9.5f);
     private readonly DarkButton _warningsTab = new("REJECT WARNINGS", ButtonKind.Nav, 9.5f);
-    private readonly DarkList _resultsList = new() { Dock = DockStyle.Fill };
+    private readonly DarkList _resultsList = new(4) { Dock = DockStyle.Fill };
     private readonly Panel _warningsPanel = new() { Dock = DockStyle.Fill, BackColor = Theme.Panel, Visible = false };
     // Live results: the list, with its row count and CLEAR above it (the list only; History, the counters and the
     // Reject warnings are never cleared from here).
     private readonly Panel _resultsPanel = new() { Dock = DockStyle.Fill, BackColor = Theme.Panel };
     private readonly Label _resultsInfo = Lbl(9f, Theme.Ink2, body: true, text: "0 rows · UTC");
-    private readonly DarkButton _detailsButton = new("DETAILS", ButtonKind.Primary, 9f) { AutoSize = true, TouchHeight = 44, Enabled = false };
-    private readonly DarkButton _clearResultsButton = new("CLEAR", ButtonKind.Neutral, 9f);
-    private readonly DarkList _warningsList = new() { Dock = DockStyle.Fill };
+    private readonly DarkButton _detailsButton = new("View details", ButtonKind.Primary, 9f) { AutoSize = true, TouchHeight = 44, Enabled = false };
+    private readonly DarkButton _clearResultsButton = new("CLEAR LIST", ButtonKind.Neutral, 9f);
+    private readonly DarkList _warningsList = new(4) { Dock = DockStyle.Fill };
     private readonly Label _warningsLabel = Lbl(9f, Theme.Ink2, body: true);
     private readonly DarkButton _refreshButton = new("Refresh", ButtonKind.Neutral, 9f);
-    private readonly DarkButton _loadMoreButton = new("Load More", ButtonKind.Neutral, 9f);
-    private readonly DarkButton _warningDetailsButton = new("DETAILS", ButtonKind.Primary, 9f) { AutoSize = true, TouchHeight = 44, Enabled = false };
+    private readonly DarkButton _loadMoreButton = new("Load more", ButtonKind.Neutral, 9f);
+    private readonly DarkButton _warningDetailsButton = new("View details", ButtonKind.Primary, 9f) { AutoSize = true, TouchHeight = 44, Enabled = false };
 
     // --- Test Bench (FakeCamera / FakePLC; hosted on its own page) --------------------------------
     private readonly TextBox _barcodeBox = Input("SYN-0001", mono: true);
@@ -270,8 +270,8 @@ public sealed class ProductionConsoleView : OperatorView
         // Four columns fitted to the panel width (zero horizontal scrolling); full record opens in Scan details (Q3: 1).
         _resultsList.Columns.Add("Time", 76);
         _resultsList.Columns.Add("Barcode", 136);
-        _resultsList.Columns.Add("Status", 88);
-        _resultsList.Columns.Add("Reject", 120);
+        _resultsList.Columns.Add("RESULT", 88);
+        _resultsList.Columns.Add("REJECT REQUEST", 120);
         _resultsList.Resize += (_, _) => FitResultColumns();
         _resultsList.ClientSizeChanged += (_, _) => FitResultColumns();
         _resultsList.HandleCreated += (_, _) => FitResultColumns();
@@ -1778,6 +1778,12 @@ public sealed class ProductionConsoleView : OperatorView
         return item;
     }
 
+    private static string RequestLines(string label)
+    {
+        return string.Join("\n", label.Split(" · ").SelectMany(code =>
+            ConsoleText.Request(code) is { Length: > 0 } hint ? new[] { code, hint } : new[] { code }));
+    }
+
     private static void Show(ListViewItem item, ScanRow row, string context, Shown shown)
     {
         item.SubItems.Clear();
@@ -1789,8 +1795,7 @@ public sealed class ProductionConsoleView : OperatorView
             _ => "",
         };
         var badge = shown.Outcome is { } outcome ? BadgeOf(outcome.Dispatch) : DispatchBadge.None;
-        // The narrow list writes SIMULATED as SIM (still marked); the full word is in Latest result and Scan details.
-        item.SubItems.AddRange([barcode, row.StatusText, badge.Label.Replace(" · SIMULATED", " · SIM", StringComparison.Ordinal)]);
+        item.SubItems.AddRange([barcode, row.StatusText, RequestLines(badge.Label)]);
         // The status is always written out; the colour only repeats it.
         item.Tag = new RowLook(Theme.Accent(row.Status), Dimmed: shown.FromEarlierSession)
         {
@@ -2031,7 +2036,7 @@ public sealed class ProductionConsoleView : OperatorView
             }
 
             _warningsLabel.Text = _warnings.Summary;
-            _warningsLabel.ForeColor = _warnings.HasMore || _warnings.LastError is not null ? Theme.Tone(Tone.Bad).Fore : Theme.Ink2;
+            _warningsLabel.ForeColor = _warnings.HasMore || _warnings.Items.Count < _warnings.TotalCount || _warnings.LastError is not null ? Theme.Tone(Tone.Bad).Fore : Theme.Ink2;
             _warningsTab.Text = _warnings.Items.Count == 0 ? "REJECT WARNINGS" : $"REJECT WARNINGS ({_warnings.Items.Count}{(_warnings.HasMore ? "+" : "")})";
             _warningsList.BeginUpdate();
             _warningsList.Items.Clear();
@@ -2053,10 +2058,10 @@ public sealed class ProductionConsoleView : OperatorView
                 var noRead = warning.Reasons.Count == 0; // the Reject Request of a NO_READ has no RED reasons
                 var item = new ListViewItem(
                 [
-                    warning.CreatedAt.UtcDateTime.ToString("MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+                    warning.CreatedAt.UtcDateTime.ToString("MM-dd\nHH:mm:ss", CultureInfo.InvariantCulture),
                     warning.Barcode.Length > 0 ? warning.Barcode : "(empty OCR)",
-                    noRead ? "NO_READ" : string.Join(", ", warning.Reasons.Select(ScanRow.ReasonText)),
-                    label,
+                    noRead ? "NO_READ" : string.Join("\n", warning.Reasons.Select(ScanRow.ReasonText)),
+                    RequestLines(label),
                 ])
                 {
                     Tag = new RowLook(noRead ? Theme.Accent(ScanRowStatus.NoRead) : Theme.Red)
@@ -2213,8 +2218,8 @@ public sealed class ProductionConsoleView : OperatorView
         // Logical size: the window in 96-dpi pixels. 1920 x 1080 at 150 % is about 1280 x 720 of them.
         var wide = Width / k >= 1500;
         _tight = Width / k < 1400 || Height / k < 700;
-        var wantedRight = (int)((wide ? 480 : 420) * k);
-        var right = Math.Min(wantedRight, Math.Max((int)(320 * k), (int)(Width * 0.36f)));
+        var wantedRight = (int)((wide ? 540 : 492) * k);
+        var right = Math.Min(wantedRight, Math.Max((int)(430 * k), (int)(Width * 0.39f)));
         ApplyDensity(k);
         if ((int)_root.ColumnStyles[1].Width != right)
         {
@@ -2565,7 +2570,7 @@ public sealed class ProductionConsoleView : OperatorView
         var active = OrderedAlerts();
         if (active.Count == 0) return;
         string Titles(int n) => string.Join(" · ", active.Take(n).Select(a => a.Title))
-            + (active.Skip(n).Any(IsRejectAlert) ? " · Reject warning" : "")
+            + (!active.Take(n).Any(IsRejectAlert) && active.Skip(n).Any(IsRejectAlert) ? " · Reject warning" : "")
             + (active.Count > n ? $" +{active.Count - n} more" : "");
         var pair = Titles(2);
         _alertSummaryText.Text = TextRenderer.MeasureText(pair, _alertSummaryText.Font).Width <= _alertSummaryText.ClientSize.Width
@@ -2692,6 +2697,9 @@ public sealed class ProductionConsoleView : OperatorView
         _resultBody.Controls.Add(_historyLine);
         _resultBody.Controls.Add(_latestDetails);
         Finish(_resultBody);
+        // Reserve each row even when the dispatch badge or barcode starts hidden.
+        for (int i = 0; i < _resultBody.Controls.Count; i++)
+            _resultBody.SetCellPosition(_resultBody.Controls[i], new TableLayoutPanelCellPosition(0, i));
         _resultBody.Resize += (_, _) => badges.MaximumSize = new Size(Math.Max(1, _resultBody.ClientSize.Width - _resultBody.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth), 0);
         FitWidth(_resultBody, _dispatchText, _resultBarcode, _resultContext, _historyLine);
         _resultBody.Resize += (_, _) => FitLines();
@@ -2874,6 +2882,11 @@ public sealed class ProductionConsoleView : OperatorView
         _resultsInfo.Margin = new Padding(10, 0, 0, 0);
         resultsBar.Controls.Add(_detailsButton);
         resultsBar.Controls.Add(_clearResultsButton);
+        var historyHint = Lbl(9f, Theme.Ink2, body: true);
+        historyHint.Text = "History is kept.";
+        historyHint.Anchor = AnchorStyles.Left;
+        historyHint.Margin = new Padding(8, 0, 0, 0);
+        resultsBar.Controls.Add(historyHint);
         resultsBar.Controls.Add(_resultsInfo);
         _resultsPanel.Controls.Add(_resultsList);
         _resultsPanel.Controls.Add(resultsBar);
@@ -3099,9 +3112,9 @@ public sealed class ProductionConsoleView : OperatorView
             return;
         }
 
-        var w0 = (int)(width * 0.25);
-        var w1 = (int)(width * 0.26);
-        var w2 = (int)(width * 0.22);
+        var w0 = (int)(width * 0.17);
+        var w1 = (int)(width * 0.23);
+        var w2 = (int)(width * 0.28);
         _warningsList.Columns[0].Width = w0;
         _warningsList.Columns[1].Width = w1;
         _warningsList.Columns[2].Width = w2;
@@ -3143,7 +3156,7 @@ public sealed class ProductionConsoleView : OperatorView
                     new DetailLine("Warning", warningText),
                     new DetailLine("Reject state", ScanRow.StateText(warning.State)),
                     new DetailLine("Result", noRead ? "NO_READ (no barcode was read; the product is rejected)" : "RED"),
-                    new DetailLine("RED reasons", noRead ? "" : string.Join(", ", warning.Reasons.Select(ScanRow.ReasonText))),
+                    new DetailLine("RED reasons", noRead ? "" : string.Join("\n", warning.Reasons.Select(ScanRow.ReasonText))),
                 ]),
                 new DetailGroup("Camera", [
                     new DetailLine("Barcode", warning.Barcode.Length == 0 ? "(none)" : warning.Barcode, Mono: true),
@@ -3171,9 +3184,9 @@ public sealed class ProductionConsoleView : OperatorView
             return;
         }
 
-        var w0 = (int)(width * 0.21);
-        var w1 = (int)(width * 0.29);
-        var w2 = (int)(width * 0.19);
+        var w0 = (int)(width * 0.17);
+        var w1 = (int)(width * 0.26);
+        var w2 = (int)(width * 0.25);
         var w3 = Math.Max(40, width - w0 - w1 - w2);
         _resultsList.Columns[0].Width = w0;
         _resultsList.Columns[1].Width = w1;

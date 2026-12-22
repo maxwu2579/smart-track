@@ -21,4 +21,19 @@ public class ConsoleTextTests
     [InlineData("NEW_REASON", "NEW_REASON")]
     public void Reason_preserves_unknown_codes(string code, string expected) =>
         Assert.Equal(expected, ConsoleText.Reason(code));
+
+    [Theory]
+    [InlineData("DISPATCHED", "Request sent")]
+    [InlineData("DISPATCH_FAILED", "Request failed")]
+    [InlineData("OUTCOME_UNCERTAIN", "PLC receipt unknown")]
+    [InlineData("NOT_DISPATCHED", "Request not sent")]
+    [InlineData("SIMULATED", "Simulation only")]
+    [InlineData("UNKNOWN", "")]
+    public void Request_description(string code, string expected) =>
+        Assert.Equal(expected, ConsoleText.Request(code));
+
+    [Fact]
+    public void No_cursor_does_not_prove_all_warnings_loaded() =>
+        Assert.Equal("5 shown · 258 total Count mismatch: 258 total, 5 shown.",
+            ConsoleText.WarningSummary(5, 258, false, null));
 }

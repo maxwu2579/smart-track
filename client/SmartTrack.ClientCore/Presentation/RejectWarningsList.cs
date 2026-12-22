@@ -37,12 +37,10 @@ public sealed class RejectWarningsList(FakeScanApiClient api)
         {
             if (TotalCount is null)
             {
-                return LastError is null ? "Warnings not loaded." : $"Warnings NOT loaded. {LastError}";
+                return LastError is null ? "Warnings not loaded." : $"Refresh failed. Warnings not loaded. {LastError}";
             }
 
-            var text = $"Reject warnings: {TotalCount} total, {_items.Count} loaded.";
-            text += HasMore ? " MORE WARNINGS EXIST - use Load More." : " All loaded.";
-            return LastError is null ? text : $"{text} LAST READ FAILED (showing older data): {LastError}";
+            return ConsoleText.WarningSummary(_items.Count, TotalCount.Value, HasMore, LastError);
         }
     }
 
