@@ -107,8 +107,8 @@ public sealed class HistoryView : OperatorView
         UseDesignScale();
         ResumeLayout(false);
 
-        _resultBox.Items.AddRange(["(any result)", "PASS", "RED", "NO_READ"]);
-        _reasonBox.Items.AddRange(["(any reason)", "DUPLICATE", "LOW_SCORE", "COUNT_TOO_SHORT"]);
+        _resultBox.Items.AddRange(["All results", "PASS", "RED", "NO_READ"]);
+        _reasonBox.Items.AddRange(["All reasons", "DUPLICATE", "LOW_SCORE", "COUNT_TOO_SHORT"]);
         _pageSizeBox.Items.AddRange([.. PageSizes.Select(size => (object)size.ToString(CultureInfo.InvariantCulture))]);
         _resultBox.SelectedIndex = _reasonBox.SelectedIndex = 0;
         // Today in site time, not the computer's local time (a picker starts at local "now" otherwise).
@@ -329,9 +329,9 @@ public sealed class HistoryView : OperatorView
         var factory = _console.Factory;
         _templateBox.Enabled = _export is null && !_templatesLoading;
         _scopeLabel.Text = "";
-        Fill(_batchBox, [new Choice(Guid.Empty, "(any Batch)"), .. _console.Batches.Select(b => new Choice(b.Id, b.Code))],
+        Fill(_batchBox, [new Choice(Guid.Empty, "All batches"), .. _console.Batches.Select(b => new Choice(b.Id, b.Code))],
             (_batchBox.SelectedItem as Choice)?.Id ?? Guid.Empty);
-        Fill(_productBox, [new Choice(Guid.Empty, "(any Product)"), .. _console.Products.Select(p => new Choice(p.Id, $"{p.Code} - {p.Name}"))],
+        Fill(_productBox, [new Choice(Guid.Empty, "All products"), .. _console.Products.Select(p => new Choice(p.Id, $"{p.Code} - {p.Name}"))],
             (_productBox.SelectedItem as Choice)?.Id ?? Guid.Empty);
         if (_batchBox.SelectedIndex < 0)
         {
@@ -364,7 +364,7 @@ public sealed class HistoryView : OperatorView
         _moreButton.Text = _browser.AtRowLimit ? "Row limit reached" : $"Load more (next {_browser.Query?.PageSize ?? HistoryQuery.DefaultPageSize})";
         var applied = _browser.Query;
         // The full list of filters is in the tooltip; the page shows one line.
-        _exportFiltersLabel.Text = applied is null ? "Press Search, then Export." : "Export uses the filters of the last Search.";
+        _exportFiltersLabel.Text = applied is null ? "Press Search, then Export." : "Export uses the last search filters.";
         _tips.SetToolTip(_exportFiltersLabel, HistoryPresentation.ExportFilters(
             applied,
             applied?.BatchId is { } batchId ? _batchBox.Items.OfType<Choice>().FirstOrDefault(c => c.Id == batchId)?.Text : null,
@@ -460,7 +460,7 @@ public sealed class HistoryView : OperatorView
             [
                 new DetailGroup("Result", [
                     new DetailLine("Status", status),
-                    new DetailLine("RED reasons", HistoryPresentation.Reasons(scan.Reasons)),
+                    new DetailLine("Reason", HistoryPresentation.Reasons(scan.Reasons)),
                     new DetailLine("Reject request", HistoryPresentation.RejectStatus(scan.RejectRequestState)),
                 ]),
                 new DetailGroup("Camera", [
@@ -468,7 +468,7 @@ public sealed class HistoryView : OperatorView
                     new DetailLine("Score", $"{scan.CameraScore}   (minimum {scan.ScoreThreshold})"),
                     new DetailLine("Count", $"{scan.CameraCount.ToString(CultureInfo.InvariantCulture)}   (expected "
                                             + $"{scan.ExpectedCameraCount.ToString(CultureInfo.InvariantCulture)})"),
-                    new DetailLine("Camera fields", string.Join("   ", scan.CameraFields.Select(f => $"{f.Name}={f.Value}")), Mono: true),
+                    new DetailLine("Camera data", string.Join("   ", scan.CameraFields.Select(f => $"{f.Name}={f.Value}")), Mono: true),
                     new DetailLine("Field issues", HistoryPresentation.Issues(scan)),
                 ]),
                 new DetailGroup("Product", [
@@ -499,9 +499,16 @@ public sealed class HistoryView : OperatorView
 
     private static ListViewItem Item(HistoryScanView scan)
     {
-        var cells = HistoryPresentation.Cells(scan);
+        var cells = HistoryPresentation.Cells(scan).ToArray();
+        if (scan.RejectRequestState == RejectState.Dispatched)
+            cells[12] = "DISPATCHED\nPhysical rejection unconfirmed.";
         var item = new ListViewItem(cells[0]) { Tag = scan.SourceEventId };
         item.SubItems.AddRange([.. cells.Skip(1)]);
+        if (scan.RejectRequestState == RejectState.Dispatched)
+        {
+            item.UseItemStyleForSubItems = false;
+            item.SubItems[12].ForeColor = Theme.Blue;
+        }
         // The written Result is always there; the colour only repeats it.
         item.BackColor = HistoryPresentation.Colour(scan.Result) switch
         {
@@ -530,7 +537,8 @@ public sealed class HistoryView : OperatorView
     {
         enabled.ForeColor = Theme.Ink3;
         enabled.Font = Theme.Head(8.5f, FontStyle.Bold);
-        enabled.Text = enabled.Text.ToUpperInvariant();
+        enabled.MinimumSize = new Size(0, 44);
+        picker.MinimumSize = new Size(0, 44);
         enabled.Margin = new Padding(0, 0, 0, 4);
         picker.Font = Theme.Body(10.5f);
         picker.Anchor = AnchorStyles.Left | AnchorStyles.Right;
@@ -568,7 +576,7 @@ public sealed class HistoryView : OperatorView
         [
             Pair("Batch", _batchBox, 200), Pair("Product", _productBox, 260), Pair("Result", _resultBox, 160),
             Pair("Reason", _reasonBox, 200), Bound(_fromEnabled, _fromPicker), Bound(_toEnabled, _toPicker),
-            Pair("Barcode (exact)", _barcodeBox, 230), Pair("Page size", _pageSizeBox, 110),
+            Pair("Exact barcode", _barcodeBox, 230), Pair("Page size", _pageSizeBox, 110),
         ]);
         filters.Add(FitRows(fields));
         ((DarkButton)_searchButton).Kind = ButtonKind.Primary;
@@ -593,7 +601,7 @@ public sealed class HistoryView : OperatorView
         _moreButton.Margin = new Padding(0, 0, 0, 4);
         more.Add(_moreButton);
         _list.Dock = DockStyle.Fill;
-        body.Controls.Add(_list);
+        body.Controls.Add(ColumnPages.Wrap(_list, 5, 10, 11, 12, 3, 4));
         body.Controls.Add(more);
         list.SetBody(body);
         var listHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16, 4, 16, 12), BackColor = Theme.Bg, MinimumSize = new Size(0, 160) };

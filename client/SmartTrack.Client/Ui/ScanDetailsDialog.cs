@@ -32,7 +32,7 @@ internal sealed class ScanDetailsDialog : Form
         Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Theme.Ink2, BackColor = Theme.Well,
         Font = Theme.Body(11f), Padding = new Padding(24),
     };
-    private readonly Label _imagePath = new() { Dock = DockStyle.Fill, ForeColor = Theme.Ink3, Font = Theme.Body(8.5f), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+    private readonly Label _imagePath = new() { Dock = DockStyle.Fill, AutoSize = true, UseMnemonic = false, ForeColor = Theme.Ink3, Font = Theme.Body(8.5f), TextAlign = ContentAlignment.MiddleLeft };
     private readonly DarkButton _openImage = new("Open image") { AutoSize = true, Margin = new Padding(8, 0, 0, 0) };
     private readonly DarkButton _openFolder = new("Open folder") { AutoSize = true, Margin = new Padding(8, 0, 0, 0) };
     private readonly ScanDetails _details;
@@ -62,7 +62,7 @@ internal sealed class ScanDetailsDialog : Form
         split.Controls.Add(BuildValues(), 0, 0);
         split.Controls.Add(BuildImage(), 1, 0);
 
-        var copy = new DarkButton("Copy text") { AutoSize = true, Margin = new Padding(8, 0, 0, 0) };
+        var copy = new DarkButton("Copy details") { AutoSize = true, Margin = new Padding(8, 0, 0, 0) };
         copy.Click += (_, _) => CopyText();
         var close = new DarkButton("Close", ButtonKind.Primary) { AutoSize = true, MinimumSize = new Size(140, 0), Margin = new Padding(8, 0, 0, 0), DialogResult = DialogResult.OK };
         var buttons = new FlowLayoutPanel
@@ -148,7 +148,7 @@ internal sealed class ScanDetailsDialog : Form
 
             var title = new Label
             {
-                Text = group.Title.ToUpperInvariant(), AutoSize = true, ForeColor = Theme.Cyan, Font = Theme.Head(10f, FontStyle.Bold),
+                Text = group.Title, AutoSize = true, ForeColor = Theme.Cyan, Font = Theme.Head(10f, FontStyle.Bold),
                 Margin = new Padding(0, table.RowCount == 0 ? 2 : 14, 0, 4),
             };
             table.RowCount++;
@@ -192,7 +192,7 @@ internal sealed class ScanDetailsDialog : Form
         frame.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         frame.Controls.Add(new Label
         {
-            Text = "IMAGE", AutoSize = true, ForeColor = Theme.Cyan, Font = Theme.Head(10f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 6),
+            Text = "Image", AutoSize = true, ForeColor = Theme.Cyan, Font = Theme.Head(10f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 6),
         }, 0, 0);
         var holder = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Well, Margin = new Padding(0) };
         holder.Controls.Add(_picture);
@@ -204,6 +204,8 @@ internal sealed class ScanDetailsDialog : Form
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bar.Controls.Add(_imagePath, 0, 0);
+        bar.Resize += (_, _) => _imagePath.MaximumSize = new Size(Math.Max(40, bar.ClientSize.Width
+            - _openImage.Width - _openFolder.Width - _openImage.Margin.Horizontal - _openFolder.Margin.Horizontal - 10), 0);
         bar.Controls.Add(_openImage, 1, 0);
         bar.Controls.Add(_openFolder, 2, 0);
         _openImage.Click += (_, _) => Open(_imageFile);
@@ -316,7 +318,7 @@ internal sealed class ScanDetailsDialog : Form
         foreach (var group in _details.Groups)
         {
             lines.Add("");
-            lines.Add(group.Title.ToUpperInvariant());
+            lines.Add(group.Title);
             lines.AddRange(group.Lines.Where(line => line.Value.Length > 0).Select(line => $"  {line.Label}: {line.Value}"));
         }
 

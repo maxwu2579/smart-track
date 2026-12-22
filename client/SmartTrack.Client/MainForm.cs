@@ -76,13 +76,13 @@ public partial class MainForm : Form
     private readonly Label _notice = new() { Dock = DockStyle.Top, AutoSize = true, Visible = false, Font = Theme.Body(9.5f, FontStyle.Bold), Padding = new Padding(14, 6, 14, 6) };
     private readonly Panel _content = new() { Dock = DockStyle.Fill, BackColor = Theme.Bg };
     private readonly TableLayoutPanel _rail = new() { Dock = DockStyle.Bottom, ColumnCount = 10, RowCount = 1, BackColor = Theme.Top, Height = 54, Padding = new Padding(0) };
-    private readonly RailItem _backendItem = new("BACKEND");
-    private readonly DarkButton _checkButton = new("Check backend", ButtonKind.Neutral, 8.5f) { AutoSize = true, Margin = new Padding(2, 5, 6, 5) };
-    private readonly RailItem _cameraItem = new("CAMERA");
+    private readonly RailItem _backendItem = new("Server");
+    private readonly DarkButton _checkButton = new("Test server connection", ButtonKind.Neutral, 8.5f) { AutoSize = true, Margin = new Padding(2, 5, 6, 5) };
+    private readonly RailItem _cameraItem = new("Camera");
     private readonly RailItem _rejectItem = new("PLC");
-    private readonly RailItem _historyItem = new("HISTORY");
-    private readonly RailItem _logItem = new("LOG");
-    private readonly RailItem _faultItem = new("LAST FAULT");
+    private readonly RailItem _historyItem = new("History");
+    private readonly RailItem _logItem = new("Log");
+    private readonly RailItem _faultItem = new("Last fault");
     private readonly DarkButton _benchButton = new("TEST BENCH", ButtonKind.Bench, 9.5f) { AutoSize = true, Margin = new Padding(0), Dock = DockStyle.Fill };
     private readonly ContextMenuStrip _factoryMenu = new() { Renderer = new ToolStripProfessionalRenderer(new DarkMenuColours()), ShowImageMargin = false, ShowCheckMargin = true };
     private readonly ToolTip _tips = new() { InitialDelay = 300 };
@@ -170,7 +170,7 @@ public partial class MainForm : Form
             machinePage = new DeferredPage<MachineView>(machineView.Create);
             AddPage("machine", "MACHINE", machinePage);
         }
-        AddPage("profiles", "PROFILES", _profilesPage);
+        AddPage("profiles", "PRODUCTS", _profilesPage);
         AddPage("batches", "BATCHES", new DeferredPage<BatchesView>(batchesView.Create,
             batches => batches.OpenConsoleRequested += (_, _) => ShowPage("console")));
         AddPage("history", "HISTORY", historyView);
@@ -646,10 +646,10 @@ public partial class MainForm : Form
         }
 
         _clock.Font = Theme.Head(compact ? 12f : 15f, FontStyle.Bold);
-        _cameraItem.Caption = "CAMERA";
+        _cameraItem.Caption = "Camera";
         _rejectItem.Caption = "PLC";
-        _logItem.Caption = "LOG";
-        _faultItem.Caption = "LAST FAULT";
+        _logItem.Caption = "Log";
+        _faultItem.Caption = "Last fault";
         ShowModes(compact);
         LayoutNav();
         LayoutRail();
@@ -939,7 +939,7 @@ public partial class MainForm : Form
         var status = BackendStatus.Describe(_link, _time.GetUtcNow());
         var (value, tone) = status.Kind switch
         {
-            BackendStatusKind.Reachable => ("Reachable", Tone.Good),
+            BackendStatusKind.Reachable => ("Online", Tone.Good),
             BackendStatusKind.NotReachable => ("NOT REACHABLE", Tone.Bad),
             _ => ("Unknown", Tone.Warn),
         };

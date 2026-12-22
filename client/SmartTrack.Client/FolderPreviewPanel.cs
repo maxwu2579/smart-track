@@ -309,7 +309,7 @@ internal sealed class FolderPreviewPanel : UserControl
             {
                 _revision++;
                 QueueDecode(new DecodeJob(image, _revision,
-                    $"Latest image {image.ReceivedAt:HH:mm:ss} \u00b7 not linked to a scan result"));
+                    $"Latest camera image {image.ReceivedAt:HH:mm:ss} \u00b7 not linked to a scan result"));
             }
         }
     }
@@ -459,6 +459,7 @@ internal sealed class FolderPreviewPanel : UserControl
             }
 
             var statusText = _sourceStatus.Length == 0 ? _message : _message + " \u00b7 " + _sourceStatus;
+            statusText = statusText.Replace("Waiting for a scan result", "Waiting for a scan");
             _status.Text = statusText;
             var hasImage = _picture.Image is not null;
             _picture.Visible = hasImage;

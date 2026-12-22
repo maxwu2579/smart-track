@@ -122,7 +122,7 @@ public class BackendIntegrationTests(BackendProcess backend, ITestOutputHelper o
         Assert.Equal(5, counts["reject_requests"]); // with the NO_READ's
         Assert.Equal(4, counts["global_barcodes"]);
         await station.Warnings.RefreshAsync(CancellationToken.None);
-        Assert.Equal("Reject warnings: 0 total, 0 loaded. All loaded.", station.Warnings.Summary);
+        Assert.Equal("0 shown · 0 total", station.Warnings.Summary);
     }
 
     [PostgresFact]
@@ -250,7 +250,7 @@ public class BackendIntegrationTests(BackendProcess backend, ITestOutputHelper o
         Assert.Equal(
             [eventId, sameBarcode.Outcome.Observation.SourceEventId],
             station.Plc.Calls.Select(call => call.SourceEventId));
-        Assert.Equal("Reject warnings: 0 total, 0 loaded. All loaded.", station.Warnings.Summary);
+        Assert.Equal("0 shown · 0 total", station.Warnings.Summary);
         Assert.Equal(4, counts["event_receipts"]);
         Assert.Equal(4, counts["scan_decisions"]);
         Assert.Equal(3, counts["reject_requests"]); // with the NO_READ's
@@ -460,7 +460,7 @@ public class BackendIntegrationTests(BackendProcess backend, ITestOutputHelper o
         Assert.Equal(context.BatchId, Assert.Single(batches.Value!.Items).Id);
         Assert.Equal(0, restarted.Plc.InvocationCount);
         Assert.Equal(0, crashed.Plc.InvocationCount);
-        Assert.Equal("Reject warnings: 3 total, 3 loaded. All loaded.", restarted.Warnings.Summary);
+        Assert.Equal("3 shown · 3 total", restarted.Warnings.Summary);
         Assert.All(replays, replay =>
         {
             Assert.Equal(ScanStatus.Red, replay.Status);
@@ -493,13 +493,13 @@ public class BackendIntegrationTests(BackendProcess backend, ITestOutputHelper o
         await station.Warnings.RefreshAsync(CancellationToken.None);
 
         Assert.All(submitted, result => Assert.True(result.IsConfirmed));
-        Assert.Equal("Reject warnings: 120 total, 50 loaded. MORE WARNINGS EXIST - use Load More.", first);
-        Assert.Equal("Reject warnings: 120 total, 100 loaded. MORE WARNINGS EXIST - use Load More.", second);
+        Assert.Equal("50 shown · 120 total More available: tap Load more.", first);
+        Assert.Equal("100 shown · 120 total More available: tap Load more.", second);
         Assert.Equal(120, items.Count);
         Assert.Equal(120, items.Select(item => item.SourceEventId).Distinct().Count());
         Assert.Equal(items.OrderByDescending(item => item.CreatedAt).Select(item => item.CreatedAt), items.Select(item => item.CreatedAt));
         Assert.All(items, item => Assert.Equal((RejectState.Pending, RejectWarning.NotDispatched), (item.State, item.Warning)));
-        Assert.Equal("Reject warnings: 120 total, 50 loaded. MORE WARNINGS EXIST - use Load More.", station.Warnings.Summary);
+        Assert.Equal("50 shown · 120 total More available: tap Load more.", station.Warnings.Summary);
         // Reading changed nothing and dispatched nothing.
         Assert.Equal(0, station.Plc.InvocationCount);
         Assert.Equal(before, await backend.CountsAsync());
@@ -530,7 +530,7 @@ public class UnreachableBackendTests
         Assert.Equal("UNCONFIRMED", row.StatusText);
         Assert.False(station.Link.IsReachable);
         Assert.Equal("Backend is not reachable.", station.Link.LastFault!.Value.Message);
-        Assert.Equal("Warnings NOT loaded. Backend is not reachable.", station.Warnings.Summary);
+        Assert.Equal("Refresh failed. Warnings not loaded. Backend is not reachable.", station.Warnings.Summary);
         Assert.Equal(0, station.Plc.InvocationCount);
     }
 }

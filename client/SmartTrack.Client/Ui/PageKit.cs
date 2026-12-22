@@ -98,7 +98,7 @@ internal static class PageKit
     }
 
     /// <summary>A caption above its input (R2.1 "field").</summary>
-    public static TableLayoutPanel Field(string caption, Control input)
+    public static TableLayoutPanel Field(string caption, Control input, string? hint = null)
     {
         var field = new TableLayoutPanel
         {
@@ -114,6 +114,13 @@ internal static class PageKit
         input.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         input.Margin = new Padding(0);
         field.Controls.Add(input is TextBox box ? new InputFrame(box) : input, 0, 1);
+        if (hint is not null)
+        {
+            field.RowCount++;
+            field.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            field.Controls.Add(Note(hint), 0, 2);
+            field.Resize += (_, _) => WrapLabels(field);
+        }
         return field;
     }
 
@@ -155,7 +162,7 @@ internal static class PageKit
 
     public static Label Caption(string text) => new()
     {
-        AutoSize = true, Text = text.ToUpperInvariant(), Font = Theme.Head(8.5f, FontStyle.Bold), ForeColor = Theme.Ink3,
+        AutoSize = true, Text = text, Font = Theme.Head(8.5f, FontStyle.Bold), ForeColor = Theme.Ink3,
         Margin = new Padding(0, 0, 0, 4),
     };
 
@@ -249,13 +256,26 @@ internal static class PageKit
 
             var fore = item.ForeColor.ToArgb() == SystemColors.WindowText.ToArgb() ? Theme.Ink : item.ForeColor;
             var text = Rectangle.FromLTRB(e.Bounds.Left + 6, e.Bounds.Top, e.Bounds.Right - 4, e.Bounds.Bottom);
-            TextRenderer.DrawText(e.Graphics, cell.Text, list.Font, text, fore,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+            if (list.Tag is ColumnPages)
+            {
+                if (text.Width <= 0) return;
+                if (!item.UseItemStyleForSubItems && !cell.ForeColor.IsEmpty) fore = cell.ForeColor;
+                var flags = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+                int height = TextRenderer.MeasureText(e.Graphics, cell.Text, list.Font, text.Size, flags).Height;
+                text.Y += Math.Max(0, (text.Height - height) / 2);
+                text.Height = Math.Min(text.Height, height);
+                TextRenderer.DrawText(e.Graphics, cell.Text, list.Font, text, fore, flags);
+            }
+            else
+            {
+                TextRenderer.DrawText(e.Graphics, cell.Text, list.Font, text, fore,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+            }
             using var line = new Pen(Theme.Line2);
             e.Graphics.DrawLine(line, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
         };
         // Row height matches DarkList.RowHeight() for consistent touch usability across all lists.
-        static int RowHeight(ListView target) => Math.Max(24, (int)(target.Font.Height * 2.1));
+        static int RowHeight(ListView target) => Math.Min(256, Theme.Touch(target, 44));
         var rowHeightImages = new ImageList { ImageSize = new Size(1, RowHeight(list)) };
         list.SmallImageList = rowHeightImages;
         list.FontChanged += (_, _) =>
@@ -283,6 +303,11 @@ internal static class PageKit
 
     public static void FillLastColumn(ListView list)
     {
+        if (list.Tag is ColumnPages pages)
+        {
+            pages.Fit();
+            return;
+        }
         if (list.Columns.Count > 0 && list.IsHandleCreated)
         {
             list.Columns[^1].Width = -2;   // LVSCW_AUTOSIZE_USEHEADER: the last column takes the remaining width
@@ -417,7 +442,7 @@ internal sealed class Section : TableLayoutPanel
         ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         _title = new Label
         {
-            AutoSize = true, Text = title.ToUpperInvariant(), Font = Theme.Head(9.5f, FontStyle.Bold), ForeColor = Theme.Ink2,
+            AutoSize = true, Text = title, Font = Theme.Head(9.5f, FontStyle.Bold), ForeColor = Theme.Ink2,
             Margin = new Padding(0, 0, 0, 8), UseMnemonic = false,
         };
         Add(_title);
@@ -425,7 +450,7 @@ internal sealed class Section : TableLayoutPanel
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public string Title { get => _title.Text; set => _title.Text = value.ToUpperInvariant(); }
+    public string Title { get => _title.Text; set => _title.Text = value; }
 
     public T Add<T>(T control) where T : Control
     {
@@ -759,7 +784,9 @@ internal sealed class PageColumn : TableLayoutPanel
         var wanted = Math.Max(sections + Padding.Vertical, ClientSize.Height);
         var tooTall = DisplayRectangle.Height > wanted + PageKit.Px(this, 24);
         // Laid out before its vertical scroll bar appeared, the sections stay that much too wide: a horizontal bar.
-        var tooWide = DisplayRectangle.Width > ClientSize.Width;
+        // DisplayRectangle excludes the table padding. One extra pixel after scaling can still
+        // give WinForms a horizontal scroll bar even when the reported content width fits.
+        var tooWide = HorizontalScroll.Visible || DisplayRectangle.Width + Padding.Horizontal > ClientSize.Width;
         if (!tooTall && !tooWide)
         {
             return;
@@ -789,7 +816,7 @@ internal sealed class PageColumn : TableLayoutPanel
 
             // Laid out without its vertical scroll bar, the sections came out that much too wide and a horizontal bar
             // appeared; a changed minimum scroll size makes the column fit them to the width beside the bar.
-            for (var round = 0; round < 4 && DisplayRectangle.Width > ClientSize.Width; round++)
+            for (var round = 0; round < 4 && (HorizontalScroll.Visible || DisplayRectangle.Width + Padding.Horizontal > ClientSize.Width); round++)
             {
                 AutoScrollMinSize = new Size(0, AutoScrollMinSize.Height == 1 ? 2 : 1);
                 PerformLayout();

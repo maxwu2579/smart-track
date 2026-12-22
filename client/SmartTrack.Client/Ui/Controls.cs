@@ -295,7 +295,7 @@ internal sealed class DarkCombo : ComboBox
     }
 
     // Touch-sized: 44 logical px outer height (ComboBox adds 6 px chrome around ItemHeight) and about two text lines high.
-    private int RowHeight() => Math.Max(Theme.Touch(this, 38), (int)(Font.Height * 2.2));
+    private int RowHeight() => Math.Max(Theme.Touch(this, 44), (int)(Font.Height * 2.2));
 }
 
 /// <summary>A titled panel: a header line (title left, note right) above its content.</summary>
@@ -312,7 +312,7 @@ internal sealed class Card : Panel
         Padding = new Padding(1);
         _title = new Label
         {
-            Text = title.ToUpperInvariant(), AutoSize = true, Font = Theme.Head(9.5f, FontStyle.Bold), ForeColor = Theme.Ink2,
+            Text = title, AutoSize = true, Font = Theme.Head(9.5f, FontStyle.Bold), ForeColor = Theme.Ink2,
             Margin = new Padding(0), Anchor = AnchorStyles.Left,
         };
         // One line, cut with an ellipsis when narrow (never wrapped letter by letter).
@@ -341,7 +341,7 @@ internal sealed class Card : Panel
     public TableLayoutPanel Header { get; }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public string Title { get => _title.Text; set => _title.Text = value.ToUpperInvariant(); }
+    public string Title { get => _title.Text; set => _title.Text = value; }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string Note { get => _note.Text; set => _note.Text = value; }
@@ -638,8 +638,11 @@ internal sealed class PreviewPlaceholder : Control
 /// </summary>
 internal sealed class DarkList : ListView
 {
-    public DarkList()
+    private readonly int _lines;
+
+    public DarkList(int lines = 1)
     {
+        _lines = lines;
         View = View.Details;
         OwnerDraw = true;
         FullRowSelect = true;
@@ -688,7 +691,7 @@ internal sealed class DarkList : ListView
             e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
         }
 
-        TextRenderer.DrawText(e.Graphics, e.Header?.Text?.ToUpperInvariant() ?? "", Theme.Head(8.5f, FontStyle.Bold),
+        TextRenderer.DrawText(e.Graphics, e.Header?.Text ?? "", Theme.Head(8.5f, FontStyle.Bold),
             Rectangle.FromLTRB(e.Bounds.Left + 8, e.Bounds.Top, e.Bounds.Right - 4, e.Bounds.Bottom), Theme.Ink3,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }
@@ -728,6 +731,29 @@ internal sealed class DarkList : ListView
 
         var text = e.SubItem.Text ?? "";
         var bounds = Rectangle.FromLTRB(left, e.Bounds.Top, e.Bounds.Right - 4, e.Bounds.Bottom);
+        if (bounds.Width <= 6 || bounds.Height <= 8) return;
+        if (_lines > 1)
+        {
+            if (look?.Badges is { } chips && chips.TryGetValue(e.ColumnIndex, out var colors) && text.Length > 0)
+            {
+                var rect = Rectangle.Inflate(bounds, -1, -3);
+                if (!text.Contains('\n'))
+                {
+                    int height = Math.Min(rect.Height, Theme.Touch(this, 26));
+                    rect = new Rectangle(rect.Left, rect.Top + (rect.Height - height) / 2, rect.Width, height);
+                }
+                using var fill = new SolidBrush(colors.Back);
+                using var border = new Pen(colors.Border);
+                g.FillRectangle(fill, rect);
+                g.DrawRectangle(border, rect);
+                DrawLines(g, Rectangle.Inflate(rect, -2, -1), text, colors.Fore, true);
+            }
+            else
+            {
+                DrawLines(g, bounds, text, look?.Colours?.GetValueOrDefault(e.ColumnIndex, Theme.Ink) ?? Theme.Ink, false);
+            }
+            return;
+        }
         if (look?.Badges is { } badges && badges.TryGetValue(e.ColumnIndex, out var badge) && text.Length > 0)
         {
             var font = Theme.Head(8.5f, FontStyle.Bold);
@@ -754,7 +780,38 @@ internal sealed class DarkList : ListView
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
     }
 
-    private int RowHeight() => Math.Max(24, (int)(Font.Height * 2.1));
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        if (SmallImageList is { } images) images.ImageSize = new Size(1, RowHeight());
+    }
+
+    // Native ListView uses an image list to size rows (maximum 256 device pixels).
+    private int RowHeight() => Math.Min(256, Theme.Touch(this, Math.Max(44, 18 * _lines + 6)));
+
+    private static void DrawLines(Graphics g, Rectangle bounds, string text, Color color, bool bold)
+    {
+        var lines = text.Split('\n');
+        var flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter
+            | TextFormatFlags.NoPadding | TextFormatFlags.HorizontalCenter;
+        var lineHeight = bounds.Height / lines.Length;
+        var style = bold ? FontStyle.Bold : FontStyle.Regular;
+        var height = Math.Min(lineHeight, (int)Math.Ceiling(18 * g.DpiY / 96 * Control.DefaultFont.SizeInPoints / 9));
+        var y = bounds.Top + (bounds.Height - height * lines.Length) / 2;
+        foreach (var line in lines)
+        {
+            var face = Theme.Head(9f, style);
+            for (var size = 8.5f; size >= 6f; size -= .5f)
+            {
+                var measured = TextRenderer.MeasureText(g, line, face, Size.Empty, flags);
+                if (measured.Width <= bounds.Width && measured.Height <= height) break;
+                face = Theme.Head(size, style);
+            }
+            var ink = line is "SIMULATED" or "Simulation only" ? Theme.FakeYellow : color;
+            TextRenderer.DrawText(g, line, face, new Rectangle(bounds.Left, y, bounds.Width, height), ink, flags);
+            y += height;
+        }
+    }
 }
 
 /// <summary>How one row of a <see cref="DarkList"/> is drawn.</summary>

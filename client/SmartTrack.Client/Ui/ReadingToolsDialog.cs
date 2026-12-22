@@ -16,18 +16,23 @@ internal sealed class ReadingToolsDialog : Form
     private readonly string _previewFolder;
     private readonly Action<IReadOnlyList<string>> _saved;
     private readonly ReadingToolsCanvas _canvas = new() { Dock = DockStyle.Fill };
-    private readonly DarkList _list = new() { Dock = DockStyle.Fill };
+    private readonly Label _toolCount = Heading("");
+    private readonly Label _trialDetails = Note("");
+    private readonly Control _codeField;
+    private readonly Control _textField;
+    private readonly Control _customField;
+    private readonly DarkList _list = new(3) { Dock = DockStyle.Fill };
     private readonly TextBox _name = Input();
     private readonly DarkCombo _kind = new() { Dock = DockStyle.Fill, Font = Theme.Body(10.5f) };
     private readonly DarkCombo _codeType = new() { Dock = DockStyle.Fill, Font = Theme.Body(10.5f) };
     private readonly DarkCombo _chars = new() { Dock = DockStyle.Fill, Font = Theme.Body(10.5f) };
     private readonly TextBox _custom = Input();
     private readonly TextBox _pattern = Input(mono: true);
-    private readonly CheckBox _dotPrint = Check("Dot printed text (ink jet)");
-    private readonly CheckBox _required = Check("Required: not read fails the check");
-    private readonly CheckBox _barcode = Check("This tool's value is the barcode");
-    private readonly DarkButton _remove = new("Remove tool", ButtonKind.Warn) { AutoSize = true };
-    private readonly DarkButton _try = new("Try on this picture", ButtonKind.Neutral) { AutoSize = true };
+    private readonly CheckBox _dotPrint = Check("Join inkjet dots");
+    private readonly CheckBox _required = Check("Required");
+    private readonly CheckBox _barcode = Check("Use as barcode");
+    private readonly DarkButton _remove = new("Remove area", ButtonKind.Warn) { AutoSize = true };
+    private readonly DarkButton _try = new("Test image", ButtonKind.Neutral) { AutoSize = true };
     private readonly Label _status = new()
     {
         AutoSize = true, ForeColor = Theme.Ink2, Font = Theme.Body(10f), Margin = new Padding(0, 8, 0, 0), UseMnemonic = false,
@@ -63,10 +68,10 @@ internal sealed class ReadingToolsDialog : Form
         MinimumSize = new Size(960, 600);
 
         // Left: the picture with the boxes, and the picture buttons under it.
-        var latest = new DarkButton("Latest camera picture", ButtonKind.Neutral) { AutoSize = true };
-        var open = new DarkButton("Open picture...", ButtonKind.Neutral) { AutoSize = true };
-        var addCode = new DarkButton("+ Code tool", ButtonKind.Primary) { AutoSize = true };
-        var addText = new DarkButton("+ Text tool", ButtonKind.Primary) { AutoSize = true };
+        var latest = new DarkButton("Use camera image", ButtonKind.Neutral) { AutoSize = true };
+        var open = new DarkButton("Open image...", ButtonKind.Neutral) { AutoSize = true };
+        var addCode = new DarkButton("+ Code area", ButtonKind.Primary) { AutoSize = true };
+        var addText = new DarkButton("+ Text area", ButtonKind.Primary) { AutoSize = true };
         latest.Click += (_, _) => OpenLatest();
         open.Click += (_, _) => OpenPicture();
         addCode.Click += (_, _) => StartDrawing(ReadingToolKind.Code);
@@ -80,7 +85,10 @@ internal sealed class ReadingToolsDialog : Form
         left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         left.Controls.Add(_canvas, 0, 0);
         left.Controls.Add(pictureButtons, 0, 1);
-        left.Controls.Add(_status, 0, 2);
+        _status.Dock = DockStyle.Top;
+        _status.Padding = new Padding(18, 8, 18, 4);
+        _status.ForeColor = Theme.InfoText;
+        Resize += (_, _) => _status.MaximumSize = new Size(Math.Max(1, ClientSize.Width), 0);
 
         // Right: the tools and the selected tool's settings.
         _list.Columns.Add("Tool", 110);
@@ -103,12 +111,22 @@ internal sealed class ReadingToolsDialog : Form
             form.Controls.Add(control, 0, form.RowCount++);
         }
 
-        Add(Heading("SELECTED TOOL"));
-        Add(PageKit.Pair(PageKit.Field("Name (the field recorded)", _name), PageKit.Field("Kind", _kind)));
-        Add(PageKit.Pair(PageKit.Field("Code type", _codeType), PageKit.Field("Text characters", _chars)));
-        Add(PageKit.Pair(PageKit.Field("Pattern (blank = any)", _pattern), PageKit.Field("Custom characters", _custom)));
+        Add(_trialDetails);
+        _trialDetails.ForeColor = Theme.BadText;
+        form.Resize += (_, _) => _trialDetails.MaximumSize = new Size(Math.Max(1, form.ClientSize.Width - 8), 0);
+        Add(Heading("Tool settings"));
+        Add(PageKit.Pair(PageKit.Field("Field name", _name), PageKit.Field("Type", _kind)));
+        _codeField = PageKit.Field("Code type", _codeType);
+        _textField = PageKit.Field("Allowed characters", _chars);
+        _customField = PageKit.Field("Custom characters", _custom);
+        Add(_codeField);
+        Add(_textField);
+        Add(_customField);
+        Add(PageKit.Field("Pattern", _pattern));
+        Add(Note("Blank = any"));
         Add(_dotPrint);
         Add(_required);
+        Add(Note("Check fails if this area cannot be read."));
         Add(_barcode);
         Add(PageKit.Buttons(_remove));
         Add(Note("Pattern: # a digit, @ a letter, * any one character; e.g. #################### (20 digits) or THA#######. "
@@ -122,7 +140,7 @@ internal sealed class ReadingToolsDialog : Form
         right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         right.RowStyles.Add(new RowStyle(SizeType.Percent, 38));
         right.RowStyles.Add(new RowStyle(SizeType.Percent, 62));
-        right.Controls.Add(Heading($"TOOLS (UP TO {ReadingToolSet.MaxTools})"), 0, 0);
+        right.Controls.Add(_toolCount, 0, 0);
         right.Controls.Add(_list, 0, 1);
         right.Controls.Add(settingsPanel, 0, 2);
 
@@ -145,12 +163,13 @@ internal sealed class ReadingToolsDialog : Form
         bar.Controls.Add(save, 1, 0);
         bar.Controls.Add(cancel, 2, 0);
         Controls.Add(split);
+        Controls.Add(_status);
         Controls.Add(bar);
         CancelButton = cancel;
 
         _canvas.SelectionChanged += (_, _) => ShowSelected();
         _canvas.ToolsChanged += (_, _) => { ShowList(); ShowSelected(); };
-        _canvas.Drawn += (_, _) => _status.Text = "Drag a box to move it, a corner to resize it.";
+        _canvas.Drawn += (_, _) => _status.Text = "Drag to move. Use the corners to resize.";
         _list.SelectedIndexChanged += (_, _) =>
         {
             if (!_showing && _list.SelectedIndices.Count == 1)
@@ -188,11 +207,11 @@ internal sealed class ReadingToolsDialog : Form
 
         if (File.Exists(store.PicturePath) && ShowPicture(store.PicturePath, keepBoxes: true))
         {
-            _status.Text = "The picture the tools were drawn on. Add a code or text tool, or choose a tool to change it.";
+            _status.Text = "The picture the tools were drawn on. Add a code or text area, or choose a tool to change it.";
         }
         else if (!OpenLatest())
         {
-            _status.Text = "Open a picture of the label (Latest camera picture, or Open picture...).";
+            _status.Text = "Open an image or use the latest camera image.";
         }
 
         ShowList();
@@ -289,7 +308,7 @@ internal sealed class ReadingToolsDialog : Form
         _canvas.Results.Clear();
         _canvas.Invalidate();
         _picturePath = path;
-        _status.Text = $"{Path.GetFileName(path)} · {picture.Width} x {picture.Height}. Add a code or text tool, or choose a tool to change it.";
+        _status.Text = $"{Path.GetFileName(path)} · {picture.Width} x {picture.Height}. Add a code or text area, or choose a tool to change it.";
         ShowList();
         return true;
     }
@@ -298,7 +317,7 @@ internal sealed class ReadingToolsDialog : Form
     {
         if (_canvas.Picture is null)
         {
-            _status.Text = "Open a picture of the label first.";
+            _status.Text = "Open an image or use the latest camera image.";
             return;
         }
 
@@ -309,7 +328,8 @@ internal sealed class ReadingToolsDialog : Form
         }
 
         _canvas.StartDrawing(kind, NewName(kind));
-        _status.Text = $"Drag a box around the {(kind == ReadingToolKind.Code ? "code" : "text")} on the picture.";
+        _status.Text = kind == ReadingToolKind.Code
+            ? "Drag a box around the barcode." : "Drag a box around the printed text.";
     }
 
     private string NewName(ReadingToolKind kind)
@@ -339,17 +359,34 @@ internal sealed class ReadingToolsDialog : Form
         ShowEnabled();
     }
 
+    internal static string Failure(ReadingTool tool, ReadingToolTrial trial) => trial.Problem switch
+    {
+        "format" => $"Format mismatch\nExpected: {tool.Pattern}\nRead: {(trial.Value.Length == 0 ? "nothing" : trial.Value)}",
+        "not read" => tool.Kind == ReadingToolKind.Text ? "Text not read" : "Code not read",
+        "bad characters" => "Characters not allowed",
+        var problem when problem.StartsWith("grade ", StringComparison.Ordinal) => $"Grade {problem[6..]} below minimum",
+        _ => trial.Problem,
+    };
+
     private void ShowList()
     {
         _showing = true;
+        _toolCount.Text = $"Reading tools ({_canvas.Tools.Count}/{ReadingToolSet.MaxTools})";
+        var failures = new List<string>();
         _list.BeginUpdate();
         _list.Items.Clear();
         foreach (var tool in _canvas.Tools)
         {
-            var result = _canvas.Results.TryGetValue(tool.Name, out var r)
-                ? (r.Passed ? "✓ " : "✗ ") + (r.Value.Length > 0 ? r.Value : r.Problem) : "";
-            _list.Items.Add(new ListViewItem([tool.Barcode ? tool.Name + " ★" : tool.Name, tool.WhatText, tool.Pattern, result]));
+            var result = "";
+            if (_canvas.Results.TryGetValue(tool.Name, out var trial))
+            {
+                result = trial.Passed ? "✓ " + trial.Value : Failure(tool, trial);
+                if (!trial.Passed) failures.Add($"{tool.Name} · {result}");
+            }
+            _list.Items.Add(new ListViewItem([tool.Barcode ? tool.Name + " ·\nPrimary barcode" : tool.Name, tool.WhatText, tool.Pattern, result]));
         }
+        _trialDetails.Text = string.Join(Environment.NewLine, failures);
+        _trialDetails.Visible = failures.Count > 0;
 
         if (_canvas.Selected is { } index && index < _list.Items.Count)
         {
@@ -393,12 +430,17 @@ internal sealed class ReadingToolsDialog : Form
             control.Enabled = tool is not null;
         }
 
+        _codeField.Visible = tool?.Kind == ReadingToolKind.Code;
+        _textField.Visible = _dotPrint.Visible = tool?.Kind == ReadingToolKind.Text;
+        _customField.Visible = tool is { Kind: ReadingToolKind.Text, Chars: "custom" };
+        if (tool is not null && _canvas.Picture is not null)
+            _status.Text = "Drag to move. Use the corners to resize.";
         _codeType.Enabled = tool?.Kind == ReadingToolKind.Code;
         _chars.Enabled = _dotPrint.Enabled = tool?.Kind == ReadingToolKind.Text;
         _custom.Enabled = tool is { Kind: ReadingToolKind.Text, Chars: "custom" };
     }
 
-    /// <summary>The columns share the list's width (24% / 24% / 22% / the rest), so no sideways scroll bar.</summary>
+    /// <summary>The columns share the list's width (26% / 20% / 18% / the rest), so no sideways scroll bar.</summary>
     private void FitColumns()
     {
         var width = _list.ClientSize.Width - 2;
@@ -407,9 +449,9 @@ internal sealed class ReadingToolsDialog : Form
             return;
         }
 
-        _list.Columns[0].Width = width * 24 / 100;
-        _list.Columns[1].Width = width * 24 / 100;
-        _list.Columns[2].Width = width * 22 / 100;
+        _list.Columns[0].Width = width * 26 / 100;
+        _list.Columns[1].Width = width * 20 / 100;
+        _list.Columns[2].Width = width * 18 / 100;
         _list.Columns[3].Width = width - _list.Columns[0].Width - _list.Columns[1].Width - _list.Columns[2].Width;
     }
 
@@ -421,7 +463,7 @@ internal sealed class ReadingToolsDialog : Form
         _error.Text = "";
         if (Current() is not { } set || _picturePath is null)
         {
-            _status.Text = "Open a picture of the label first.";
+            _status.Text = "Open an image or use the latest camera image.";
             return;
         }
 
@@ -460,7 +502,8 @@ internal sealed class ReadingToolsDialog : Form
                     _canvas.Results[tool.Name] = tool;
                 }
 
-                _status.Text = $"{(trial.Check == "OK" ? "PASS" : trial.Check)} · {trial.Milliseconds:0} ms (on this PC; the line reads the same way).";
+                var summary = trial.Check == "OK" ? "PASS" : trial.Check;
+                _status.Text = $"Image test only. {summary} · {trial.Milliseconds:0} ms";
             }
 
             _canvas.Invalidate();
@@ -483,7 +526,7 @@ internal sealed class ReadingToolsDialog : Form
         _error.Text = "";
         if (Current() is not { } set)
         {
-            _error.Text = "Open a picture of the label first.";
+            _error.Text = "Open an image or use the latest camera image.";
             return;
         }
 
@@ -563,14 +606,14 @@ internal sealed class ReadingToolsDialog : Form
 
     private static CheckBox Check(string text) => new()
     {
-        AutoSize = true, Text = text, ForeColor = Theme.Ink, Font = Theme.Body(10f), Margin = new Padding(0, 4, 0, 2), UseMnemonic = false,
+        AutoSize = true, MinimumSize = new Size(0, 44), Text = text, ForeColor = Theme.Ink, Font = Theme.Body(10f), Margin = new Padding(0, 4, 0, 2), UseMnemonic = false,
     };
 }
 
 /// <summary>The picture with the tools' boxes: draws, moves and resizes them with the mouse or a finger.</summary>
 internal sealed class ReadingToolsCanvas : Control
 {
-    private const int HandleReach = 10;
+    private const int HandleReach = 22;
     private (ReadingToolKind Kind, string Name)? _drawing;
     private Point? _start;
     private Rectangle _startBox;
@@ -693,10 +736,14 @@ internal sealed class ReadingToolsCanvas : Control
         var reach = PageKit.Px(this, HandleReach);
         if (Selected is { } current)
         {
-            var corners = Corners(ToScreen(Tools[current]));
-            for (var c = 0; c < 4; c++)
+            var box = ToScreen(Tools[current]);
+            var corners = Corners(box);
+            // Preserve a move target in the centre even when the four touch targets overlap.
+            var centre = new Point(box.Left + box.Width / 2, box.Top + box.Height / 2);
+            foreach (var c in Enumerable.Range(0, 4).OrderBy(i => Math.Abs(corners[i].X - e.X) + Math.Abs(corners[i].Y - e.Y)))
             {
-                if (Math.Abs(corners[c].X - e.X) <= reach && Math.Abs(corners[c].Y - e.Y) <= reach)
+                if (Math.Abs(corners[c].X - e.X) <= reach && Math.Abs(corners[c].Y - e.Y) <= reach
+                    && (Math.Abs(e.X - centre.X) > box.Width / 5 || Math.Abs(e.Y - centre.Y) > box.Height / 5))
                 {
                     _corner = c;
                     _startBox = Box(Tools[current]);
@@ -867,7 +914,9 @@ internal static class ReadingToolOverlay
             g.DrawRectangle(pen, box);
         }
 
-        var label = (tool.Barcode ? "★ " : "") + tool.Name + (result is null ? "" : result.Value.Length > 0 ? ": " + result.Value : ": " + result.Problem);
+        var outcome = result is null ? "" : result.Passed ? result.Value
+            : ReadingToolsDialog.Failure(tool, result).Split('\n')[0];
+        var label = (tool.Barcode ? "★ " : "") + tool.Name + (outcome.Length == 0 ? "" : ": " + outcome);
         DrawTab(g, box, label, color, Theme.Body(9f, FontStyle.Bold));
     }
 

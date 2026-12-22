@@ -35,9 +35,9 @@ public sealed class ProductProfilesView : OperatorView
     };
     private readonly TextBox _barcodeBox = NewBox();
     private TextBox[] _detailsBoxes = [];
-    private readonly Button _addTitleButton = NewButton("Add title");
-    private readonly Button _renameTitleButton = NewButton("Rename title");
-    private readonly Button _removeTitleButton = NewButton("Remove title");
+    private readonly Button _addTitleButton = NewButton("Add field");
+    private readonly Button _renameTitleButton = NewButton("Rename field");
+    private readonly Button _removeTitleButton = NewButton("Remove field");
     private bool _selecting;
     private int _selectionRevision;
     private bool _selectBarcodeOnMouseUp;
@@ -55,24 +55,24 @@ public sealed class ProductProfilesView : OperatorView
     private readonly Label _factoryLabel = NewText("", 900, bold: true);
     private readonly Label _readOnlyLabel = NewText("", 900, bold: true);
     private readonly ListView _productsList;
-    private readonly Button _refreshButton = NewButton("Refresh list", 110);
-    private readonly DarkButton _editButton = new("EDIT", ButtonKind.Primary) { AutoSize = true, TouchHeight = 44 };
+    private readonly Button _refreshButton = NewButton("Refresh", 110);
+    private readonly DarkButton _editButton = new("Edit product", ButtonKind.Primary) { AutoSize = true, TouchHeight = 44 };
     private readonly MachineAccess? _access;
     private readonly AuditReporter? _audit;
     /// <summary>The password level that may save Product changes, when a password is set for it or a higher level.</summary>
     private const int EditLevel = 4; // ENGINEER
     private readonly TextBox _factoryCodeBox = NewBox();
     private readonly TextBox _factoryNameBox = NewBox();
-    private readonly Button _createFactoryButton = NewButton("Create Factory", 130);
+    private readonly Button _createFactoryButton = NewButton("New factory", 130);
     private readonly TextBox _productCodeBox = NewBox();
     private readonly TextBox _productNameBox = NewBox();
-    private readonly Button _createProductButton = NewButton("Create Product", 130);
+    private readonly Button _createProductButton = NewButton("New product", 130);
     private readonly Label _selectedProductLabel = NewText("Select a Product in the list.");
     private readonly TextBox _minimumScoreBox = NewBox();
     private readonly TextBox _expectedCountBox = NewBox();
     private readonly Button _saveLimitsButton = NewButton("Save as new version", 160);
     private readonly Label _saveStateLabel = NewText("", 330, bold: true);
-    private readonly Button _readBackButton = NewButton("Read backend profile", 160);
+    private readonly Button _readBackButton = NewButton("Read server profile", 160);
     private readonly ListView _versionsList;
     private readonly Label _feedbackLabel = NewText("", 900, bold: true);
 
@@ -91,11 +91,11 @@ public sealed class ProductProfilesView : OperatorView
         // A station works in its own Factory; Factories are created with the management command.
         _factoriesManaged = options.Value.StationApiEnabled;
         _productsList = NewList(("Code", 120), ("Name", 180), ("Barcode", 130),
-            ("Minimum Score", 110), ("Expected Count", 110), ("Profile version", 110));
+            ("Min. score", 110), ("Expected count", 110), ("Profile version", 110));
         _detailsBoxes = [_barcodeBox];
         _detailsFields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         _detailsFields.Resize += (_, _) => PageKit.WrapLabels(_detailsFields);
-        _versionsList = NewList(("Version", 70), ("Minimum Score", 110), ("Expected Count", 110), ("Created (UTC)", 150));
+        _versionsList = NewList(("Version", 70), ("Min. score", 110), ("Expected count", 110), ("Created (UTC)", 150));
 
         SuspendLayout();
         BuildLayout();
@@ -254,7 +254,7 @@ public sealed class ProductProfilesView : OperatorView
 
         var editable = _enabled && _console.CanEditProfiles && !_busy;
         _readOnlyLabel.Text = !_console.CanEditProfiles
-            ? "READ-ONLY: production is running in this window. Stop Production to edit Product Profiles."
+            ? "READ-ONLY: production is running in this window. Stop Production to edit Products."
             : !_console.CanChangeFactory ? "A Factory cannot be created while the Batch is locked (the new Factory would be selected)."
             : "";
         _readOnlyLabel.ForeColor = Theme.BadText;
@@ -274,7 +274,7 @@ public sealed class ProductProfilesView : OperatorView
                 "SAVE IN PROGRESS. Production cannot be started for this Product until the save is confirmed.",
             ProfileSaveState.RefreshRequired =>
                 $"SAVED as version {unsettled.ConfirmedVersion}, but the profile has not been read back from the backend."
-                + " Start is blocked for this Product until Read backend profile succeeds.",
+                + " Start is blocked for this Product until Read server profile succeeds.",
             _ =>
                 $"SAVE OUTCOME UNKNOWN - Start is blocked for this Product. A save of Minimum Score {unsettled.MinimumScore}"
                 + $" and Expected Count {unsettled.ExpectedCount}, started {unsettled.StartedAt.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC,"
@@ -448,8 +448,8 @@ public sealed class ProductProfilesView : OperatorView
                 _productsList.Columns.Add(title, PageKit.Px(_productsList, 110));
             }
             _productsList.Columns.Add("Barcode", PageKit.Px(_productsList, 130));
-            _productsList.Columns.Add("Minimum Score", PageKit.Px(_productsList, 110));
-            _productsList.Columns.Add("Expected Count", PageKit.Px(_productsList, 110));
+            _productsList.Columns.Add("Min. score", PageKit.Px(_productsList, 110));
+            _productsList.Columns.Add("Expected count", PageKit.Px(_productsList, 110));
             _productsList.Columns.Add("Profile version", PageKit.Px(_productsList, 110));
             PageKit.FillLastColumn(_productsList);
             if (selected is { } id && _productsList.Items.Cast<ListViewItem>()
@@ -472,7 +472,7 @@ public sealed class ProductProfilesView : OperatorView
 
     private void AddTitle()
     {
-        if (AskForTitle("Add title", choose: false, rename: false) is not { } answer)
+        if (AskForTitle("Add field", choose: false, rename: false) is not { } answer)
         {
             return;
         }
@@ -484,7 +484,7 @@ public sealed class ProductProfilesView : OperatorView
 
     private async Task ChangeTitleAsync(bool rename)
     {
-        if (!ConfirmDiscard() || AskForTitle(rename ? "Rename title" : "Remove title", choose: true, rename: rename) is not { } answer)
+        if (!ConfirmDiscard() || AskForTitle(rename ? "Rename field" : "Remove field", choose: true, rename: rename) is not { } answer)
         {
             return;
         }
@@ -494,7 +494,7 @@ public sealed class ProductProfilesView : OperatorView
             var loaded = await _fixedFields.LoadAsync(token);
             if (!loaded.Ok || !_fixedFields.Confirmed || _fixedFields.FactoryId != originalFactory)
             {
-                return ConsoleResult.Refused("Titles could not be read. Nothing was changed. " + loaded.Message);
+                return ConsoleResult.Refused("Fields could not be read. Nothing was changed. " + loaded.Message);
             }
             var products = _console.Products.ToDictionary(product => product.Id);
             if (rename && ProductDetails.TitleError(answer.NewName,
@@ -508,10 +508,10 @@ public sealed class ProductProfilesView : OperatorView
             var count = fields.Select(field => field.TargetId).Distinct().Count();
             var question = rename ? $"Rename {answer.Title} to {answer.NewName} for all {count} Products?"
                 : $"Stop using {answer.Title} for all {count} Products? Scans recorded earlier keep their values.";
-            if (MessageBox.Show(this, question, rename ? "Rename title" : "Remove title", MessageBoxButtons.YesNo,
+            if (MessageBox.Show(this, question, rename ? "Rename field" : "Remove field", MessageBoxButtons.YesNo,
                     MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             {
-                return ConsoleResult.Done("No title changes made.");
+                return ConsoleResult.Done("No field changes made.");
             }
             if (_console.Factory?.Id != originalFactory || !_console.CanEditProfiles)
             {
@@ -522,7 +522,7 @@ public sealed class ProductProfilesView : OperatorView
             {
                 var field = fields[i];
                 var result = _console.Factory?.Id != originalFactory
-                    ? ConsoleResult.Refused("The Factory changed; no further title changes were sent.")
+                    ? ConsoleResult.Refused("The Factory changed; no further field changes were sent.")
                     : await _fixedFields.ChangeAsync(field, rename ? answer.NewName : field.Name,
                         field.Value, rename && field.Enabled, token);
                 if (result.Ok)
@@ -548,10 +548,10 @@ public sealed class ProductProfilesView : OperatorView
             await LoadTableAsync(_detailsProduct);
             if (!_fixedFields.Confirmed)
             {
-                return ConsoleResult.Refused("Changes sent, but titles could not be read again.");
+                return ConsoleResult.Refused("Changes sent, but fields could not be read again.");
             }
             SetDetails(_detailsProduct);
-            return ConsoleResult.Done(rename ? "Title renamed." : "Title stopped.");
+            return ConsoleResult.Done(rename ? "Field renamed." : "Field removed.");
         }, null);
     }
 
@@ -920,9 +920,9 @@ public sealed class ProductProfilesView : OperatorView
         // R2.1 Profiles: the Products and the versions of the selected one on the left; the limits and the two
         // create forms on the right. The controls, their states and their actions are the ones above.
         var products = new Card("Products") { Margin = new Padding(0, 0, 0, 10) };
-        products.SetBody(_productsList);
+        products.SetBody(ColumnPages.Wrap(_productsList));
         var versions = new Card("Profile versions");
-        versions.SetBody(_versionsList);
+        versions.SetBody(ColumnPages.Wrap(_versionsList));
         var left = new TableLayoutPanel { ColumnCount = 1, RowCount = 2, BackColor = Theme.Bg, Margin = new Padding(0) };
         left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         left.RowStyles.Add(new RowStyle(SizeType.Percent, 60));
@@ -936,19 +936,19 @@ public sealed class ProductProfilesView : OperatorView
         // (_detailsBoxes, the limit boxes) are not shown; the editor fills them and the same save code runs.
         var edit = right.Add(new Section("Edit product"));
         edit.Add(_selectedProductLabel);
-        edit.Add(PageKit.Note("Double-click a Product (or select it and press EDIT) to change its values, barcode and "
+        edit.Add(PageKit.Note("Double-click a Product (or select it and tap Edit product) to change its values, barcode and "
             + "limits. Every change is kept in its change history."));
         edit.Add(PageKit.Buttons(_editButton, _readBackButton));
         edit.Add(PageKit.HideWhenEmpty(_saveStateLabel));
         RebuildDetailsFields();
-        var titles = right.Add(new Section("Titles (shared by every Product)"));
-        titles.Add(PageKit.Note("A title is a column for every Product; fill in each Product's value in its editor."));
+        var titles = right.Add(new Section("Shared fields"));
+        titles.Add(PageKit.Note("Changes affect all products. Set each value in the product editor."));
         titles.Add(PageKit.Buttons(_addTitleButton, _renameTitleButton, _removeTitleButton));
-        var product = right.Add(new Section("Create Product"));
+        var product = right.Add(new Section("New product"));
         product.Add(PageKit.Field("Product code (scan the product barcode here)", _productCodeBox));
         product.Add(PageKit.Field("Product name", _productNameBox));
         product.Add(PageKit.Buttons(_createProductButton));
-        var factory = right.Add(new Section("Create Factory"));
+        var factory = right.Add(new Section("New factory"));
         factory.Add(PageKit.Pair(PageKit.Field("Factory code", _factoryCodeBox), PageKit.Field("Factory name", _factoryNameBox)));
         factory.Add(PageKit.Buttons(_createFactoryButton));
         right.Finish();
@@ -959,7 +959,7 @@ public sealed class ProductProfilesView : OperatorView
 
         Controls.Add(new PageSplit(left, right, 420));
         Controls.Add(messages);
-        Controls.Add(new PageHeader("Product Profiles", _factoryLabel, _refreshButton));
+        Controls.Add(new PageHeader("Products", _factoryLabel, _refreshButton));
         BackColor = Theme.Bg;
 
         if (!_enabled)
