@@ -160,11 +160,9 @@ public sealed class ProductionConsoleView : OperatorView
     private readonly Chip _dispatchChip = new();
     private readonly Label _dispatchText = Lbl(9.5f, Theme.Ink2, body: true);
     private readonly Label _historyLine = Lbl(9f, Theme.Ink3, body: true);
-    private readonly TableLayoutPanel _valueTiles = new();
-    private readonly Label _scoreValue = Lbl(16f, Theme.Ink, bold: true);
-    private readonly Label _scoreCaption = Lbl(8.5f, Theme.Ink3, bold: true);
-    private readonly Label _countValue = Lbl(16f, Theme.Ink, bold: true);
-    private readonly Label _countCaption = Lbl(8.5f, Theme.Ink3, bold: true);
+    private readonly Chip _simulationChip = new();
+    private readonly DarkButton _latestDetails = new("View details", ButtonKind.Neutral, 9f)
+        { AutoSize = true, TouchHeight = 44, Anchor = AnchorStyles.Left };
 
     private readonly Card _cameraCard = new("Camera");
     private readonly NoteLabel _ocrLinkNote = new() { Margin = new Padding(0) };
@@ -1823,11 +1821,12 @@ public sealed class ProductionConsoleView : OperatorView
         _resultBody.SuspendLayout();
         try
         {
-            _resultLines.Controls.Clear();
+            while (_resultLines.Controls.Count > 0) _resultLines.Controls[0].Dispose();
+            _latestDetails.Visible = shown is not null;
             if (shown is null)
             {
                 _resultBar.BackColor = Theme.Hex(0x334155);
-                _resultWord.Text = _console.IsRunning ? "WAITING FOR A SCAN" : "NO RESULT YET";
+                _resultWord.Text = "No scans yet";
                 _resultWord.AccessibleName = "Latest result: " + _resultWord.Text;
                 _resultWord.ForeColor = Theme.Ink3;
                 _headlinePoints = _tight ? 18f : 22f;
@@ -1836,7 +1835,6 @@ public sealed class ProductionConsoleView : OperatorView
                 _resultContext.Text = "";
                 _dispatchRow.Visible = false;
                 _historyLine.Text = "";
-                _valueTiles.Visible = false;
                 _resultCard.Note = "";
                 _ocrLast.Text = "—";
                 ShowIdleContext();
@@ -1857,7 +1855,7 @@ public sealed class ProductionConsoleView : OperatorView
             {
                 ScanRowStatus.Pass => "✓ PASS",
                 ScanRowStatus.Red => "✕ RED",
-                ScanRowStatus.NoRead => "– NO READ",
+                ScanRowStatus.NoRead => "– NO_READ",
                 ScanRowStatus.Fault => "FAULT",
                 ScanRowStatus.Unconfirmed => "? UNCONFIRMED",
                 _ => "… WAITING",
@@ -1865,10 +1863,7 @@ public sealed class ProductionConsoleView : OperatorView
             // Read out with the result (screen readers, UI Automation): the word, not its colour.
             _resultWord.AccessibleName = "Latest result: " + _resultWord.Text;
             _resultBarcode.Text = row.Barcode;
-            _resultContext.Text = shown.Scan is { } scan
-                ? $"{scan.Product.Code} · {scan.Product.Name} · Batch {scan.Batch.Code} · profile v{scan.DisplayedProfile.VersionNumber} shown"
-                : "";
-
+            _resultContext.Text = "";
             foreach (var (text, tone) in Lines(shown))
             {
                 var line = new NoteLabel { Text = text, Tone = tone, Margin = new Padding(0, 4, 0, 0) };
@@ -1881,31 +1876,27 @@ public sealed class ProductionConsoleView : OperatorView
             _dispatchRow.Visible = dispatched;
             if (dispatched)
             {
-                _dispatchChip.Show(badge.Label, Theme.Badge(badge.Kind));
+                _dispatchChip.Show(badge.Label.Replace(" · SIMULATED", ""), Theme.Badge(badge.Kind));
+                _simulationChip.Show(badge.Label.EndsWith(" · SIMULATED", StringComparison.Ordinal) ? "SIMULATED" : "",
+                    Theme.Badge(ScanRowStatus.NoRead));
                 _dispatchChip.AccessibleName = "Reject dispatch: " + badge.Label;
                 _dispatchChip.AccessibleDescription = row.Dispatch;
-                _dispatchText.Text = row.Dispatch;
+                _dispatchText.Text = badge.Kind != DispatchBadgeKind.Dispatched ? row.Dispatch
+                    : "Physical rejection unconfirmed."
+                      + (outcome?.Dispatch.Status == DispatchStatus.Dispatched
+                         ? outcome.Dispatch.BackendRecorded ? "" : " Backend record NOT confirmed."
+                         : " " + row.Dispatch);
             }
 
             FitHeadline();
 
-            _historyLine.Text = outcome is not null ? HistoryRecordText.Of(outcome).Text
-                : row.Status == ScanRowStatus.Submitting ? "History: waiting for the backend's answer"
-                : "History: no scan was submitted";
-
-            // Values as measured, with the limits the backend applied (from its answer). No comparison is made here:
-            // the colour follows the reasons the backend returned.
-            var values = shown.Scan is not null && row.Status is not ScanRowStatus.NoRead;
-            _valueTiles.Visible = values;
-            if (values)
+            _historyLine.Text = outcome is not null && HistoryRecordText.Of(outcome) is { Kind: not HistoryRecordKind.Recorded } history
+                ? history.Text : "";
+            if (shown.Scan is not null && row.Status != ScanRowStatus.NoRead)
             {
-                var observation = shown.Scan!.Observation;
-                _scoreValue.Text = observation.CameraScore.ToString(CultureInfo.InvariantCulture);
-                _countValue.Text = observation.CameraCount.ToString(CultureInfo.InvariantCulture);
-                _scoreCaption.Text = response is null ? "CAMERA SCORE" : $"CAMERA SCORE · MIN {response.MinCameraScore.ToString(CultureInfo.InvariantCulture)}";
-                _countCaption.Text = response is null ? "CAMERA COUNT" : $"CAMERA COUNT · EXPECTED {response.ExpectedCameraCount.ToString(CultureInfo.InvariantCulture)}";
-                _scoreValue.ForeColor = response is null ? Theme.Ink : response.Reasons.Contains(RedReason.LowScore) ? Theme.Hex(0xFF8080) : Theme.Hex(0x4ADE80);
-                _countValue.ForeColor = response is null ? Theme.Ink : response.Reasons.Contains(RedReason.CountTooShort) ? Theme.Hex(0xFF8080) : Theme.Hex(0x4ADE80);
+                var min = response is null ? "" : $" / Min {response.MinCameraScore.ToString(CultureInfo.InvariantCulture)}";
+                var expected = response is null ? "" : $" / Expected {response.ExpectedCameraCount.ToString(CultureInfo.InvariantCulture)}";
+                _resultContext.Text = $"Score {row.Score}{min} · Count {row.Count}{expected}";
             }
 
             _ocrLast.Text = shown.Scan is { } last
@@ -1926,68 +1917,26 @@ public sealed class ProductionConsoleView : OperatorView
             return;
         }
 
-        _resultWord.Text = _console.IsRunning ? "WAITING FOR A SCAN" : "NO RESULT YET";
+        _resultWord.Text = "No scans yet";
         _resultWord.AccessibleName = "Latest result: " + _resultWord.Text;
-        var factory = _console.Factory is { } f ? $"{f.Code} · {f.Name}" : "Not selected";
-        var product = _console.Product is { } p ? $"{p.Code} · {p.Name}" : "Not selected";
-        var batch = _console.Batch is { } b ? b.Code : "Not selected";
-        var limits = _console.Profile is { } prof
-            ? $"Score >= {prof.MinCameraScore.ToString(CultureInfo.InvariantCulture)} · Count >= {prof.ExpectedCameraCount.ToString(CultureInfo.InvariantCulture)} (v{prof.VersionNumber})"
-            : "Not loaded";
-        _resultContext.Text = $"Factory: {factory}{Environment.NewLine}Product: {product}{Environment.NewLine}Batch: {batch}{Environment.NewLine}Limits: {limits}";
-        _historyLine.Text = _historyRead ? HistoryText : "";
+        _resultContext.Text = _console.IsRunning ? "Waiting for a scan." : "Waiting for production to start.";
+        _historyLine.Text = "";
     }
 
-    /// <summary>The explanation lines of a result, all from the backend's answer or ClientCore's texts.</summary>
     private static IEnumerable<(string Text, Tone Tone)> Lines(Shown shown)
     {
         var row = shown.Row;
-        var response = shown.Outcome?.Response;
-        var observation = shown.Scan?.Observation;
-        switch (row.Status)
+        yield return row.Status switch
         {
-            case ScanRowStatus.Pass:
-                if (response?.BarcodeClaim == BarcodeClaim.FirstOccurrence)
-                {
-                    yield return ("Not a duplicate: this exact Barcode text was not recorded before (global check, every Product and Batch).", Tone.Neutral);
-                }
-
-                yield return ("No Reject request: PASS is never rejected.", Tone.Neutral);
-                break;
-            case ScanRowStatus.Red when response is not null && observation is not null:
-                foreach (var reason in response.Reasons)
-                {
-                    yield return reason switch
-                    {
-                        RedReason.Duplicate => ("DUPLICATE — this exact Barcode text was recorded before (global check, every Product and Batch).", Tone.Bad),
-                        RedReason.LowScore => ($"LOW_SCORE — Camera Score {observation.CameraScore.ToString(CultureInfo.InvariantCulture)}; minimum {response.MinCameraScore.ToString(CultureInfo.InvariantCulture)} from the Product profile.", Tone.Bad),
-                        RedReason.CountTooShort => ($"COUNT_TOO_SHORT — Camera Count {observation.CameraCount.ToString(CultureInfo.InvariantCulture)}; expected {response.ExpectedCameraCount.ToString(CultureInfo.InvariantCulture)} (a higher Count passes).", Tone.Bad),
-                        _ => (ScanRow.ReasonText(reason), Tone.Bad),
-                    };
-                }
-
-                break;
-            case ScanRowStatus.NoRead:
-                yield return ("Empty OCR text in a complete Camera result: Score and Count are not judged.", Tone.Warn);
-                yield return ("No Reject request: NO_READ is not rejected.", Tone.Neutral);
-                break;
-            case ScanRowStatus.Fault:
-                yield return (row.Detail, Tone.Bad);
-                yield return ("Not a NO_READ and not judged: no Reject request.", Tone.Neutral);
-                break;
-            case ScanRowStatus.Unconfirmed:
-                yield return (row.Detail, Tone.Warn);
-                yield return ("Not a FAULT and not a result: it may or may not be recorded. Nothing was dispatched.", Tone.Neutral);
-                break;
-            default:
-                yield return ("Scan emitted; waiting for the backend's decision.", Tone.Neutral);
-                break;
-        }
-
-        if (shown.Outcome is { Response.Replayed: true })
-        {
-            yield return ("Replay: the backend returned the result it recorded earlier for this event.", Tone.Neutral);
-        }
+            ScanRowStatus.Pass => (ConsoleText.Reason("PASS"), Tone.Neutral),
+            ScanRowStatus.NoRead => (ConsoleText.Reason("NO_READ"), Tone.Warn),
+            ScanRowStatus.Red => (string.Join(" · ", row.Reasons.Split(',', StringSplitOptions.TrimEntries).Select(ConsoleText.Reason)), Tone.Bad),
+            ScanRowStatus.Fault => (row.Detail, Tone.Bad),
+            ScanRowStatus.Unconfirmed => (row.Detail, Tone.Warn),
+            _ => ("Waiting for the decision.", Tone.Neutral),
+        };
+        if (shown.Outcome?.Response?.Replayed == true)
+            yield return ("Replay: previously recorded result.", Tone.Neutral);
     }
 
     private void ShowDetails()
@@ -1997,6 +1946,11 @@ public sealed class ProductionConsoleView : OperatorView
             return;
         }
 
+        ShowScanDetails(shown);
+    }
+
+    private void ShowScanDetails(Shown shown)
+    {
         var row = shown.Row;
         var scan = shown.Scan;
         var observation = scan?.Observation;
@@ -2025,7 +1979,8 @@ public sealed class ProductionConsoleView : OperatorView
                         : string.Join("   ", observation.CameraFields.Select(f => $"{f.Name}={f.Value}")), Mono: true),
                 ]),
                 new DetailGroup("Product", [
-                    new DetailLine("Product / Batch", shown.Context),
+                    new DetailLine("Factory ID", scan?.Product.FactoryId.ToString() ?? ""),
+                    new DetailLine("Product / Batch", shown.Context.Length > 0 || scan is null ? shown.Context : $"{scan.Product.Code} / {scan.Batch.Code}"),
                     new DetailLine("Profile version", profile is null ? "" : profile.VersionNumber.ToString(CultureInfo.InvariantCulture)),
                 ]),
                 new DetailGroup("Time", [
@@ -2295,7 +2250,6 @@ public sealed class ProductionConsoleView : OperatorView
         _runState.Font = Theme.Head(_tight ? 11f : 12.5f, FontStyle.Bold);
         _minScore.Font = _expectedCount.Font = Theme.Head(_tight ? 15f : 18f, FontStyle.Bold);
         _resultBarcode.Font = Theme.Mono(_tight ? 13f : 17f, FontStyle.Bold);
-        _scoreValue.Font = _countValue.Font = Theme.Head(_tight ? 13f : 16f, FontStyle.Bold);
         _lockButton.TouchHeight = _tight ? 44 : 52;
         _startButton.TouchHeight = _stopButton.TouchHeight = _tight ? 48 : 56;
         _startButton.Font = _stopButton.Font = Theme.Head(_tight ? 13f : 15f, FontStyle.Bold);
@@ -2713,7 +2667,10 @@ public sealed class ProductionConsoleView : OperatorView
         _resultWord.UseMnemonic = false;
         _dispatchChip.Margin = new Padding(0, 2, 0, 2);
         _dispatchText.Margin = new Padding(0, 1, 0, 0);
-        _dispatchRow.Controls.Add(_dispatchChip);
+        var badges = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty };
+        badges.Controls.Add(_dispatchChip);
+        badges.Controls.Add(_simulationChip);
+        _dispatchRow.Controls.Add(badges);
         _dispatchRow.Controls.Add(_dispatchText);
 
         _resultSummary.Dock = DockStyle.Top;
@@ -2721,30 +2678,22 @@ public sealed class ProductionConsoleView : OperatorView
         _resultSummary.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         _resultSummary.Padding = new Padding(12, 4, 12, 6);
         _resultSummary.Controls.Add(_resultWord);
-        _resultSummary.Controls.Add(_dispatchRow);
+
         Finish(_resultSummary);
-        FitWidth(_resultSummary, _dispatchChip, _dispatchText);
         _resultSummary.Resize += (_, _) => FitHeadline();
         _historyLine.Margin = new Padding(0, 6, 0, 0);
 
-        _valueTiles.AutoSize = true;
-        _valueTiles.ColumnCount = 2;
-        _valueTiles.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-        _valueTiles.Margin = new Padding(0, 6, 0, 4);
-        _valueTiles.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        _valueTiles.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        _valueTiles.Controls.Add(Tile(_scoreCaption, _scoreValue), 0, 0);
-        _valueTiles.Controls.Add(Tile(_countCaption, _countValue), 1, 0);
-
-        // The reason (why RED / NO_READ / FAULT) right under the barcode, so it is seen without scrolling; the
-        // Score / Count tiles and the context follow.
-        _resultBody.Controls.Add(_resultBarcode);
+        _resultContext.ForeColor = Theme.Ink;
+        _latestDetails.Click += (_, _) => { if (_latestShown is { } current) ShowScanDetails(current); };
         _resultBody.Controls.Add(_resultLines);
-        _resultBody.Controls.Add(_valueTiles);
+        _resultBody.Controls.Add(_dispatchRow);
+        _resultBody.Controls.Add(_resultBarcode);
         _resultBody.Controls.Add(_resultContext);
         _resultBody.Controls.Add(_historyLine);
+        _resultBody.Controls.Add(_latestDetails);
         Finish(_resultBody);
-        FitWidth(_resultBody, _resultBarcode, _resultContext, _historyLine);
+        _resultBody.Resize += (_, _) => badges.MaximumSize = new Size(Math.Max(1, _resultBody.ClientSize.Width - _resultBody.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth), 0);
+        FitWidth(_resultBody, _dispatchText, _resultBarcode, _resultContext, _historyLine);
         _resultBody.Resize += (_, _) => FitLines();
         _resultLines.ControlAdded += (_, _) => FitLines();
 
