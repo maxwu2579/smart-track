@@ -182,7 +182,7 @@ public sealed class ProductionConsoleView : OperatorView
     // --- right: live results and Reject warnings -----------------------------------------------
     private readonly DarkButton _liveTab = new("Live results", ButtonKind.Nav, 9.5f);
     private readonly DarkButton _warningsTab = new("Reject warnings", ButtonKind.Nav, 9.5f);
-    private readonly DarkList _resultsList = new(4) { Dock = DockStyle.Fill };
+    private readonly DarkList _resultsList = new(2) { Dock = DockStyle.Fill };
     private readonly Panel _warningsPanel = new() { Dock = DockStyle.Fill, BackColor = Theme.Panel, Visible = false };
     // Live results: the list, with its row count and CLEAR above it (the list only; History, the counters and the
     // Reject warnings are never cleared from here).
@@ -190,7 +190,7 @@ public sealed class ProductionConsoleView : OperatorView
     private readonly Label _resultsInfo = Lbl(9f, Theme.Ink2, body: true, text: "0 rows · UTC");
     private readonly DarkButton _detailsButton = new("View details", ButtonKind.Primary, 9f) { AutoSize = true, TouchHeight = 44, Enabled = false };
     private readonly DarkButton _clearResultsButton = new("CLEAR LIST", ButtonKind.Neutral, 9f);
-    private readonly DarkList _warningsList = new(4) { Dock = DockStyle.Fill };
+    private readonly DarkList _warningsList = new(3) { Dock = DockStyle.Fill };
     private readonly Label _warningsLabel = Lbl(9f, Theme.Ink2, body: true);
     private readonly DarkButton _refreshButton = new("Refresh", ButtonKind.Neutral, 9f);
     private readonly DarkButton _loadMoreButton = new("Load more", ButtonKind.Neutral, 9f);
@@ -737,7 +737,7 @@ public sealed class ProductionConsoleView : OperatorView
                 : (locked ? "Stop production before unlocking the Batch." : "Select a Product and Batch first."));
 
             var running = _console.IsRunning;
-            _runState.Text = running ? "● Running" : _console.IsStarting ? "● Starting..." : "● IDLE";
+            _runState.Text = running ? "● RUNNING" : _console.IsStarting ? "● STARTING..." : "● IDLE";
             _runState.ForeColor = running ? Theme.Pass : _console.IsStarting ? Theme.Amber : Theme.Ink3;
             _runSession.Text = _console.Session == 0 ? "No active session" : $"Session {_console.Session}{(running ? "" : " · stopped")}";
             // The Camera source can block Start too (SICK TCP selected without approval, unreadable settings).
@@ -1780,10 +1780,14 @@ public sealed class ProductionConsoleView : OperatorView
         return item;
     }
 
+    // At most two lines, so the list keeps its rows short: two codes are shown as they are (DISPATCHED and
+    // SIMULATED); one code gets its plain words under it. Scan details and Latest result carry the full text.
     private static string RequestLines(string label)
     {
-        return string.Join("\n", label.Split(" · ").Select(part => part == "NOT DISPATCHED" ? "NOT_DISPATCHED" : part).SelectMany(code =>
-            ConsoleText.Request(code) is { Length: > 0 } hint ? new[] { code, hint } : new[] { code }));
+        var codes = label.Split(" · ").Select(part => part == "NOT DISPATCHED" ? "NOT_DISPATCHED" : part).ToArray();
+        return codes.Length == 1 && ConsoleText.Request(codes[0]) is { Length: > 0 } hint
+            ? codes[0] + "\n" + hint
+            : string.Join("\n", codes);
     }
 
     private static void Show(ListViewItem item, ScanRow row, string context, Shown shown)
