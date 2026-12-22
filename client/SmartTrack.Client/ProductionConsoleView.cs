@@ -110,7 +110,7 @@ public sealed class ProductionConsoleView : OperatorView
         AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft,
         Font = Theme.Head(10f, FontStyle.Bold), Margin = new Padding(6, 0, 8, 0), UseMnemonic = false,
     };
-    private readonly DarkButton _alertDetailsButton = new("Details (0)", ButtonKind.Warn, 9.5f) { AutoSize = true, TouchHeight = 44 };
+    private readonly DarkButton _alertDetailsButton = new("View warnings (0)", ButtonKind.Warn, 9.5f) { AutoSize = true, TouchHeight = 44 };
     private readonly Panel _stageHost = new() { Dock = DockStyle.Fill, Margin = new Padding(0), BackColor = Theme.Bg };
     private Control? _stageContent;
     private readonly Panel _alertOverlay = new() { Dock = DockStyle.Fill, Visible = false, BackColor = Theme.Panel, Padding = new Padding(1) };
@@ -338,6 +338,7 @@ public sealed class ProductionConsoleView : OperatorView
         _detailsButton.Click += (_, _) => ShowDetails();
         _clearResultsButton.Click += (_, _) => ClearResults();
         _resumeButton.Click += (_, _) => ResumeRejectOutput();
+        _alertSummaryText.SizeChanged += (_, _) => FitAlertTitles();
         _alertDetailsButton.Click += (_, _) => SetAlertOverlayOpen(!_alertOverlayOpen);
         _alertOverlayClose.Click += (_, _) => SetAlertOverlayOpen(false);
         foreach (var alert in AllAlerts())
@@ -1389,8 +1390,8 @@ public sealed class ProductionConsoleView : OperatorView
                 _plcPreparationLabel.Text = "";
                 _plcPreparationLabel.Visible = false;
                 UpdateRunMessagesVisibility();
-                _plcOpenAlert.Set("PLC STATION NOT OPENED — REJECT OUTPUT NOT READY",
-                    prepared.Opened == false ? prepared.Summary + " Check the PLC settings. Production is running, but Rejects may not be written." : null);
+                _plcOpenAlert.Set("PLC STATION NOT OPEN · REJECT OUTPUT NOT READY",
+                    prepared.Opened == false ? prepared.Summary + " Check the PLC settings. Rejects may not be written." : null);
                 if (prepared.Opened == false) SetLastFault(prepared.Summary);
                 if (_console.IsRunning) await _feed.StartAsync();
             }
@@ -1456,7 +1457,7 @@ public sealed class ProductionConsoleView : OperatorView
         _fakePlcHidden.Visible = !_plcStatus.FakeControlsVisible;
         // Configured is not connected: the banner names what the configuration allows, never that a PLC works.
         _plcAlert.Set(
-            "REJECT WRITES NOT AVAILABLE — RED RESULTS SHOW DISPATCH_FAILED",
+            "REJECT OUTPUT UNAVAILABLE",
             _plcStatus.RealPlc && !_plcStatus.RealPlcAvailable ? _plcStatus.ModeText : null);
     }
 
@@ -1497,7 +1498,7 @@ public sealed class ProductionConsoleView : OperatorView
     {
         // The last observation of the link, never a promise about now.
         _backendAlert.Set(
-            "BACKEND NOT REACHABLE",
+            "SERVER UNREACHABLE",
             _link.IsReachable == false
                 ? "The last request got no answer. Scans without an answer show UNCONFIRMED: not dispatched, not resent."
                 : null);
@@ -2595,9 +2596,26 @@ public sealed class ProductionConsoleView : OperatorView
     private Alert[] AllAlerts() =>
         [_interlockAlert, _backendAlert, _cameraAlert, _dnAlert, _plcAlert, _plcOpenAlert, _limitsAlert];
 
+    private bool IsRejectAlert(Alert a) => a == _interlockAlert || a == _plcAlert || a == _plcOpenAlert;
+
+    private List<Alert> OrderedAlerts() => AllAlerts().Where(a => a.IsActive)
+        .OrderBy(a => ConsoleText.AlertOrder(a.Tone == Tone.Bad, IsRejectAlert(a))).ToList();
+
+    private void FitAlertTitles()
+    {
+        var active = OrderedAlerts();
+        if (active.Count == 0) return;
+        string Titles(int n) => string.Join(" · ", active.Take(n).Select(a => a.Title))
+            + (active.Skip(n).Any(IsRejectAlert) ? " · Reject warning" : "")
+            + (active.Count > n ? $" +{active.Count - n} more" : "");
+        var pair = Titles(2);
+        _alertSummaryText.Text = TextRenderer.MeasureText(pair, _alertSummaryText.Font).Width <= _alertSummaryText.ClientSize.Width
+            ? pair : Titles(1);
+    }
+
     private void UpdateAlertSummary()
     {
-        var active = AllAlerts().Where(a => a.IsActive).ToList();
+        var active = OrderedAlerts();
         if (active.Count == 0)
         {
             _alertBar.Visible = false;
@@ -2619,14 +2637,15 @@ public sealed class ProductionConsoleView : OperatorView
             : (Theme.Hex(0xFBBF24), Theme.Hex(0x3F2C06), Theme.Amber);
         _alertCountChip.Show(badgeText, chipColours);
 
-        var primary = active[0];
+        for (int i = 0; i < active.Count; i++)
+            _alerts.Controls.SetChildIndex(active[i], i);
         _alertSummaryText.ForeColor = _alertBarTone == Tone.Bad ? Theme.Hex(0xFFC2C2) : Theme.Hex(0xFDE3A7);
-        _alertSummaryText.Text = active.Count == 1 ? primary.Title : $"{primary.Title}   (+{active.Count - 1} more)";
+        FitAlertTitles();
         _resultsTip.SetToolTip(_alertSummaryText, string.Join(Environment.NewLine, active.Select(a => $"{a.Title}: {a.Detail}")));
 
         // Resume Reject output button stays directly exposed whenever interlock is latched.
         _resumeButton.Visible = _interlockAlert.IsActive;
-        _alertDetailsButton.Text = _alertOverlayOpen ? $"Hide ({active.Count})" : $"Details ({active.Count})";
+        _alertDetailsButton.Text = _alertOverlayOpen ? "Hide warnings" : $"View warnings ({active.Count})";
         _alertDetailsButton.Kind = _alertBarTone == Tone.Bad ? ButtonKind.Stop : ButtonKind.Warn;
         ApplyAlertBarHeight();
         _alertBar.Visible = true;
@@ -2649,7 +2668,7 @@ public sealed class ProductionConsoleView : OperatorView
         _alertOverlay.Visible = _alertOverlayOpen;
         if (activeCount > 0)
         {
-            _alertDetailsButton.Text = _alertOverlayOpen ? $"Hide ({activeCount})" : $"Details ({activeCount})";
+            _alertDetailsButton.Text = _alertOverlayOpen ? "Hide warnings" : $"View warnings ({activeCount})";
         }
 
         if (_alertOverlayOpen)
