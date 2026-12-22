@@ -703,10 +703,17 @@ public sealed class ProductionConsoleView : OperatorView
 
             var profile = _console.Profile;
             var loaded = _console.ProfileState == ProfileState.Loaded && profile is not null;
-            _limitTiles.Visible = loaded;
+            // While a Product's limits are read, the tiles stay with "…": the run bar keeps its height, so the screen
+            // below does not jump twice for one Product change.
+            var reading = _console.ProfileState == ProfileState.Loading;
+            _limitTiles.Visible = loaded || reading;
             _limitsVersion.Visible = loaded;
-            _limitsMessage.Visible = !loaded;
-            if (loaded)
+            _limitsMessage.Visible = !loaded && !reading;
+            if (reading)
+            {
+                _minScore.Text = _expectedCount.Text = "…";
+            }
+            else if (loaded)
             {
                 _minScore.Text = profile!.MinCameraScore.ToString(CultureInfo.InvariantCulture);
                 _expectedCount.Text = profile.ExpectedCameraCount.ToString(CultureInfo.InvariantCulture);
@@ -2335,6 +2342,14 @@ public sealed class ProductionConsoleView : OperatorView
         limitsRow.Controls.SetChildIndex(limitsHead, 0);
         limitsHead.Anchor = AnchorStyles.Left;
         limitsRow.Anchor = AnchorStyles.Right;
+        // As high as the tiles even when a message stands in their place, so the run bar never changes height.
+        limitsRow.Layout += (_, _) =>
+        {
+            if (_limitTiles.Visible && limitsRow.Height > limitsRow.MinimumSize.Height)
+            {
+                limitsRow.MinimumSize = new Size(0, limitsRow.Height);
+            }
+        };
         bar.Controls.Add(limitsRow, 2, 1);
         bar.SetColumnSpan(limitsRow, 3);
         _batchGroup = Group("Batch", _batchBox);
