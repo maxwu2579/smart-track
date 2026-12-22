@@ -199,6 +199,27 @@ internal sealed class ReadingToolsDialog : Form
         ShowSelected();
     }
 
+    /// <summary>Closing with changes not saved asks first (Save keeps them, Close throws them away).</summary>
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        base.OnFormClosing(e);
+        if (e.Cancel || DialogResult == DialogResult.OK || !HasChanges())
+        {
+            return;
+        }
+
+        var answer = MessageBox.Show(this, "The reading tools were changed but not saved. Close without saving?",
+            "Reading tools", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+        if (answer != DialogResult.Yes)
+        {
+            e.Cancel = true;
+            DialogResult = DialogResult.None;
+        }
+    }
+
+    private bool HasChanges() =>
+        Current() is { } set ? (_before is null ? set.Tools.Count > 0 : set.ChangesFrom(_before).Count > 0) : false;
+
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         _closing.Cancel();

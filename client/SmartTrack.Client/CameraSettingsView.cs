@@ -263,38 +263,50 @@ public sealed class CameraSettingsView : OperatorView
             return;
         }
 
+        // Each setting by name; what the chosen Read does not use (hidden on the page) is saved as its default, so a
+        // value left from another Read never blocks saving.
+        var read = _readerRead.SelectedIndex switch { 1 => VisionReadMode.Qr, 2 => VisionReadMode.Both, 3 => VisionReadMode.Tools, _ => VisionReadMode.Ocr };
+        var code = read == VisionReadMode.Qr;
+        var dn = read is VisionReadMode.Qr or VisionReadMode.Both;
+        var codes = read != VisionReadMode.Ocr;
+        var textRow = read is VisionReadMode.Ocr or VisionReadMode.Both;
+        var cognex = _readerSource.SelectedIndex == 1;
         var style = System.Globalization.NumberStyles.None;
         var culture = System.Globalization.CultureInfo.InvariantCulture;
-        static string Number(TextBox box) => box.Text.Trim().Length == 0 ? "0" : box.Text.Trim();
-        if (!int.TryParse(_readerCamera.Text.Trim(), style, culture, out var camera)
-            || !int.TryParse(_readerLatency.Text.Trim(), style, culture, out var latency)
-            || !int.TryParse(Number(_readerTimeout), style, culture, out var timeout)
-            || !int.TryParse(Number(_readerExpectCodes), style, culture, out var expectCodes))
+        static string Number(TextBox box, bool used) => !used || box.Text.Trim().Length == 0 ? "0" : box.Text.Trim();
+        if (!int.TryParse(Number(_readerCamera, !cognex), style, culture, out var camera)
+            || !int.TryParse(Number(_readerLatency, true), style, culture, out var latency)
+            || !int.TryParse(Number(_readerTimeout, codes), style, culture, out var timeout)
+            || !int.TryParse(Number(_readerExpectCodes, dn), style, culture, out var expectCodes))
         {
             _readerResult.Text = "Camera number, camera delay, timeout and expected codes are whole numbers.";
             return;
         }
 
+        var ocrChars = textRow ? VisionReaderSettings.OcrCharSets[Math.Max(0, _readerOcrChars.SelectedIndex)].Key : "digits";
         var settings = new VisionReaderSettings(
-            _readerOn.Checked, camera, _readerLayout.Text.Trim(), latency,
-            _readerSource.SelectedIndex == 1 ? VisionCameraSource.Cognex : VisionCameraSource.Usb,
-            _readerCognex.Text.Trim(),
-            _readerRead.SelectedIndex switch { 1 => VisionReadMode.Qr, 2 => VisionReadMode.Both, 3 => VisionReadMode.Tools, _ => VisionReadMode.Ocr },
-            _readerRead.SelectedIndex == 1 ? _readerQrKey.Text.Trim() : "",
-            _readerRead.SelectedIndex == 1 ? VisionReaderSettings.CodeTypes[Math.Max(0, _readerCodeType.SelectedIndex)].Key : "qr",
-            _readerRead.SelectedIndex is 1 or 2 ? _readerDnMask.Text.Trim() : "",
-            _readerRead.SelectedIndex is 1 or 2 && _readerDnMask.Text.Trim().Length > 0 && _readerDnText.Checked,
-            VisionReaderSettings.Decoders[Math.Max(0, _readerDecoder.SelectedIndex)].Key,
-            _readerRead.SelectedIndex == 0 ? 0 : timeout,
-            _readerRead.SelectedIndex is 1 or 2 ? expectCodes : 0,
-            _readerRead.SelectedIndex == 1 ? _readerCodeFormat.Text.Trim() : "",
-            _readerRead.SelectedIndex == 0 ? 0 : Math.Max(0, _readerMinGrade.SelectedIndex),
-            _readerOnFail.SelectedIndex == 1,
-            VisionReaderSettings.OcrCharSets[Math.Max(0, _readerOcrChars.SelectedIndex)].Key,
-            _readerOcrCustom.Text.Trim(),
-            _readerRead.SelectedIndex != 3 && _readerDotPrint.Checked,
-            _readerRead.SelectedIndex is 0 or 2 ? _readerOcrFormat.Text.Trim() : "",
-            _readerRead.SelectedIndex == 3 ? "" : _readerTextFields.Text.Trim());
+            Enabled: _readerOn.Checked,
+            Camera: camera,
+            LayoutFile: _readerLayout.Text.Trim(),
+            LatencyMilliseconds: latency,
+            Source: _readerSource.SelectedIndex == 1 ? VisionCameraSource.Cognex : VisionCameraSource.Usb,
+            CognexAddress: _readerCognex.Text.Trim(),
+            Read: read,
+            QrKey: code ? _readerQrKey.Text.Trim() : "",
+            CodeType: code ? VisionReaderSettings.CodeTypes[Math.Max(0, _readerCodeType.SelectedIndex)].Key : "qr",
+            DnMask: dn ? _readerDnMask.Text.Trim() : "",
+            DnText: dn && _readerDnMask.Text.Trim().Length > 0 && _readerDnText.Checked,
+            Decoder: codes ? VisionReaderSettings.Decoders[Math.Max(0, _readerDecoder.SelectedIndex)].Key : "balanced",
+            TimeoutMilliseconds: codes ? timeout : 0,
+            ExpectCodes: dn ? expectCodes : 0,
+            CodeFormat: code ? _readerCodeFormat.Text.Trim() : "",
+            MinGrade: codes ? Math.Max(0, _readerMinGrade.SelectedIndex) : 0,
+            RejectOnCheckFail: _readerOnFail.SelectedIndex == 1,
+            OcrChars: ocrChars,
+            OcrCustom: ocrChars == "custom" ? _readerOcrCustom.Text.Trim() : "",
+            DotPrint: textRow && _readerDotPrint.Checked,
+            OcrFormat: textRow ? _readerOcrFormat.Text.Trim() : "",
+            TextFields: read == VisionReadMode.Tools ? "" : _readerTextFields.Text.Trim());
         if (_reader.Store.Save(settings) is { } problem)
         {
             _readerResult.Text = "Not saved: " + problem;

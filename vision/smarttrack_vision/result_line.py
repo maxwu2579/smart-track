@@ -10,7 +10,7 @@ notes, P-03).
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 MAX_FRAME_BYTES = 4096
 _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
@@ -59,3 +59,34 @@ def format_line(result: ReadResult) -> bytes:
     if len(line) - 1 > MAX_FRAME_BYTES:
         raise ValueError("the result line is longer than 4096 bytes")
     return line
+
+
+SHORT_VALUE = 64
+
+
+def safe_line(result: ReadResult) -> tuple[bytes, str]:
+    """
+    The line for this result, always one: a bottle must never go without a result. When it does not fit (longer than
+    4096 bytes, as with many long codes), the extra fields .Info, then .Grade, are left out, then each extra value is
+    cut to 64 characters; as a last resort it is sent as a no-read (with Img, Seq and why). Also says what was done
+    ("" when the result was sent as it was).
+    """
+    try:
+        return format_line(result), ""
+    except ValueError as error:
+        problem = str(error)
+    extra = dict(result.extra)
+    for suffix in (".Info", ".Grade"):
+        extra = {name: value for name, value in extra.items() if not name.endswith(suffix)}
+        try:
+            return format_line(replace(result, extra=extra)), f"{problem}: the {suffix} fields left out"
+        except ValueError:
+            pass
+    try:
+        short = {name: value[:SHORT_VALUE] for name, value in extra.items()}
+        return format_line(replace(result, extra=short)), f"{problem}: the extra values cut to {SHORT_VALUE} characters"
+    except ValueError:
+        pass
+    kept = {name: value for name, value in result.extra.items() if name in ("Img", "Seq")}
+    kept["Check"] = "FAIL: result not sendable"
+    return format_line(ReadResult.no_read(kept)), f"{problem}: sent as a no-read"

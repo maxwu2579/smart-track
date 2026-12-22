@@ -36,3 +36,23 @@ def test_extra_fields_cannot_use_core_or_invalid_names(name):
 def test_score_stays_between_0_and_100(score):
     with pytest.raises(ValueError):
         format_line(ReadResult("1", score))
+
+
+def test_a_line_too_long_still_goes_out_shorter_never_not_at_all():
+    from smarttrack_vision.result_line import safe_line
+
+    ok = ReadResult("417017", 99.0, {"Img": "1"})
+    assert safe_line(ok) == (format_line(ok), "")
+
+    many = {f"Code_{i}": "码" * 240 for i in range(6)} | {f"Code_{i}.Info": "len 200, 4.1 px/module, 0 deg" for i in range(6)}
+    line, done = safe_line(ReadResult("417017", 99.0, {"Img": "7", **many}))
+    assert line.startswith(b"OCR=417017;Score=99;Count=6;Img=7;") and len(line) <= 4097
+    assert b".Info" not in line and "cut to 64" in done
+
+    names = {f"F{i}": "x" * 256 for i in range(40)} | {"Img": "8", "Seq": "3"}
+    line, done = safe_line(ReadResult("417017", 99.0, names))
+    assert line.startswith(b"OCR=417017") and len(line) <= 4097
+
+    bad = ReadResult("41;7", 99.0, {"Img": "9", "Seq": "4"})
+    line, done = safe_line(bad)
+    assert line == b"OCR=;Score=0;Count=0;Img=9;Seq=4;Check=FAIL: result not sendable\n" and "no-read" in done

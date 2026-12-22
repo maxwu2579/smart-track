@@ -28,8 +28,8 @@ import numpy as np
 from .codes import CODE_TYPES
 from .locate import LabelLayout, extract_digits, fixed_layout, teach
 from .codes import DECODER_MODES
-from .reader import CHAR_SETS, CHECK_ACTIONS, READ_MODES, DigitReader, LabelReader, ReaderOptions
-from .result_line import format_line
+from .reader import CHAR_SETS, CHECK_ACTIONS, READ_MODES, DigitReader, LabelReader, ReaderOptions, read_safely
+from .result_line import safe_line
 from .server import ResultServer
 from .sources import folder_frames, read_image, webcam_frames
 
@@ -131,13 +131,19 @@ def _serve(args: argparse.Namespace) -> int:
     server = ResultServer(args.host, args.port).start()
     try:
         for frame in frames:
-            report = reader.read(frame.image, extra={"Img": str(frame.number)})
-            line = format_line(report.result)
+            # Each picture gets a result, whatever goes wrong in reading it: the reader never stops for one bottle.
+            report = read_safely(reader, frame.image, {"Img": str(frame.number)})
+            line, fitted = safe_line(report.result)
             sent = server.send(line)  # first: the result decides the reject, the image is only shown
+            if fitted:
+                log.warning("Img=%d %s", frame.number, fitted)
             log.info("Img=%d %s %s %.1f ms%s", frame.number, report.reason, line.decode().strip(),
                      report.milliseconds, "" if sent else "  (not sent: Smart Track not connected)")
             if image_folder is not None:
-                save_preview(frame.image, image_folder, frame.number)
+                try:
+                    save_preview(frame.image, image_folder, frame.number)
+                except Exception:  # the preview is only shown: never the end of the reader
+                    log.exception("Img=%d: the preview picture could not be saved", frame.number)
     except KeyboardInterrupt:
         pass
     finally:

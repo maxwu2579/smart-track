@@ -7,6 +7,7 @@ Score; Smart Track's Minimum Score decides (LOW_SCORE is a RED).
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from dataclasses import dataclass, field
@@ -16,6 +17,8 @@ import numpy as np
 
 from .locate import LabelLayout, extract_digits
 from .result_line import ReadResult
+
+log = logging.getLogger(__name__)
 
 DIGITS = "0123456789"
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -33,6 +36,16 @@ class ReadReport:
     raw_text: str          # what the recogniser returned, before checks
     reason: str            # "ok", "anchor_not_found", "nothing_read", "bad_character", "check_failed"...
     milliseconds: float
+
+
+def read_safely(reader, image: np.ndarray, extra: dict[str, str]) -> "ReadReport":
+    """reader.read, but an error in reading one picture is that picture's no-read (Check says so), never the end of the reader."""
+    try:
+        return reader.read(image, extra)
+    except Exception as error:  # one bad picture must not stop the line
+        log.exception("Reading the picture failed")
+        return ReadReport(ReadResult.no_read({**extra, "Check": f"FAIL: read error ({type(error).__name__})"}), "",
+                          "read_failed", 0.0)
 
 
 def join_dots(image: np.ndarray) -> np.ndarray:

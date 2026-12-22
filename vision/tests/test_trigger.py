@@ -140,3 +140,23 @@ def test_the_trigger_time_is_taken_when_the_line_arrives_not_when_the_reader_is_
     service.start()
     service.close()
     assert asked == [pytest.approx((100.04, 100.14)), pytest.approx((100.54, 100.64))]
+
+
+class _BrokenReader:
+    def read(self, image, extra=None):
+        raise RuntimeError("the OCR engine failed")
+
+
+def test_a_picture_that_cannot_be_read_is_a_no_read_and_the_next_one_is_still_read(taught):  # noqa: F811
+    scene, _, reader = taught
+    sent = []
+    service = TriggerService(_FixedGrabber([scene]), _BrokenReader(), sent.append).start()
+    try:
+        service.on_line("TRIGGER;Seq=21")
+        deadline = time.monotonic() + 10
+        while not sent and time.monotonic() < deadline:
+            time.sleep(0.01)
+    finally:
+        service.close()
+    assert _fields(sent[0]) == {"OCR": "", "Score": "0", "Count": "0", "Img": "1", "Seq": "21",
+                                "Check": "FAIL: read error (RuntimeError)"}

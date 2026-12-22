@@ -38,8 +38,8 @@ from typing import Protocol
 import cv2
 import numpy as np
 
-from .reader import DigitReader, ReadReport
-from .result_line import ReadResult, format_line
+from .reader import DigitReader, ReadReport, read_safely
+from .result_line import ReadResult, safe_line
 from .sources import IMAGE_SUFFIXES, read_image
 
 log = logging.getLogger(__name__)
@@ -198,8 +198,10 @@ class TriggerService:
         if image is None:
             report = ReadReport(ReadResult.no_read(extra), "", "no_image_in_time", 0.0)
         else:
-            report = self._reader.read(image, extra)
-        line = format_line(report.result)
+            report = read_safely(self._reader, image, extra)
+        line, fitted = safe_line(report.result)
+        if fitted:
+            log.warning("Seq=%s Img=%d %s", seq or "-", self._number, fitted)
         sent = self._send(line)
         outcome = TriggerOutcome(seq, self._number, report, line, sent, image)
         log.info("Seq=%s Img=%d %s %s %.1f ms%s", seq or "-", self._number, report.reason,
