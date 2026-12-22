@@ -359,7 +359,7 @@ internal sealed class ReadingToolsDialog : Form
         ShowEnabled();
     }
 
-    private static string Failure(ReadingTool tool, ReadingToolTrial trial) => trial.Problem switch
+    internal static string Failure(ReadingTool tool, ReadingToolTrial trial) => trial.Problem switch
     {
         "format" => $"Format mismatch\nExpected: {tool.Pattern}\nRead: {(trial.Value.Length == 0 ? "nothing" : trial.Value)}",
         "not read" => tool.Kind == ReadingToolKind.Text ? "Text not read" : "Code not read",
@@ -502,7 +502,8 @@ internal sealed class ReadingToolsDialog : Form
                     _canvas.Results[tool.Name] = tool;
                 }
 
-                _status.Text = $"Image test only. {(trial.Check == "OK" ? "PASS" : trial.Check)} · {trial.Milliseconds:0} ms";
+                var summary = trial.Check == "OK" ? "PASS" : trial.Check;
+                _status.Text = $"Image test only. {summary} · {trial.Milliseconds:0} ms";
             }
 
             _canvas.Invalidate();
@@ -913,7 +914,9 @@ internal static class ReadingToolOverlay
             g.DrawRectangle(pen, box);
         }
 
-        var label = (tool.Barcode ? "★ " : "") + tool.Name + (result is null ? "" : result.Value.Length > 0 ? ": " + result.Value : ": " + result.Problem);
+        var outcome = result is null ? "" : result.Passed ? result.Value
+            : ReadingToolsDialog.Failure(tool, result).Split('\n')[0];
+        var label = (tool.Barcode ? "★ " : "") + tool.Name + (outcome.Length == 0 ? "" : ": " + outcome);
         DrawTab(g, box, label, color, Theme.Body(9f, FontStyle.Bold));
     }
 

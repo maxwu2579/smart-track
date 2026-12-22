@@ -72,7 +72,7 @@ internal sealed class ProductTitleDialog : Form
             if (_edit && ProductDetails.TitleError(_input.Text, _titles) is { } error)
             {
                 _error.Text = error.StartsWith("Use 1", StringComparison.Ordinal)
-                    ? "Invalid title. Follow the format shown above."
+                    ? "Invalid field name. Follow the format shown above."
                     : error;
                 FitHeight();
                 return;

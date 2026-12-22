@@ -16,12 +16,12 @@ internal sealed class NovaLiveViewPanel : UserControl
     private readonly Label _warning = new()
     {
         Dock = DockStyle.Top, ForeColor = Theme.Ink3, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false,
-        Text = "View only: changes made in this page apply to the camera directly. Not linked to scan results.",
+        Text = "Changes here affect the camera directly. Preview is not linked to scan results.",
     };
     private readonly Label _status = new() { Dock = DockStyle.Bottom, Text = "Not loaded", ForeColor = Theme.Ink, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false };
     private readonly Panel _frame = new() { Dock = DockStyle.Fill, BackColor = Theme.Bg };
-    private readonly DarkButton _show = new("Show live view", ButtonKind.Primary, 9.5f) { AutoSize = true, Margin = new Padding(0, 0, 8, 6) };
-    private readonly DarkButton _hide = new("Hide live view", ButtonKind.Neutral, 9.5f) { AutoSize = true, Margin = new Padding(0, 0, 8, 6) };
+    private readonly DarkButton _show = new("Show preview", ButtonKind.Primary, 9.5f) { AutoSize = true, Margin = new Padding(0, 0, 8, 6) };
+    private readonly DarkButton _hide = new("Hide preview", ButtonKind.Neutral, 9.5f) { AutoSize = true, Margin = new Padding(0, 0, 8, 6) };
     private WebView2? _browser;
     private int _generation;
     private bool _disposed;
@@ -44,6 +44,7 @@ internal sealed class NovaLiveViewPanel : UserControl
         buttons.Controls.Add(_show); buttons.Controls.Add(_hide);
         Controls.Add(_frame); Controls.Add(_status); Controls.Add(_warning); Controls.Add(buttons); Controls.Add(_url);
         ApplyMetrics();
+        Resize += (_, _) => ApplyMetrics();
         _show.Click += async (_, _) => await ShowViewAsync();
         _hide.Click += (_, _) => HideView();
         RefreshAddress();
@@ -78,7 +79,8 @@ internal sealed class NovaLiveViewPanel : UserControl
         Height = PageKit.Px(this, 540);
         var line = Math.Max(PageKit.Px(this, 28), TextRenderer.MeasureText("Ag", Font).Height + PageKit.Px(this, 10));
         _url.Height = line;
-        _warning.Height = line;
+        _warning.Height = Math.Max(line, TextRenderer.MeasureText(_warning.Text, _warning.Font,
+            new Size(Math.Max(80, ClientSize.Width), int.MaxValue), TextFormatFlags.WordBreak).Height + 4);
         _status.Height = line;
     }
     private async Task ShowViewAsync()

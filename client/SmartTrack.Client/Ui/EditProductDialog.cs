@@ -66,7 +66,7 @@ internal sealed class EditProductDialog : Form
             form.Controls.Add(control, 0, form.RowCount++);
         }
 
-        Add(Heading("PRODUCT"));
+        Add(Heading("Product"));
         var who = new Label
         {
             AutoSize = true, Text = $"{code} · {name}", Font = Theme.Body(11f, FontStyle.Bold), ForeColor = Theme.Ink,
@@ -74,10 +74,10 @@ internal sealed class EditProductDialog : Form
         };
         Add(who);
         Add(Note("The code and name cannot be changed here."));
-        Add(Heading("VALUES"));
+        Add(Heading("Product details"));
         if (titles.Count == 0)
         {
-            Add(Note("No titles yet: add one on the Profiles page (Add title). Titles are shared by every Product."));
+            Add(Note("No fields yet. Use Add field on the Products page. Changes affect all products."));
         }
 
         _boxes = new TextBox[_labels.Length];
@@ -92,12 +92,12 @@ internal sealed class EditProductDialog : Form
         barcodeBox.Leave += (_, _) => barcodeBox.Text = ProductDetails.NormalizeScannedCode(barcodeBox.Text);
         Add(Note("Product barcode: click in the box and scan it."));
 
-        Add(Heading("LIMITS"));
+        Add(Heading("Inspection limits"));
         Add(Note(limitsNote));
         _score = Input(minimumScore);
         _count = Input(expectedCount);
         _score.Enabled = _count.Enabled = limitsEditable;
-        Add(PageKit.Pair(PageKit.Field("Minimum score", _score), PageKit.Field("Expected count", _count)));
+        Add(PageKit.Pair(PageKit.Field("Min. score", _score), PageKit.Field("Expected count", _count)));
 
         var left = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Panel, Padding = new Padding(18, 12, 18, 8) };
         left.Controls.Add(form);
@@ -113,7 +113,7 @@ internal sealed class EditProductDialog : Form
         right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         right.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        right.Controls.Add(Heading("CHANGE HISTORY"), 0, 0);
+        right.Controls.Add(Heading("Change history"), 0, 0);
         right.Controls.Add(_changesNote, 0, 1);
         right.Controls.Add(_changes, 0, 2);
 

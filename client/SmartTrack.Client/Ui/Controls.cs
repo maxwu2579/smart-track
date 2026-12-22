@@ -295,7 +295,7 @@ internal sealed class DarkCombo : ComboBox
     }
 
     // Touch-sized: 44 logical px outer height (ComboBox adds 6 px chrome around ItemHeight) and about two text lines high.
-    private int RowHeight() => Math.Max(Theme.Touch(this, 38), (int)(Font.Height * 2.2));
+    private int RowHeight() => Math.Max(Theme.Touch(this, 44), (int)(Font.Height * 2.2));
 }
 
 /// <summary>A titled panel: a header line (title left, note right) above its content.</summary>
@@ -312,7 +312,7 @@ internal sealed class Card : Panel
         Padding = new Padding(1);
         _title = new Label
         {
-            Text = title.ToUpperInvariant(), AutoSize = true, Font = Theme.Head(9.5f, FontStyle.Bold), ForeColor = Theme.Ink2,
+            Text = title, AutoSize = true, Font = Theme.Head(9.5f, FontStyle.Bold), ForeColor = Theme.Ink2,
             Margin = new Padding(0), Anchor = AnchorStyles.Left,
         };
         // One line, cut with an ellipsis when narrow (never wrapped letter by letter).
@@ -341,7 +341,7 @@ internal sealed class Card : Panel
     public TableLayoutPanel Header { get; }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public string Title { get => _title.Text; set => _title.Text = value.ToUpperInvariant(); }
+    public string Title { get => _title.Text; set => _title.Text = value; }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string Note { get => _note.Text; set => _note.Text = value; }
@@ -691,7 +691,7 @@ internal sealed class DarkList : ListView
             e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
         }
 
-        TextRenderer.DrawText(e.Graphics, e.Header?.Text?.ToUpperInvariant() ?? "", Theme.Head(8.5f, FontStyle.Bold),
+        TextRenderer.DrawText(e.Graphics, e.Header?.Text ?? "", Theme.Head(8.5f, FontStyle.Bold),
             Rectangle.FromLTRB(e.Bounds.Left + 8, e.Bounds.Top, e.Bounds.Right - 4, e.Bounds.Bottom), Theme.Ink3,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }
@@ -731,7 +731,8 @@ internal sealed class DarkList : ListView
 
         var text = e.SubItem.Text ?? "";
         var bounds = Rectangle.FromLTRB(left, e.Bounds.Top, e.Bounds.Right - 4, e.Bounds.Bottom);
-        if (_lines > 1 && (e.ColumnIndex >= 2 || text.Contains('\n')))
+        if (bounds.Width <= 6 || bounds.Height <= 8) return;
+        if (_lines > 1)
         {
             if (look?.Badges is { } chips && chips.TryGetValue(e.ColumnIndex, out var colors) && text.Length > 0)
             {

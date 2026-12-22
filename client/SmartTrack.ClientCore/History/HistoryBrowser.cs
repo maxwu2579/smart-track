@@ -231,7 +231,7 @@ public sealed class HistoryBrowser(
             ? "No recorded scan matches these filters. Scans recorded while History was OFF are never listed."
             : _rows.Count >= MaxRows && page.HasMore
                 ? $"{_rows.Count} scans shown: the most this tab keeps. Narrow the filters to see older scans."
-                : $"{_rows.Count} scan(s) shown, newest first{(page.HasMore ? "; more are available (Load more)" : "")}.";
+                : $"{_rows.Count} {(_rows.Count == 1 ? "scan" : "scans")} · Newest first{(page.HasMore ? " · More available (Load more)" : "")}";
     }
 
     /// <summary>
