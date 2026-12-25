@@ -1,6 +1,6 @@
 # Codex 任务：相机原始数据面板 + 相机测试连接 — 2026-11-02
 
-工作目录：`C:\Dev\SmartTrackV2`。本文件由 Claude 按 2026-11-02 的代码复核，和 `CODEX_TASK_SCANNER_PRODUCT_SELECT_20261102.md` 一起取代 `CODEX_TASK_SCANNER_AND_CAMERA_TOOLS_DRAFT_20261030.md`。
+工作目录：`C:\Dev\SmartTrackV2`。本文件按 2026-11-02 的代码复核，和 `CODEX_TASK_SCANNER_PRODUCT_SELECT_20261102.md` 一起取代 `CODEX_TASK_SCANNER_AND_CAMERA_TOOLS_DRAFT_20261030.md`。
 
 ## 0. 硬性限制
 

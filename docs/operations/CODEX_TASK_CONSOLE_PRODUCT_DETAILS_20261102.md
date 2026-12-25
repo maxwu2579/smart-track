@@ -1,6 +1,6 @@
 # Codex 任务：Console 显示产品资料 + 扫到未知条码时去建产品 — 2026-11-02
 
-工作目录：`C:\Dev\SmartTrackV2`。本文件由 Claude 按 2026-11-02 的代码复核，接着 `CODEX_TASK_PRODUCT_DETAILS_20261102.md`（已完成，PROFILES 页已有 Product details 表单，资料存为 PRODUCT scope 的 Fixed Fields：Brand、Model、Type、Rating、PackSize，定义在 `client/SmartTrack.ClientCore/Production/ProductDetails.cs`）。
+工作目录：`C:\Dev\SmartTrackV2`。本文件按 2026-11-02 的代码复核，接着 `CODEX_TASK_PRODUCT_DETAILS_20261102.md`（已完成，PROFILES 页已有 Product details 表单，资料存为 PRODUCT scope 的 Fixed Fields：Brand、Model、Type、Rating、PackSize，定义在 `client/SmartTrack.ClientCore/Production/ProductDetails.cs`）。
 
 ## 0. 硬性限制
 

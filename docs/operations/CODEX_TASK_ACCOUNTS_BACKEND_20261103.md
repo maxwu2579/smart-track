@@ -1,6 +1,6 @@
 # Codex 任务：后端账号与登录（登录第 1 步）— 2026-11-03
 
-工作目录：`C:\Dev\SmartTrackV2`。先读 `docs/operations/PLAN_LOGIN_AND_LICENSE_20261103.md`，这里只做其中第 1 步。本文件由 Claude 按 2026-11-03 的代码复核（迁移 head 为 `0011`）。
+工作目录：`C:\Dev\SmartTrackV2`。先读 `docs/operations/PLAN_LOGIN_AND_LICENSE_20261103.md`，这里只做其中第 1 步。本文件按 2026-11-03 的代码复核（迁移 head 为 `0011`）。
 
 ## 0. 硬性限制
 
