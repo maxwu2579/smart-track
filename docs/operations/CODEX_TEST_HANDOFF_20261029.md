@@ -55,7 +55,7 @@ cd C:\Dev\SmartTrackV2
 .\.dotnet\dotnet.exe build client\SmartTrack.Client\SmartTrack.Client.csproj -nologo
 .\.dotnet\dotnet.exe build tests\SmartTrack.ClientCore.Tests\SmartTrack.ClientCore.Tests.csproj -nologo
 
-# 必跑：PLC 相关（Claude 本轮结果：176 通过，0 失败）
+# 必跑：PLC 相关（AI 助手本轮结果：176 通过，0 失败）
 .\.dotnet\dotnet.exe test tests\SmartTrack.ClientCore.Tests\SmartTrack.ClientCore.Tests.csproj -nologo --filter "FullyQualifiedName~PlcManualTestTests|FullyQualifiedName~PlcFieldSettingsTests|FullyQualifiedName~PlcRejectDriverTests|FullyQualifiedName~MxComponentRealBindingTests|FullyQualifiedName~MxComponentTimingAndRecoveryTests|FullyQualifiedName~PlcStatusViewTests|FullyQualifiedName~PlcPreparationResultTests|FullyQualifiedName~MxComponentBindingTests|FullyQualifiedName~ServiceRegistrationTests"
 
 # 建议：Console / 调度 / 相机相关（布局改动不影响 ClientCore，但 ProductionConsole 此前改过）

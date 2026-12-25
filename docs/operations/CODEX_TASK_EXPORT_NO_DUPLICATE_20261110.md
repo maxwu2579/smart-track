@@ -49,7 +49,7 @@
   1. 文件移进 `outgoing` 后，在记为 DELIVERED 之前模拟中断；
   2. 把 `outgoing` 里的文件删掉，模拟 Seeburger 已经取走；
   3. 再跑一轮，确认没有重新导出，状态变为 DELIVERED。
-- 保留并跑通 `test_the_fake_scan_endpoint_records_the_carton_digits`。这个测试是 Claude 刚加的，因为 Fake 扫描接口现在也接收 `carton_extra`，还没跑过。
+- 保留并跑通 `test_the_fake_scan_endpoint_records_the_carton_digits`。这个测试是 AI 助手刚加的，因为 Fake 扫描接口现在也接收 `carton_extra`，还没跑过。
 
 ## 4. 文档
 
