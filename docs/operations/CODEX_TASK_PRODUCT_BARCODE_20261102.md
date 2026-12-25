@@ -1,6 +1,6 @@
 # Codex 任务：产品资料加 Product barcode（点框扫码填入）— 2026-11-02
 
-工作目录：`C:\Dev\SmartTrackV2`。本文件由 Claude 按 2026-11-02 的代码复核，接着已完成的 `CODEX_TASK_PRODUCT_DETAILS_20261102.md` 和 `CODEX_TASK_CONSOLE_PRODUCT_DETAILS_20261102.md`。
+工作目录：`C:\Dev\SmartTrackV2`。本文件按 2026-11-02 的代码复核，接着已完成的 `CODEX_TASK_PRODUCT_DETAILS_20261102.md` 和 `CODEX_TASK_CONSOLE_PRODUCT_DETAILS_20261102.md`。
 
 Owner 决定：PROFILES 页的 Product details 表单最后加一个 `Product barcode` 框。操作员点一下这个框，用扫码枪扫箱子或产品上的条码，数字自动填入，按 `Save details` 一起保存。之后在 Console 扫同一个条码就选中这个产品。条码格式不限（箱子条码、瓶身条码都可以），只是一段文字。
 

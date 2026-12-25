@@ -2,7 +2,7 @@
 
 工作目录：`C:\Dev\SmartTrackV2`。现场有 Zebra 台式扫码器（USB，键盘模式）。在 Console 页扫包装条码，自动选中对应 Product。部署约定：**Product Code = 包装上的条码号**。
 
-本文件由 Claude 按 2026-11-02 的代码复核，和 `CODEX_TASK_CAMERA_TOOLS_20261102.md` 一起取代 `CODEX_TASK_SCANNER_AND_CAMERA_TOOLS_DRAFT_20261030.md`（草稿不用改）。
+本文件按 2026-11-02 的代码复核，和 `CODEX_TASK_CAMERA_TOOLS_20261102.md` 一起取代 `CODEX_TASK_SCANNER_AND_CAMERA_TOOLS_DRAFT_20261030.md`（草稿不用改）。
 
 ## 0. 硬性限制
 

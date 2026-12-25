@@ -1,6 +1,6 @@
 # Codex 任务：PROFILES 页增加产品资料表单 — 2026-11-02
 
-工作目录：`C:\Dev\SmartTrackV2`。本文件由 Claude 按 2026-11-02 的代码复核。
+工作目录：`C:\Dev\SmartTrackV2`。本文件按 2026-11-02 的代码复核。
 
 Owner 决定：扫码枪扫产品条码后要能调出“产品资料”（Brand、Model、Type、Rating、Pack size），资料在专门的页面填写，不挤在 Console 上。参考布局：左边产品列表，右边 Product Details 表单。
 

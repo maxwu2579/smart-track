@@ -2,7 +2,7 @@
 
 工作目录：`C:\Dev\SmartTrackV2`。Owner 决定：不同客户要的表格不一样，导出增加**可选的导出模板**：选哪些列、什么顺序、表头叫什么、时间用哪个时区、文件是 Excel 还是 CSV。导出后提示哪些列有空白。现有完整导出保留为内置、不可修改的 `Standard` 模板。
 
-本文件由 Claude 按 2026-11-02 的代码复核，取代 `CODEX_TASK_EXPORT_TEMPLATES_DRAFT_20261030.md`（草稿不用改）。
+本文件按 2026-11-02 的代码复核，取代 `CODEX_TASK_EXPORT_TEMPLATES_DRAFT_20261030.md`（草稿不用改）。
 
 ## 0. 硬性限制
 

@@ -1,6 +1,6 @@
 # Codex 任务：产品资料改为自定义标题 — 2026-11-02
 
-工作目录：`C:\Dev\SmartTrackV2`。本文件由 Claude 按 2026-11-02 的代码复核。前面三个任务已完成：`CODEX_TASK_PRODUCT_DETAILS_20261102.md`、`CODEX_TASK_CONSOLE_PRODUCT_DETAILS_20261102.md`、`CODEX_TASK_PRODUCT_BARCODE_20261102.md`。
+工作目录：`C:\Dev\SmartTrackV2`。本文件按 2026-11-02 的代码复核。前面三个任务已完成：`CODEX_TASK_PRODUCT_DETAILS_20261102.md`、`CODEX_TASK_CONSOLE_PRODUCT_DETAILS_20261102.md`、`CODEX_TASK_PRODUCT_BARCODE_20261102.md`。
 
 Owner 反馈：PROFILES 页 Product details 的 5 个标题（Brand、Model、Type、Rating、Pack size）是写死的，每个客户要的栏位不同，不方便。改为**标题由用户自己定、同一工厂的所有产品共用同一套标题**，填写时仍是一格一格的表单。`Product barcode` 固定保留，因为扫码要靠它找产品。
 
